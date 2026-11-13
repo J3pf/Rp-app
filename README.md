@@ -17,6 +17,13 @@ A Kotlin Multiplatform + Compose Multiplatform (KMP/CMP) mobile app for **Androi
 
 ## Main features
 
+- **Direct mode: pair the phone without hosting a relay (v0.11.0)**:
+  - `/rp serve` in Pi brings up an embedded relay behind an automatic tunnel (Cloudflare quick tunnel or Tailscale Funnel) and paints a QR. Scan it and the phone is connected from any network, with no DNS, no open ports, no Docker and no systemd.
+  - The QR is `rp://pair?u=…&c=…&k=direct&f=<fingerprint>`. `k=direct` and `f` pin the machine's P-256 key: a QR without a fingerprint, or a key that does not match, is rejected instead of silently pairing in clear. A v1 QR still works and pairs as a relay.
+  - The relay is a routing and storage layer only. Prompt titles, messages, option labels, previews, streaming text and push bodies travel sealed end to end (ECDH P-256 + HKDF-SHA256 + AES-256-GCM), so neither the relay nor the tunnel operator can read them. Ids, types, times and sizes stay readable for routing.
+  - Notifications keep their content: the machine seals one push body per device, and the app decrypts it in its own notification service. What is lost is stated in the protocol contract: history on a brand-new device while the PC is off, content-hash deduplication, and relay-side analysis.
+  - The relay keeps working exactly as before; direct mode is a second way to connect, not a replacement.
+
 - **Home Control Deck, Compact Cards & Chat Polish (`v0.9.4` – `v0.9.5`)**:
   - **Compact Agent Cards & Quota Dynamic Island**: Refreshed Home layout with `14.dp` card corners (`RpShapes`), unified `FlowRow` status/context/model/mode tags, cleaner top bar, and bottom Quota Dynamic Island (`piquota` telemetry).
   - **Chat Ergonomics & Mesh Subagent Sheets**: Prominent **`Project · Topic`** `ChatTopBar`, composer interrupt circle during active runs, overflow quick slash-command menu (`Comandos rápidos (/)`), pinned bottom-anchor chat scrolling with localized tool labels, and tappable synthetic `"sub:..."` child subagent detail sheets in Agent Mesh (`model`, `toolCalls`, `turns`, `result`, `error`).

@@ -6,6 +6,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and adhe
 ## [Unreleased]
 
 ### Added
+- **Motores de cifrado del lado móvil**: `HkdfSha256` (RFC 5869, sobre `Sha256`) y `SealedContent` (derivación de la clave del par y sellado/apertura con AES-256-GCM). El AAD se construye con el `keyId` que viaja dentro del valor sellado, así que un emisor suplantado, otro tipo u otro id fallan la autenticación en vez de devolver texto. Verificado contra los vectores RFC 5869 y RFC 4231, contra JCA y contra el mismo vector de interoperabilidad que produce la máquina.
 - **Emparejamiento con QR v2 y pinning del endpoint**: la app lee `rp://pair?u=&c=[&k=relay|direct][&f=<huella>][&n=<nombre>]`. Un QR v1 sigue funcionando y se lee como relay; un `k=direct` **exige** `f` (22 caracteres base64url) y, si falta o no cuadra, el emparejamiento se rechaza en vez de degradar a claro. `Session` gana `endpointKind` y `fingerprint`, persistidos en los almacenes seguros de Android e iOS (una sesión escrita antes de v2 se lee como relay sin huella).
 - **`Sha256` y `EndpointIdentity` en `:data-core`**: SHA-256 en Kotlin puro (misma regla que `Aes256Gcm`: sin criptografía nativa propia en commonMain) y la huella `keyId` = 22 caracteres de base64url(SHA-256(SPKI DER)), verificada contra el mismo vector que la máquina y el relay.
 - **Un solo parser de QR** (`PairingQrParser` en `:data-core`) para Android, iOS y deep links, en lugar de dos implementaciones divergentes.
