@@ -193,7 +193,7 @@ class SharedAppController(
     init {
         // Modo directo: si el almacén de secretos también guarda el par E2E, desde aquí los campos
         // sellados llegan descifrados al resto de la app (Android lo instala en su Application).
-        (secrets as? DeviceKeyStore)?.let { E2eContentHub.install(it) }
+        (secrets as? DeviceKeyStore)?.let { E2eContentHub.install(it) { secrets.current()?.fingerprint } }
     }
 
     private val storeLock = RelayLock()

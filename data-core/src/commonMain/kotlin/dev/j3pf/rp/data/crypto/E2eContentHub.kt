@@ -42,9 +42,12 @@ object E2eContentHub {
 
     fun current(): E2eContent? = codec
 
-    fun install(store: DeviceKeyStore): E2eContent? {
+    fun install(
+        store: DeviceKeyStore,
+        pinnedFingerprint: () -> String? = { null },
+    ): E2eContent? {
         val identity = loadOrCreateDeviceIdentity(store) ?: return null
-        val installed = E2eContent(identity) { emptyMap() }
+        val installed = E2eContent(identity, pinnedFingerprint = pinnedFingerprint)
         codec = installed
         return installed
     }

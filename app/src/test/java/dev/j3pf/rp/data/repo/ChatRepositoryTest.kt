@@ -13,9 +13,14 @@ import dev.j3pf.rp.inMemoryDb
 import dev.j3pf.rp.protocol.AgentHistory
 import dev.j3pf.rp.protocol.Envelope
 import dev.j3pf.rp.protocol.MsgType
+import dev.j3pf.rp.protocol.TextOrSealed
 import dev.j3pf.rp.protocol.UserMessageAck
 import dev.j3pf.rp.testClient
 import dev.j3pf.rp.testSession
+import java.util.concurrent.LinkedBlockingQueue
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -35,10 +40,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.util.concurrent.LinkedBlockingQueue
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -322,7 +323,7 @@ class ChatRepositoryTest {
                 dev.j3pf.rp.protocol.UserMessage(
                     agentId = "test-agent",
                     clientMsgId = "01FLUSHFAIL",
-                    text = "se cae",
+                    text = TextOrSealed.Clear("se cae"),
                 )
             db.outbox().put(
                 dev.j3pf.rp.data.db.OutboxEntity(

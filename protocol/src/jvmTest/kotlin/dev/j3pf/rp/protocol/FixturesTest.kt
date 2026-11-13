@@ -263,7 +263,7 @@ class FixturesTest {
 
     @Test
     fun `envelope roundtrip omite nulos`() {
-        val msg = UserMessage(agentId = "m:s", clientMsgId = Ulid.new(), text = "hola")
+        val msg = UserMessage(agentId = "m:s", clientMsgId = Ulid.new(), text = TextOrSealed.Clear("hola"))
         val env = Envelope.of(MsgType.USER_MESSAGE, msg, id = Ulid.new())
         val json = env.encode()
         assertTrue(""""v":1""" in json)

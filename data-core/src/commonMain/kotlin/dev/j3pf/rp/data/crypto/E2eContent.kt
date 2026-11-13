@@ -20,16 +20,32 @@ import kotlinx.serialization.json.contentOrNull
 class E2eContent(
     private val identity: DeviceIdentity,
     /** Clave pública de la máquina (SPKI base64url) por `keyId`, tal como llega del relay. */
-    private val peerPubkeys: () -> Map<String, String>,
+    private val peerPubkeys: () -> Map<String, String> = { emptyMap() },
+    /**
+     * Huella fijada al emparejar (el `f` del QR). Si hay una, sólo se sella y se abre con la máquina que
+     * la reproduce: una clave sustituida por el relay no puede leer ni escribir nada.
+     */
+    private val pinnedFingerprint: () -> String? = { null },
 ) {
     private val keyCache = mutableMapOf<String, ByteArray?>()
 
     /** `keyId` → clave pública de la máquina, aprendida de los resúmenes del relay. */
     private val keys = mutableMapOf<String, String>()
 
+    /** `machineId` → `keyId` de su clave pública. */
+    private val machineKeys = mutableMapOf<String, String>()
+
+    /** `agentId` → `machineId`. */
+    private val agents = mutableMapOf<String, String>()
+
     /** Clave de contenido del par con la máquina que tiene ese `keyId`, o `null` si no se conoce. */
     fun contentKey(senderKeyId: String): ByteArray? {
         if (keyCache.containsKey(senderKeyId)) return keyCache[senderKeyId]
+        val pinned = pinnedFingerprint()?.trim().orEmpty()
+        if (pinned.isNotEmpty() && pinned != senderKeyId) {
+            keyCache[senderKeyId] = null
+            return null
+        }
         val pubkey = keys[senderKeyId] ?: peerPubkeys()[senderKeyId]
         val key =
             if (pubkey == null) {
@@ -48,6 +64,9 @@ class E2eContent(
     /** Claves públicas conocidas, indexadas por `keyId`. */
     fun knownKeyIds(): Set<String> = keys.keys
 
+    /** Máquina de cada agente, aprendida de los mismos resúmenes. */
+    fun machineOfAgent(agentId: String): String? = agents[agentId]
+
     /**
      * Aprende las claves públicas que traen los resúmenes de máquinas y agentes.
      *
@@ -60,13 +79,46 @@ class E2eContent(
     ) {
         when (type) {
             "app.welcome" -> {
-                harvest(body["machines"])
-                harvest(body["agents"])
+                harvestMachines(body["machines"])
+                harvestAgents(body["agents"])
             }
 
-            "machines.update" -> harvest(body["upsert"])
-            "agents.update" -> harvest(body["upsert"])
+            "machines.update" -> harvestMachines(body["upsert"])
+            "agents.update" -> harvestAgents(body["upsert"])
             else -> return
+        }
+    }
+
+    private fun harvestMachines(list: JsonElement?) {
+        val items = list as? kotlinx.serialization.json.JsonArray ?: return
+        var learned = false
+        for (item in items) {
+            val obj = item as? JsonObject ?: continue
+            val machineId = (obj["machineId"] as? JsonPrimitive)?.contentOrNull ?: continue
+            val pubkey = (obj["pubkey"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            if (pubkey.isEmpty()) continue
+            val keyId = EndpointIdentity.keyIdOfPubkey(pubkey) ?: continue
+            if (!keys.containsKey(keyId)) {
+                keys[keyId] = pubkey
+                learned = true
+            }
+            machineKeys[machineId] = keyId
+        }
+        if (learned) keyCache.clear()
+    }
+
+    private fun harvestAgents(list: JsonElement?) {
+        val items = list as? kotlinx.serialization.json.JsonArray ?: return
+        for (item in items) {
+            val obj = item as? JsonObject ?: continue
+            val agentId = (obj["agentId"] as? JsonPrimitive)?.contentOrNull ?: continue
+            val machineId = (obj["machineId"] as? JsonPrimitive)?.contentOrNull ?: continue
+            agents[agentId] = machineId
+            val pubkey = (obj["pubkey"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            if (pubkey.isEmpty()) continue
+            val keyId = EndpointIdentity.keyIdOfPubkey(pubkey) ?: continue
+            keys.getOrPut(keyId) { pubkey }
+            machineKeys[machineId] = keyId
         }
     }
 
@@ -138,6 +190,22 @@ class E2eContent(
 
             else -> body
         }
+    }
+
+    /**
+     * Sella un texto dirigido al agente, o devuelve el texto en claro si no hay clave del par, la huella
+     * no coincide o la máquina no anunció `enc1`. El AAD usa el tipo y el id que fija el contrato.
+     */
+    fun sealForAgent(
+        agentId: String,
+        plain: String,
+        type: String,
+        id: String? = null,
+    ): dev.j3pf.rp.protocol.TextOrSealed {
+        val keyId = agents[agentId]?.let { machineKeys[it] } ?: return dev.j3pf.rp.protocol.TextOrSealed.Clear(plain)
+        val key = contentKey(keyId) ?: return dev.j3pf.rp.protocol.TextOrSealed.Clear(plain)
+        val sealed = SealedContent.seal(key, identity.keyId, plain, type, id)
+        return dev.j3pf.rp.protocol.TextOrSealed.Sealed(sealed.keyId, sealed.nonce, sealed.ciphertext)
     }
 
     private fun withMessages(

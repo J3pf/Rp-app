@@ -15,6 +15,7 @@ import dev.j3pf.rp.protocol.Envelope
 import dev.j3pf.rp.protocol.ErrorCodes
 import dev.j3pf.rp.protocol.MsgType
 import dev.j3pf.rp.protocol.RpJson
+import dev.j3pf.rp.protocol.TextOrSealed
 import dev.j3pf.rp.protocol.UserMessage
 import dev.j3pf.rp.protocol.UserMessageAck
 import kotlinx.coroutines.CancellationException
@@ -34,6 +35,10 @@ class ChatDeliveryPolicy(
     private val delayMs: suspend (Long) -> Unit = { delay(it) },
     private val bumpOutboxAttempt: (suspend (String) -> Int?)? = null,
     private val maxOutboxAttempts: Int = MAX_OUTBOX_ATTEMPTS,
+    /** Sella el texto cuando el par tiene claves y `enc1` (PROTOCOLO-V2 §4); por defecto, claro. */
+    private val sealText: (agentId: String, text: String, clientMsgId: String) -> TextOrSealed = { _, text, _ ->
+        TextOrSealed.Clear(text)
+    },
 ) {
     private val attemptLock = RelayLock()
     private val outboxAttempts = mutableMapOf<String, Int>()
@@ -54,7 +59,7 @@ class ChatDeliveryPolicy(
             UserMessage(
                 agentId = agentId,
                 clientMsgId = cId,
-                text = text,
+                text = sealText(agentId, text, cId),
                 attachments = attachments,
                 delivery = delivery,
                 method = method,

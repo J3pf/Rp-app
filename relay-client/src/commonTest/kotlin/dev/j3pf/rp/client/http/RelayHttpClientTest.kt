@@ -12,15 +12,16 @@ import dev.j3pf.rp.protocol.MeshSnapshot
 import dev.j3pf.rp.protocol.NotifyPrefs
 import dev.j3pf.rp.protocol.PairDeviceResponse
 import dev.j3pf.rp.protocol.Prompt
+import dev.j3pf.rp.protocol.TextOrSealed
 import dev.j3pf.rp.protocol.UserMessage
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.test.runTest
 
 class RelayHttpClientTest {
     private var session: RelayCredentials? = RelayCredentials("https://first/", "first-token")
@@ -75,7 +76,7 @@ class RelayHttpClientTest {
                     client.getMeshConversation("a", "b"),
                     client.getMeshAgentComms("a"),
                     client.openPrompts(),
-                    client.sendMessage(UserMessage(agentId = "a", clientMsgId = "c", text = "hi")),
+                    client.sendMessage(UserMessage(agentId = "a", clientMsgId = "c", text = TextOrSealed.Clear("hi"))),
                 )
             results.forEach { assertEquals(ApiResult.Http(401, "sin sesión"), it) }
             assertEquals(AnswerOutcome.Failed("HTTP 401"), client.answerPrompt("p", Answer.confirm(true)))
@@ -116,7 +117,7 @@ class RelayHttpClientTest {
             client.createMachineCode()
             reply = RelayHttpResponse(200, "{}")
             client.answerPrompt("p:1", Answer.option("yes"))
-            client.sendMessage(UserMessage(agentId = "m:s", clientMsgId = "stable", text = "hola"))
+            client.sendMessage(UserMessage(agentId = "m:s", clientMsgId = "stable", text = TextOrSealed.Clear("hola")))
             assertEquals(
                 listOf(
                     "PUT /v1/devices/me/push",
@@ -272,7 +273,7 @@ class RelayHttpClientTest {
             client.patchMachine("..", MachinePatch(name = "Desk"))
             client.revokeMachine("m:1/sub")
             client.answerPrompt("p 1/2", Answer.confirm(true))
-            client.sendMessage(UserMessage(agentId = "m:s/extra", clientMsgId = "c1", text = "hi"))
+            client.sendMessage(UserMessage(agentId = "m:s/extra", clientMsgId = "c1", text = TextOrSealed.Clear("hi")))
             assertEquals(
                 listOf(
                     "DELETE /v1/devices/dev%201%2F2",

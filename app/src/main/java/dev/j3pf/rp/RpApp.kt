@@ -56,7 +56,7 @@ class RpApp :
         channels.ensureServiceChannel()
         // Modo directo: a partir de aquí los campos sellados llegan ya descifrados a los repositorios.
         // Sin par de claves (o sin clave de la máquina todavía) la app sigue funcionando en claro.
-        E2eContentHub.install(secrets)
+        E2eContentHub.install(secrets) { secrets.current()?.fingerprint }
         // Los repositorios escuchan el bus de mensajes del relay y mantienen Room al día.
         machines.start()
         agents.start()

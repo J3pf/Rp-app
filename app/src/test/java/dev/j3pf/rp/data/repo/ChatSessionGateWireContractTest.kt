@@ -17,6 +17,7 @@ import dev.j3pf.rp.protocol.AgentRef
 import dev.j3pf.rp.protocol.AgentSubscribe
 import dev.j3pf.rp.protocol.Envelope
 import dev.j3pf.rp.protocol.MsgType
+import dev.j3pf.rp.protocol.TextOrSealed
 import dev.j3pf.rp.protocol.UserMessage
 import dev.j3pf.rp.protocol.UserMessageAck
 import dev.j3pf.rp.push.NotificationChannels
@@ -24,6 +25,10 @@ import dev.j3pf.rp.push.NotificationDeduper
 import dev.j3pf.rp.push.NotificationFactory
 import dev.j3pf.rp.testClient
 import dev.j3pf.rp.testSession
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,10 +48,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.TimeUnit
-import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 
 /**
  * Wire-level contract proof for Unit P1 (`ChatSessionGate` + `ChatSession`): exercises the real
@@ -161,7 +162,7 @@ class ChatSessionGateWireContractTest {
         assertTrue(sendRes is SendResult.Delivered)
         val msgEnv = wsRequests.poll(5, TimeUnit.SECONDS)!!
         assertEquals(MsgType.USER_MESSAGE, msgEnv.t)
-        assertEquals("hola mundo", msgEnv.body<UserMessage>().text)
+        assertEquals("hola mundo", msgEnv.body<UserMessage>().text.clearText)
 
         session.abort()
         val abortEnv = wsRequests.poll(5, TimeUnit.SECONDS)!!

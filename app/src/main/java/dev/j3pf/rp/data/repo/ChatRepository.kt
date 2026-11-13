@@ -25,7 +25,9 @@ import dev.j3pf.rp.data.db.OutboxEntity
 import dev.j3pf.rp.data.db.RecordKind
 import dev.j3pf.rp.data.net.ConnState
 import dev.j3pf.rp.data.net.MessageBus
+import dev.j3pf.rp.data.crypto.E2eContentHub
 import dev.j3pf.rp.data.net.RelayApi
+import dev.j3pf.rp.protocol.TextOrSealed
 import dev.j3pf.rp.data.net.RelayConnection
 import dev.j3pf.rp.data.net.WsReply
 import dev.j3pf.rp.data.ports.ChatSessionGate
@@ -394,6 +396,11 @@ class ChatRepository
                 bumpOutboxAttempt = { clientMsgId ->
                     outboxDao.bump(clientMsgId)
                     outboxDao.get(clientMsgId)?.attempts
+                },
+                // Modo directo: si la máquina anunció enc1 y su clave está fijada, el texto sale sellado.
+                sealText = { agentId, text, clientMsgId ->
+                    E2eContentHub.current()?.sealForAgent(agentId, text, "user.message", clientMsgId)
+                        ?: TextOrSealed.Clear(text)
                 },
             )
 

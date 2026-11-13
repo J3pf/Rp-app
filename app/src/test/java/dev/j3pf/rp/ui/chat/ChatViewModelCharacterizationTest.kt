@@ -1,7 +1,6 @@
 package dev.j3pf.rp.ui.chat
 
 import android.app.Application
-import dev.j3pf.rp.platform.BiometricAuthorizerAndroid
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
@@ -17,12 +16,14 @@ import dev.j3pf.rp.data.repo.HostRepository
 import dev.j3pf.rp.data.repo.SettingsRepository
 import dev.j3pf.rp.domain.model.toEntity
 import dev.j3pf.rp.inMemoryDb
+import dev.j3pf.rp.platform.BiometricAuthorizerAndroid
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.Envelope
+import dev.j3pf.rp.protocol.HostGitDiffResult
 import dev.j3pf.rp.protocol.HostGitDiscard
 import dev.j3pf.rp.protocol.HostGitDiscardResult
-import dev.j3pf.rp.protocol.HostGitDiffResult
 import dev.j3pf.rp.protocol.MsgType
+import dev.j3pf.rp.protocol.TextOrSealed
 import dev.j3pf.rp.protocol.UserMessage
 import dev.j3pf.rp.protocol.UserMessageAck
 import dev.j3pf.rp.testClient
@@ -301,7 +302,7 @@ class ChatViewModelCharacterizationTest {
         ackReply = ::acceptedAck
         vm.switchToNormal()
         val wire = awaitRequest(MsgType.USER_MESSAGE).body<UserMessage>()
-        assertEquals("/gentle:mode normal", wire.text)
+        assertEquals("/gentle:mode normal", wire.text.clearText)
         assertTrue(wire.asCommand, "/gentle:mode normal siempre viaja como comando")
         withTimeout(15_000) { vm.state.first { it.message == "Modo de permisos: Normal" && !it.interactiveUnavailable } }
         Unit
@@ -316,7 +317,7 @@ class ChatViewModelCharacterizationTest {
         var done = false
         vm.quit { done = true }
         val wire = awaitRequest(MsgType.USER_MESSAGE).body<UserMessage>()
-        assertEquals("/quit", wire.text)
+        assertEquals("/quit", wire.text.clearText)
         assertTrue(wire.asCommand, "/quit siempre va como comando")
         withTimeout(15_000) {
             while (!done) kotlinx.coroutines.delay(50)

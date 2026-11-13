@@ -12,6 +12,7 @@ import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -41,7 +42,7 @@ class E2eContentTest {
     private fun content(
         shared: ByteArray = z,
         pubkeys: Map<String, String> = mapOf(machineKeyId to machinePubkey),
-    ) = E2eContent(identity(shared)) { pubkeys }
+    ) = E2eContent(identity(shared), peerPubkeys = { pubkeys })
 
     private fun sealedField(type: String, id: String?, plain: String): JsonObject {
         val key = SealedContent.deriveContentKey(deviceKeyId, machineKeyId, z)
@@ -131,5 +132,128 @@ class E2eContentTest {
     fun `unknown message types pass through untouched`() {
         val body = buildJsonObject { put("status", JsonPrimitive("working")) }
         assertEquals(body, content().unsealEnvelope("agent.status", body))
+    }
+}
+
+/**
+ * La otra mitad del circuito: lo que la app envía también sale sellado, y sólo cuando el par tiene la
+ * clave de esa máquina y la huella fijada coincide (PROTOCOLO-V2 §7).
+ */
+class E2eOutboundTest {
+    private val machinePubkey =
+        "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEBpNgzSIKWvYRmsv643aOPjva7-nOoWjHenfLsHUrqpOas6QhTKYc9wcUCLmzxyvIP-cIEKyV5nSuPWiNLc-tMw"
+    private val machineKeyId = "qLNV4haRjb3tLsm-JOmlOP"
+    private val deviceKeyId = "2nFPGhCFHJBUbpKjPh-31K"
+    private val z = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).decode("Yh0UVPoOR88k_sUooghsYIE1mdtiJqXaoVfmSWtKKVg")
+
+    private fun identity(): DeviceIdentity =
+        object : DeviceIdentity {
+            override val publicPoint: ByteArray = ByteArray(P256.POINT_BYTES) { 0x04 }
+            override val pubkeyBase64Url: String = "device"
+            override val keyId: String = deviceKeyId
+
+            override fun sharedSecret(peerPubkeyBase64Url: String): ByteArray? = if (peerPubkeyBase64Url == machinePubkey) z else null
+        }
+
+    private fun directory(agentId: String = "m:s", pubkey: String? = machinePubkey) =
+        buildJsonObject {
+            put(
+                "upsert",
+                kotlinx.serialization.json.buildJsonArray {
+                    add(
+                        buildJsonObject {
+                            put("agentId", JsonPrimitive(agentId))
+                            put("machineId", JsonPrimitive("m"))
+                            if (pubkey != null) put("pubkey", JsonPrimitive(pubkey))
+                        },
+                    )
+                },
+            )
+        }
+
+    @Test
+    fun `seals for the machine of that agent and opens on the machine side`() {
+        val content = E2eContent(identity())
+        content.observe("agents.update", directory())
+
+        val sealed = content.sealForAgent("m:s", "hola máquina", "user.message", "c1")
+        val value = sealed as? dev.j3pf.rp.protocol.TextOrSealed.Sealed
+        assertNotNull(value)
+
+        // The machine derives the same key from its own side and reads the text with the contract AAD.
+        val machineKey = SealedContent.deriveContentKey(machineKeyId, deviceKeyId, z)
+        val opened =
+            SealedContent.open(
+                machineKey,
+                SealedContent.Field.Sealed(value.keyId, value.nonce, value.ciphertext),
+                "user.message",
+                "c1",
+            )
+        assertEquals("hola máquina", opened)
+        // Moving it to another message id must fail.
+        assertNull(
+            SealedContent.open(machineKey, SealedContent.Field.Sealed(value.keyId, value.nonce, value.ciphertext), "user.message", "c2"),
+        )
+    }
+
+    @Test
+    fun `stays in clear without a machine key, without a directory entry or with another pinned fingerprint`() {
+        // No directory entry yet.
+        assertEquals(
+            "hola",
+            (E2eContent(identity()).sealForAgent("m:s", "hola", "user.message", "c1") as dev.j3pf.rp.protocol.TextOrSealed.Clear).text,
+        )
+
+        // Machine without pubkey: nothing to derive.
+        val noKey = E2eContent(identity())
+        noKey.observe("agents.update", directory(pubkey = null))
+        assertTrue(noKey.sealForAgent("m:s", "hola", "user.message", "c1") is dev.j3pf.rp.protocol.TextOrSealed.Clear)
+
+        // A different pinned fingerprint means the machine key cannot be trusted.
+        val pinnedOther = E2eContent(identity(), pinnedFingerprint = { "AAAAAAAAAAAAAAAAAAAAAA" })
+        pinnedOther.observe("agents.update", directory())
+        assertTrue(pinnedOther.sealForAgent("m:s", "hola", "user.message", "c1") is dev.j3pf.rp.protocol.TextOrSealed.Clear)
+
+        // The matching pin seals.
+        val pinnedOk = E2eContent(identity(), pinnedFingerprint = { machineKeyId })
+        pinnedOk.observe("agents.update", directory())
+        assertTrue(pinnedOk.sealForAgent("m:s", "hola", "user.message", "c1") is dev.j3pf.rp.protocol.TextOrSealed.Sealed)
+    }
+
+    @Test
+    fun `a pinned fingerprint also gates what is opened`() {
+        val body =
+            buildJsonObject {
+                put("promptId", JsonPrimitive("P1"))
+                put("title", sealedFieldFor("prompt.open", "P1", "secreto"))
+            }
+        val pinnedOther = E2eContent(identity(), pinnedFingerprint = { "AAAAAAAAAAAAAAAAAAAAAA" })
+        pinnedOther.observe("machines.update", machinesDirectory())
+        assertTrue(pinnedOther.unsealEnvelope("prompt.open", body)["title"] is JsonObject)
+
+        val pinnedOk = E2eContent(identity(), pinnedFingerprint = { machineKeyId })
+        pinnedOk.observe("machines.update", machinesDirectory())
+        assertEquals("secreto", pinnedOk.unsealEnvelope("prompt.open", body)["title"]!!.jsonPrimitive.content)
+    }
+
+    private fun machinesDirectory() =
+        buildJsonObject {
+            put(
+                "upsert",
+                kotlinx.serialization.json.buildJsonArray {
+                    add(buildJsonObject { put("machineId", JsonPrimitive("m")); put("pubkey", JsonPrimitive(machinePubkey)) })
+                },
+            )
+        }
+
+    private fun sealedFieldFor(type: String, id: String, plain: String): JsonObject {
+        val key = SealedContent.deriveContentKey(deviceKeyId, machineKeyId, z)
+        val sealed = SealedContent.seal(key, machineKeyId, plain, type, id)
+        return buildJsonObject {
+            put("s", JsonPrimitive(1))
+            put("k", JsonPrimitive(sealed.keyId))
+            put("n", JsonPrimitive(sealed.nonce))
+            put("c", JsonPrimitive(sealed.ciphertext))
+        }
     }
 }

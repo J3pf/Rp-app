@@ -12,6 +12,7 @@ import dev.j3pf.rp.data.db.PromptDao
 import dev.j3pf.rp.data.net.AnswerOutcome
 import dev.j3pf.rp.data.net.ApiResult
 import dev.j3pf.rp.data.net.RelayApi
+import dev.j3pf.rp.data.crypto.E2eContentHub
 import dev.j3pf.rp.data.repo.ChatRepository
 import dev.j3pf.rp.data.repo.PromptsRepository
 import dev.j3pf.rp.data.secure.SecretStore
@@ -23,6 +24,7 @@ import dev.j3pf.rp.protocol.PromptCategory
 import dev.j3pf.rp.protocol.ResolvedBy
 import dev.j3pf.rp.protocol.RpJson
 import dev.j3pf.rp.protocol.Ulid
+import dev.j3pf.rp.protocol.TextOrSealed
 import dev.j3pf.rp.protocol.UserMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -176,7 +178,15 @@ class PromptActionHandler
                     ?.trim()
             if (text.isNullOrEmpty()) return
             val s = secrets.current() ?: return
-            val msg = UserMessage(agentId = agentId, clientMsgId = Ulid.new(), text = text, deviceId = s.deviceId)
+            // El push llega del mismo extremo: si el par tiene claves, la respuesta también sale sellada.
+            val clientMsgId = Ulid.new()
+            val msg =
+                UserMessage(
+                    agentId = agentId,
+                    clientMsgId = clientMsgId,
+                    text = E2eContentHub.current()?.sealForAgent(agentId, text, "user.message", clientMsgId) ?: TextOrSealed.Clear(text),
+                    deviceId = s.deviceId,
+                )
             outboxDao.put(
                 OutboxEntity(
                     msg.clientMsgId,

@@ -13,6 +13,7 @@ import dev.j3pf.rp.protocol.Delivery
 import dev.j3pf.rp.protocol.DeliveryMethod
 import dev.j3pf.rp.protocol.Envelope
 import dev.j3pf.rp.protocol.ErrorCodes
+import dev.j3pf.rp.protocol.TextOrSealed
 import dev.j3pf.rp.protocol.UserMessage
 import dev.j3pf.rp.protocol.UserMessageAck
 import kotlinx.coroutines.CancellationException
@@ -32,6 +33,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
 
 class ChatDeliveryPolicyTest {
     private class TestChatPlatform(
@@ -384,7 +389,7 @@ class ChatDeliveryPolicyTest {
                 )
 
             // Seed outbox
-            val origMsg = UserMessage(agentId = "agent-1", clientMsgId = "original-id", text = "retry me")
+            val origMsg = UserMessage(agentId = "agent-1", clientMsgId = "original-id", text = TextOrSealed.Clear("retry me"))
             platform.putOutbox("relay-1", origMsg, 1000L)
 
             val result =
@@ -403,8 +408,8 @@ class ChatDeliveryPolicyTest {
     fun flushOutboxDeletesSucceededMessagesAndLeavesFailedOnes() =
         runTest {
             val platform = TestChatPlatform()
-            val msg1 = UserMessage(agentId = "agent-1", clientMsgId = "m-1", text = "ok")
-            val msg2 = UserMessage(agentId = "agent-1", clientMsgId = "m-2", text = "fail-500")
+            val msg1 = UserMessage(agentId = "agent-1", clientMsgId = "m-1", text = TextOrSealed.Clear("ok"))
+            val msg2 = UserMessage(agentId = "agent-1", clientMsgId = "m-2", text = TextOrSealed.Clear("fail-500"))
             platform.putOutbox("relay-1", msg1, 1000L)
             platform.putOutbox("relay-1", msg2, 2000L)
 

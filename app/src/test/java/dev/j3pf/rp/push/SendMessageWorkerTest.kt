@@ -21,9 +21,11 @@ import dev.j3pf.rp.data.repo.SettingsRepository
 import dev.j3pf.rp.data.secure.SecretStore
 import dev.j3pf.rp.inMemoryDb
 import dev.j3pf.rp.protocol.RpJson
+import dev.j3pf.rp.protocol.TextOrSealed
 import dev.j3pf.rp.protocol.UserMessage
 import dev.j3pf.rp.testClient
 import dev.j3pf.rp.testSession
+import kotlin.test.assertEquals
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -37,7 +39,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import kotlin.test.assertEquals
 
 /** Characterizes outbox delivery, clientMsgId preservation, and retry semantics on unchanged production. */
 @RunWith(RobolectricTestRunner::class)
@@ -54,7 +55,7 @@ class SendMessageWorkerTest {
     private val clientMsgId = "01MSG"
     private val relayId = "r1"
     private val agentId = "machine:worker-agent"
-    private val message = UserMessage(agentId = agentId, clientMsgId = clientMsgId, text = "hola", deviceId = "01DEVICE")
+    private val message = UserMessage(agentId = agentId, clientMsgId = clientMsgId, text = TextOrSealed.Clear("hola"), deviceId = "01DEVICE")
     private val outboxRow by lazy {
         OutboxEntity(
             clientMsgId = clientMsgId,

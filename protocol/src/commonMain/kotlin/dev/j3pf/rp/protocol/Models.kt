@@ -686,7 +686,8 @@ data class AttachmentRef(
 data class UserMessage(
     val agentId: String,
     val clientMsgId: String,
-    val text: String,
+    /** Texto en claro (v1) o sellado (v2); PROTOCOLO-V2 §4. */
+    val text: TextOrSealed,
     val attachments: List<AttachmentRef> = emptyList(),
     val delivery: String = Delivery.AUTO,
     val method: String = DeliveryMethod.AUTO,

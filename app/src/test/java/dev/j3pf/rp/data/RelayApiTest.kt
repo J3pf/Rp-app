@@ -9,9 +9,16 @@ import dev.j3pf.rp.protocol.Answer
 import dev.j3pf.rp.protocol.MachinePatch
 import dev.j3pf.rp.protocol.NotifyPrefs
 import dev.j3pf.rp.protocol.PairDeviceResponse
+import dev.j3pf.rp.protocol.TextOrSealed
 import dev.j3pf.rp.protocol.UserMessage
 import dev.j3pf.rp.testClient
 import dev.j3pf.rp.testSession
+import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -29,12 +36,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.security.MessageDigest
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import kotlin.test.assertEquals
-import kotlin.test.assertIs
-import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -95,7 +96,7 @@ class RelayApiTest {
     fun `enviar mensaje usa clientMsgId como idempotencia`() {
         runBlocking {
             server.enqueue(MockResponse().setBody("{}"))
-            val msg = UserMessage(agentId = "m:s", clientMsgId = "01CLIENT", text = "hola")
+            val msg = UserMessage(agentId = "m:s", clientMsgId = "01CLIENT", text = TextOrSealed.Clear("hola"))
             assertTrue(api.sendMessage(msg) is ApiResult.Ok)
             val req = server.takeRequest()
             assertEquals("/v1/agents/m:s/messages", req.path)
@@ -340,7 +341,7 @@ class RelayApiTest {
             for (code in listOf(400, 401, 403, 404, 409, 429, 500, 503)) {
                 probe("answer-$code", "not-json", code) { api.answerPrompt("p", Answer.confirm(true)) }
             }
-            probe("message") { api.sendMessage(UserMessage(agentId = "m:s", clientMsgId = "stable", text = "hola é")) }
+            probe("message") { api.sendMessage(UserMessage(agentId = "m:s", clientMsgId = "stable", text = TextOrSealed.Clear("hola é"))) }
             probe("raw-http", "  not json\n", 503) { api.devices() }
             probe("blank", " \n", 204) { api.pushTest() }
             probe("malformed", "{invalid") { api.pushTest() }

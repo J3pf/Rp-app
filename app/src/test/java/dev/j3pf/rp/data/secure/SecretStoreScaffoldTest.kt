@@ -42,11 +42,14 @@ class SecretStoreScaffoldTest {
     }
 
     @Test
-    fun freshInstallHasNoSessionAndPrefsStartEmpty() {
+    fun freshInstallHasNoSessionAndOnlyTheDeviceIdentityInPrefs() {
         val store = SecretStore(context)
         assertNull(store.current())
         assertNull(store.session.value)
-        assertTrue(context.getSharedPreferences("rp_secrets", Context.MODE_PRIVATE).all.isEmpty())
+        // La app crea su par E2E al arrancar (PROTOCOLO-V2 §1); no hay sesión ni credenciales todavía.
+        val prefs = context.getSharedPreferences("rp_secrets", Context.MODE_PRIVATE)
+        assertTrue("only the e2e device key may exist, found ${prefs.all.keys}", prefs.all.keys.all { it == "rp_device_e2e" })
+        assertNull(store.readDeviceKey("no-existe"))
     }
 
     @Test
