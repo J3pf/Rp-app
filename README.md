@@ -23,6 +23,7 @@ A Kotlin Multiplatform + Compose Multiplatform (KMP/CMP) mobile app for **Androi
   - The relay is a routing and storage layer only. Prompt titles, messages, option labels, previews, streaming text and push bodies travel sealed end to end (ECDH P-256 + HKDF-SHA256 + AES-256-GCM), so neither the relay nor the tunnel operator can read them. Ids, types, times and sizes stay readable for routing.
   - Notifications keep their content: the machine seals one push body per device, and the app decrypts it in its own notification service. What is lost is stated in the protocol contract: history on a brand-new device while the PC is off, content-hash deduplication, and relay-side analysis.
   - The relay keeps working exactly as before; direct mode is a second way to connect, not a replacement.
+  - Known gap: on iOS the APNs notification extension does not open the sealed body yet (Android does), so an iOS push arrives without its content until that extension lands. Everything inside the app is decrypted on both platforms.
 
 - **Home Control Deck, Compact Cards & Chat Polish (`v0.9.4` – `v0.9.5`)**:
   - **Compact Agent Cards & Quota Dynamic Island**: Refreshed Home layout with `14.dp` card corners (`RpShapes`), unified `FlowRow` status/context/model/mode tags, cleaner top bar, and bottom Quota Dynamic Island (`piquota` telemetry).
