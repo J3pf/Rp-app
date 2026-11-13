@@ -1,6 +1,8 @@
 package dev.j3pf.rp.push
 
 import android.util.Log
+import dev.j3pf.rp.data.crypto.E2eContentHub
+import dev.j3pf.rp.data.crypto.SealedContent
 import dev.j3pf.rp.data.db.PromptDao
 import dev.j3pf.rp.data.ports.PushEnvelopeCrypto
 import dev.j3pf.rp.data.repo.SettingsRepository
@@ -49,12 +51,40 @@ class PushRouter
             return handle(k, body, pushId = null)
         }
 
-        /** `push.notify {k, pushId?, body}` del canal directo (ya va por TLS, sin cifrado adicional). */
+        /**
+         * `push.notify {k, pushId?, body|enc}` del canal directo.
+         *
+         * Con `enc1` el cuerpo llega sellado por la máquina para este dispositivo: se abre aquí con la
+         * clave del par (AAD `push`, sin id: PROTOCOLO-V2 §3) y el resto del camino es idéntico. Si no se
+         * puede abrir se descarta: una notificación cifrada no se muestra a medias.
+         */
         suspend fun handleDirect(
             k: String,
             body: JsonObject,
             pushId: String?,
-        ): Boolean = handle(k, body, pushId)
+            enc: JsonObject? = null,
+        ): Boolean {
+            if (enc != null) {
+                val opened = openSealedPush(enc) ?: return false
+                return handle(k, opened, pushId)
+            }
+            return handle(k, body, pushId)
+        }
+
+        /** Abre el cuerpo de push sellado, o `null` si no hay clave del par o la autenticación falla. */
+        private fun openSealedPush(enc: JsonObject): JsonObject? {
+            val keyId = enc.str("k") ?: return null
+            val nonce = enc.str("n") ?: return null
+            val ciphertext = enc.str("c") ?: return null
+            val key = E2eContentHub.current()?.contentKey(keyId) ?: return null
+            val plain =
+                SealedContent.open(
+                    key,
+                    SealedContent.Field.Sealed(keyId, nonce, ciphertext),
+                    "push",
+                ) ?: return null
+            return runCatching { RpJson.parseToJsonElement(plain) as JsonObject }.getOrNull()
+        }
 
         private suspend fun handle(
             k: String,

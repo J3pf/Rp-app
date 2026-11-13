@@ -397,7 +397,7 @@ class DirectPushService : LifecycleService() {
                 lifecycleScope.launch {
                     idleStandby.value = false
                     val n = runCatching { env.body<PushNotify>() }.getOrNull() ?: return@launch
-                    router.handleDirect(n.k, n.body, n.pushId)
+                    router.handleDirect(n.k, n.body, n.pushId, n.enc)
                     n.pushId?.let { socket.send(Envelope.of(MsgType.PUSH_ACK, PushAck(it)).encode()) }
                 }
             MsgType.PROMPT_OPENED, MsgType.PROMPT_RESOLVED -> {

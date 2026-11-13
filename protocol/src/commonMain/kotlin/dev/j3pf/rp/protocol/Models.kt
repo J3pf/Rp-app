@@ -732,7 +732,10 @@ data class TerminalWait(
 data class PushNotify(
     val k: String,
     val pushId: String? = null,
-    val body: JsonObject,
+    /** Cuerpo en claro (v1 o push sin `enc1`). */
+    val body: JsonObject = JsonObject(emptyMap()),
+    /** Cuerpo sellado por la máquina para este dispositivo (PROTOCOLO-V2 §10); sustituye a `body`. */
+    val enc: JsonObject? = null,
 )
 
 @Serializable
