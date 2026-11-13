@@ -131,6 +131,8 @@ open class SecretStore
                 remove(K_DEVICE_ID)
                 remove(K_TOKEN)
                 remove(K_PUSH_KEY)
+                remove(K_ENDPOINT_KIND)
+                remove(K_FINGERPRINT)
             }
         }
 
@@ -186,6 +188,9 @@ open class SecretStore
                     deviceId = deviceId,
                     deviceToken = deviceToken,
                     pushKey = pushKey,
+                    // Sessions stored before v2 have neither field: they are plain relay pairings.
+                    endpointKind = decryptField(K_ENDPOINT_KIND) ?: Session.ENDPOINT_RELAY,
+                    fingerprint = decryptField(K_FINGERPRINT)?.takeIf { it.isNotBlank() },
                 )
             }
         }
@@ -198,6 +203,8 @@ open class SecretStore
                 put(K_DEVICE_ID, session.deviceId)
                 put(K_TOKEN, session.deviceToken)
                 put(K_PUSH_KEY, session.pushKey)
+                put(K_ENDPOINT_KIND, session.endpointKind)
+                session.fingerprint?.let { put(K_FINGERPRINT, it) }
             }.toString()
 
         private fun decodeSessionJson(rawJson: String): Session? {
@@ -208,6 +215,9 @@ open class SecretStore
             val deviceId = obj.stringField(K_DEVICE_ID) ?: return null
             val deviceToken = obj.stringField(K_TOKEN) ?: return null
             val pushKey = obj.stringField(K_PUSH_KEY) ?: return null
+            // Sessions written before v2 carry neither field: they are plain relay pairings.
+            val endpointKind = obj.stringField(K_ENDPOINT_KIND) ?: Session.ENDPOINT_RELAY
+            val fingerprint = obj.stringField(K_FINGERPRINT)?.takeIf { it.isNotBlank() }
             return Session(
                 relayId = relayId,
                 relayUrl = relayUrl,
@@ -215,6 +225,8 @@ open class SecretStore
                 deviceId = deviceId,
                 deviceToken = deviceToken,
                 pushKey = pushKey,
+                endpointKind = endpointKind,
+                fingerprint = fingerprint,
             )
         }
 
@@ -249,6 +261,8 @@ open class SecretStore
             const val K_DEVICE_ID = "deviceId"
             const val K_TOKEN = "deviceToken"
             const val K_PUSH_KEY = "pushKey"
+            const val K_ENDPOINT_KIND = "endpointKind"
+            const val K_FINGERPRINT = "fingerprint"
 
             /**
              * Only permanent keyset/AEAD corruption should reset the Keystore master key and wipe credentials.

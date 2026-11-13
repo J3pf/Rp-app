@@ -1,5 +1,7 @@
 package dev.j3pf.rp.ui.onboarding
 
+import javax.inject.Inject
+import java.util.concurrent.atomic.AtomicBoolean
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
@@ -41,12 +43,11 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.j3pf.rp.data.repo.PairResult
 import dev.j3pf.rp.data.repo.SessionRepository
 import dev.j3pf.rp.data.repo.SettingsRepository
+import dev.j3pf.rp.data.secure.Session
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.util.concurrent.atomic.AtomicBoolean
-import javax.inject.Inject
 
 @HiltViewModel
 class PairViewModel
@@ -61,12 +62,14 @@ class PairViewModel
         fun pair(
             url: String,
             code: String,
+            endpointKind: String = Session.ENDPOINT_RELAY,
+            fingerprint: String? = null,
         ) {
             if (_state.value.busy) return
             _state.update { PairUiState(busy = true) }
             viewModelScope.launch {
                 _state.update {
-                    when (val r = session.pair(url, code)) {
+                    when (val r = session.pair(url, code, endpointKind, fingerprint)) {
                         PairResult.Success -> PairUiState(done = true)
                         is PairResult.Failure -> PairUiState(error = r.message)
                     }
@@ -75,8 +78,8 @@ class PairViewModel
         }
 
         fun pairFromUri(text: String): Boolean {
-            val (u, c) = SessionRepository.parsePairingUri(text) ?: return false
-            pair(u, c)
+            val qr = SessionRepository.parsePairingQr(text) ?: return false
+            pair(qr.url, qr.code, qr.endpointKind, qr.fingerprint)
             return true
         }
 
@@ -97,6 +100,8 @@ fun OnboardingScreen(onStart: () -> Unit) {
 fun PairScreen(
     initialUrl: String?,
     initialCode: String?,
+    initialEndpointKind: String = Session.ENDPOINT_RELAY,
+    initialFingerprint: String? = null,
     onScan: () -> Unit,
     onPaired: () -> Unit,
     vm: PairViewModel = hiltViewModel(),
@@ -109,7 +114,7 @@ fun PairScreen(
         initialUrl = initialUrl,
         initialCode = initialCode,
         onScan = onScan,
-        onPair = { url, code -> vm.pair(url, code) },
+        onPair = { url, code -> vm.pair(url, code, initialEndpointKind, initialFingerprint) },
         onClearError = { vm.clearError() },
     )
 }
@@ -117,7 +122,7 @@ fun PairScreen(
 /** QR camera preview; pairing URI parsing and onboarding actions remain in the Android host. */
 @Composable
 fun ScanScreen(
-    onResult: (url: String, code: String) -> Unit,
+    onResult: (url: String, code: String, endpointKind: String, fingerprint: String?) -> Unit,
     onManual: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -147,11 +152,11 @@ fun ScanScreen(
     Box(Modifier.fillMaxSize()) {
         QrScannerView(
             onResult = { raw ->
-                val parsed = SessionRepository.parsePairingUri(raw)
+                val parsed = SessionRepository.parsePairingQr(raw)
                 if (parsed == null) {
                     invalid = true
                 } else if (handled.compareAndSet(false, true)) {
-                    onResult(parsed.first, parsed.second)
+                    onResult(parsed.url, parsed.code, parsed.endpointKind, parsed.fingerprint)
                 }
             },
             onCancel = onManual,

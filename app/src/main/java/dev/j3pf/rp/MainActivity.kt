@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import dev.j3pf.rp.data.pairing.PairingQrParser
 
 @AndroidEntryPoint
 class MainActivity : FragmentActivity() {
@@ -173,9 +174,9 @@ class MainActivity : FragmentActivity() {
             }
 
             intent.action == Intent.ACTION_VIEW && intent.data?.scheme == "rp" -> {
-                val u = intent.data?.getQueryParameter("u")
-                val c = intent.data?.getQueryParameter("c")
-                if (u != null && c != null) vm.post(NavTarget.Pair(u, c))
+                // El deep link es el mismo QR v2: se parsea con el parser compartido para no perder k/f.
+                val qr = intent.dataString?.let { PairingQrParser.parse(it) }
+                if (qr != null) vm.post(NavTarget.Pair(qr.url, qr.code, qr.endpointKind, qr.fingerprint))
             }
         }
     }

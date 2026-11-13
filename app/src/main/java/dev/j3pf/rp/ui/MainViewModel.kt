@@ -37,6 +37,8 @@ sealed interface NavTarget {
     data class Pair(
         val url: String,
         val code: String,
+        val endpointKind: String = Session.ENDPOINT_RELAY,
+        val fingerprint: String? = null,
     ) : NavTarget
 }
 

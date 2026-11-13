@@ -26,6 +26,8 @@ import dev.j3pf.rp.data.net.AnswerOutcome
 import dev.j3pf.rp.data.net.ApiResult
 import dev.j3pf.rp.data.net.ConnState
 import dev.j3pf.rp.data.net.WsReply
+import dev.j3pf.rp.data.pairing.PairingQr
+import dev.j3pf.rp.data.pairing.PairingQrParser
 import dev.j3pf.rp.data.ports.BiometricAuthResult
 import dev.j3pf.rp.data.ports.BiometricAuthorizer
 import dev.j3pf.rp.data.ports.SecretStore
@@ -1061,11 +1063,13 @@ class SharedAppController(
     fun pair(
         url: String,
         code: String,
+        endpointKind: String = Session.ENDPOINT_RELAY,
+        fingerprint: String? = null,
     ) {
         if (_pairState.value.busy) return
         _pairState.value = PairUiState(busy = true)
         scope.launch {
-            when (val res = sessionPolicy.pair(url, code)) {
+            when (val res = sessionPolicy.pair(url, code, endpointKind, fingerprint)) {
                 is PairResult.Success -> {
                     settingsStore.setOnboardingDone(true)
                     _isAppLocked.value = false
@@ -1085,10 +1089,16 @@ class SharedAppController(
     fun onQrScanned(raw: String) {
         val parsed = parsePairingQr(raw)
         if (parsed != null) {
-            val (u, c) = parsed
-            _currentRoute.value = PairRoute(url = u, code = c)
+            val route =
+                PairRoute(
+                    url = parsed.url,
+                    code = parsed.code,
+                    endpointKind = parsed.endpointKind,
+                    fingerprint = parsed.fingerprint,
+                )
+            _currentRoute.value = route
             if (secrets.current() == null) {
-                pair(u, c)
+                pair(parsed.url, parsed.code, parsed.endpointKind, parsed.fingerprint)
             }
         } else {
             _pairState.value = PairUiState(error = "Código QR no reconocido")
@@ -2705,23 +2715,8 @@ class SharedAppController(
             return "$scheme://$rest"
         }
 
-        fun parsePairingQr(raw: String): Pair<String, String>? {
-            val trimmed = raw.trim()
-            if (!trimmed.startsWith("rp://pair", ignoreCase = true)) return null
-            val query = trimmed.substringAfter('?', "")
-            if (query.isEmpty()) return null
-            val params =
-                query
-                    .split('&')
-                    .mapNotNull { part ->
-                        val idx = part.indexOf('=')
-                        if (idx <= 0) null else part.substring(0, idx) to percentDecodeComponent(part.substring(idx + 1))
-                    }.toMap()
-            val u = params["u"] ?: params["url"] ?: return null
-            val c = params["c"] ?: params["code"] ?: return null
-            if (u.isBlank() || c.isBlank()) return null
-            return u to c
-        }
+        /** QR v2 (PROTOCOLO-V2 §9); el parser vive en `:data-core` para compartirlo con Android. */
+        fun parsePairingQr(raw: String): PairingQr? = PairingQrParser.parse(raw)
 
         fun percentEncodeComponent(value: String): String {
             val bytes = value.encodeToByteArray()

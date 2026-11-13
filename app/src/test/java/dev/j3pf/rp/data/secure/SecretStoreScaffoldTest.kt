@@ -60,7 +60,7 @@ class SecretStoreScaffoldTest {
     }
 
     @Test
-    fun saveRoundTripsAllSixFieldsThroughAFreshInstance() {
+    fun saveRoundTripsEveryFieldThroughAFreshInstance() {
         val store1 = SecretStore(context)
         store1.save(session)
 
@@ -79,6 +79,38 @@ class SecretStoreScaffoldTest {
         val back = store2.current()
         assertEquals(session, back)
         assertEquals(session, store2.session.value)
+    }
+
+    @Test
+    fun aDirectSessionPersistsItsEndpointKindAndPinnedFingerprint() {
+        val direct =
+            session.copy(
+                endpointKind = Session.ENDPOINT_DIRECT,
+                fingerprint = "qLNV4haRjb3tLsm-JOmlOP",
+            )
+        SecretStore(context).save(direct)
+
+        val prefs = context.getSharedPreferences("rp_secrets", Context.MODE_PRIVATE)
+        // The packed session_v2 entry carries endpointKind and fingerprint inside the ciphertext.
+        assertEquals(1, prefs.all.size)
+        prefs.all.forEach { (k, v) ->
+            assertTrue("field $k leaked plaintext", !v.toString().contains(direct.fingerprint!!))
+        }
+
+        val back = SecretStore(context).current()
+        assertEquals(direct, back)
+        assertTrue(back?.isDirect == true)
+    }
+
+    @Test
+    fun aSessionWithNoPinnedIdentityReadsBackAsAPlainRelayPairing() {
+        // A relay pairing carries neither field, so both travel as their defaults.
+        SecretStore(context).save(session)
+
+        val back = SecretStore(context).current()
+        assertEquals(Session.ENDPOINT_RELAY, back?.endpointKind)
+        assertNull(back?.fingerprint)
+        assertTrue(back?.isDirect == false)
     }
 
     @Test

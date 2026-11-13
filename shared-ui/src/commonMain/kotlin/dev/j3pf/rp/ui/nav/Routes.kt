@@ -1,5 +1,6 @@
 package dev.j3pf.rp.ui.nav
 
+import dev.j3pf.rp.data.secure.Session
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -9,6 +10,10 @@ data object OnboardingRoute
 data class PairRoute(
     val url: String? = null,
     val code: String? = null,
+    /** `relay` o `direct` (PROTOCOLO-V2 §9); por defecto, relay. */
+    val endpointKind: String = Session.ENDPOINT_RELAY,
+    /** Huella de la clave del endpoint fijada por el QR; obligatoria cuando el endpoint es directo. */
+    val fingerprint: String? = null,
 )
 
 @Serializable

@@ -3,6 +3,13 @@
 All notable changes to **Rp-app** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Emparejamiento con QR v2 y pinning del endpoint**: la app lee `rp://pair?u=&c=[&k=relay|direct][&f=<huella>][&n=<nombre>]`. Un QR v1 sigue funcionando y se lee como relay; un `k=direct` **exige** `f` (22 caracteres base64url) y, si falta o no cuadra, el emparejamiento se rechaza en vez de degradar a claro. `Session` gana `endpointKind` y `fingerprint`, persistidos en los almacenes seguros de Android e iOS (una sesión escrita antes de v2 se lee como relay sin huella).
+- **`Sha256` y `EndpointIdentity` en `:data-core`**: SHA-256 en Kotlin puro (misma regla que `Aes256Gcm`: sin criptografía nativa propia en commonMain) y la huella `keyId` = 22 caracteres de base64url(SHA-256(SPKI DER)), verificada contra el mismo vector que la máquina y el relay.
+- **Un solo parser de QR** (`PairingQrParser` en `:data-core`) para Android, iOS y deep links, en lugar de dos implementaciones divergentes.
+
 ## [0.10.1] - 2026-12-02
 
 ### Added

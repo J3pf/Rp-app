@@ -2,7 +2,6 @@ package dev.j3pf.rp.data.repo
 
 import android.content.Context
 import android.os.Build
-import androidx.core.net.toUri
 import androidx.work.WorkManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.j3pf.rp.BuildConfig
@@ -13,6 +12,8 @@ import dev.j3pf.rp.data.db.DedupDao
 import dev.j3pf.rp.data.net.RelayApi
 import dev.j3pf.rp.data.net.RelayConnection
 import dev.j3pf.rp.data.secure.SecretStore
+import dev.j3pf.rp.data.pairing.PairingQr
+import dev.j3pf.rp.data.pairing.PairingQrParser
 import dev.j3pf.rp.data.secure.Session
 import dev.j3pf.rp.push.DirectPushService
 import dev.j3pf.rp.push.NotificationChannels
@@ -91,7 +92,9 @@ class SessionRepository
         suspend fun pair(
             rawUrl: String,
             rawCode: String,
-        ): PairResult = shared.pair(rawUrl, rawCode)
+            endpointKind: String = Session.ENDPOINT_RELAY,
+            fingerprint: String? = null,
+        ): PairResult = shared.pair(rawUrl, rawCode, endpointKind, fingerprint)
 
         /** Aplica el interruptor de canal directo/FCM en el relay y arranca/detiene el servicio. */
         suspend fun applyPushChannels(direct: Boolean) = shared.applyPushChannels(direct)
@@ -143,14 +146,13 @@ class SessionRepository
                 return if (ok) parsed.toString().trimEnd('/') else null
             }
 
-            /** Extrae (url, code) de un `rp://pair?u=…&c=…`. */
+            /** Extrae (url, code) de un `rp://pair?u=…&c=…`. Se mantiene para los llamantes v1. */
             fun parsePairingUri(text: String): Pair<String, String>? {
-                val t = text.trim()
-                if (!t.startsWith("rp://pair")) return null
-                val uri = t.toUri()
-                val u = uri.getQueryParameter("u") ?: return null
-                val c = uri.getQueryParameter("c") ?: return null
-                return u to c
+                val qr = parsePairingQr(text) ?: return null
+                return qr.url to qr.code
             }
+
+            /** QR v2 (PROTOCOLO-V2 §9): delega en el parser compartido con iOS. */
+            fun parsePairingQr(text: String): PairingQr? = PairingQrParser.parse(text)
         }
     }

@@ -122,11 +122,12 @@ class RemotePiAppTest {
         assertTrue(controller.navigateBack())
         assertEquals(AgentsRoute, controller.currentRoute.value)
 
-        // Parse QR deep link
-        assertEquals(
-            "https://relay.example.com" to "ABCD12",
-            SharedAppController.parsePairingQr("rp://pair?u=https%3A%2F%2Frelay.example.com&c=ABCD12"),
-        )
+        // Parse QR deep link: a v1 QR is a relay endpoint with no pinned fingerprint.
+        val qr = SharedAppController.parsePairingQr("rp://pair?u=https%3A%2F%2Frelay.example.com&c=ABCD12")
+        assertEquals("https://relay.example.com", qr?.url)
+        assertEquals("ABCD12", qr?.code)
+        assertEquals(Session.ENDPOINT_RELAY, qr?.endpointKind)
+        assertNull(qr?.fingerprint)
 
         // Logout clears session and returns to OnboardingRoute
         controller.logout()

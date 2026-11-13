@@ -196,7 +196,7 @@ fun RpRoot(
             when (t) {
                 is NavTarget.Pair -> {
                     if (session == null) {
-                        nav.navigate(PairRoute(t.url, t.code))
+                        nav.navigate(PairRoute(t.url, t.code, t.endpointKind, t.fingerprint))
                     } else {
                         pendingPairTarget = t
                     }
@@ -340,7 +340,9 @@ fun RpRoot(
                         composable<OnboardingRoute> { OnboardingScreen(onStart = { nav.navigate(ScanRoute) }) }
                         composable<ScanRoute> {
                             ScanScreen(
-                                onResult = { u, c -> nav.navigate(PairRoute(u, c)) { popUpTo<ScanRoute> { inclusive = true } } },
+                                onResult = { u, c, kind, fp ->
+                                    nav.navigate(PairRoute(u, c, kind, fp)) { popUpTo<ScanRoute> { inclusive = true } }
+                                },
                                 onManual = { nav.navigate(PairRoute()) { popUpTo<ScanRoute> { inclusive = true } } },
                             )
                         }
@@ -349,6 +351,8 @@ fun RpRoot(
                             PairScreen(
                                 initialUrl = r.url,
                                 initialCode = r.code,
+                                initialEndpointKind = r.endpointKind,
+                                initialFingerprint = r.fingerprint,
                                 onScan = { nav.navigate(ScanRoute) },
                                 onPaired = {
                                     selectedSplitAgentId = null
@@ -501,7 +505,7 @@ fun RpRoot(
                 TextButton(
                     onClick = {
                         pendingPairTarget = null
-                        nav.navigate(PairRoute(pending.url, pending.code))
+                        nav.navigate(PairRoute(pending.url, pending.code, pending.endpointKind, pending.fingerprint))
                     },
                 ) {
                     Text("Continuar")
