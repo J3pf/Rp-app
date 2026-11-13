@@ -41,7 +41,9 @@ open class SecretStore
     @Inject
     constructor(
         @ApplicationContext private val context: Context,
-    ) : SecretStore {
+    ) :
+        SecretStore,
+        dev.j3pf.rp.data.crypto.DeviceKeyStore {
         private val prefs: SharedPreferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         private val aeadLock = Any()
 
@@ -139,6 +141,16 @@ open class SecretStore
         override fun clear() {
             prefs.edit { clear() }
             _session.value = null
+        }
+
+        /** Par E2E del dispositivo (PROTOCOLO-V2 §1): cifrado con la misma clave maestra que el token. */
+        override fun readDeviceKey(tag: String): String? = get(tag)
+
+        override fun writeDeviceKey(
+            tag: String,
+            value: String,
+        ) {
+            prefs.edit { putString(tag, encryptField(tag, value)) }
         }
 
         override fun newRelayId(): String =

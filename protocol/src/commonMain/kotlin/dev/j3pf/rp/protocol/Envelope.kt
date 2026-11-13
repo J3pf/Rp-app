@@ -37,7 +37,12 @@ data class Envelope(
     inline fun <reified T> body(): T = RpJson.decodeFromJsonElement(d)
 
     companion object {
-        fun parse(text: String): Envelope = RpJson.decodeFromString(serializer(), text)
+        fun parse(text: String): Envelope {
+            val envelope = RpJson.decodeFromString(serializer(), text)
+            val body = envelope.d as? JsonObject ?: return envelope
+            val opened = ContentCodec.resolve(envelope.t, body, envelope.id)
+            return if (opened === body) envelope else envelope.copy(d = opened)
+        }
 
         fun parseOrNull(text: String): Envelope? = runCatching { parse(text) }.getOrNull()
 

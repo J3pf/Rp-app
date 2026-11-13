@@ -7,6 +7,7 @@ import dev.j3pf.rp.client.ws.ReconnectingSocketPolicy
 import dev.j3pf.rp.client.ws.RelayLock
 import dev.j3pf.rp.client.ws.UrlSessionSocketDriver
 import dev.j3pf.rp.data.crypto.Aes256Gcm
+import dev.j3pf.rp.data.crypto.DEVICE_KEY_TAG
 import dev.j3pf.rp.data.net.WsReply
 import dev.j3pf.rp.data.ports.BiometricAuthResult
 import dev.j3pf.rp.data.ports.BiometricAuthorizer
@@ -108,6 +109,8 @@ object IosKeychainStoreBridge {
                 EncryptedKeyValueSecretStore.K_DEVICE_ID,
                 EncryptedKeyValueSecretStore.K_TOKEN,
                 EncryptedKeyValueSecretStore.K_PUSH_KEY,
+                EncryptedKeyValueSecretStore.K_NSE_PUSH_KEY,
+                DEVICE_KEY_TAG,
             )
 
         override fun getString(key: String): String? = getHook?.invoke(key, accessGroup)

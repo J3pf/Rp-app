@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import dagger.hilt.android.HiltAndroidApp
+import dev.j3pf.rp.data.crypto.E2eContentHub
 import dev.j3pf.rp.data.net.RelayConnection
 import dev.j3pf.rp.data.ports.BiometricAuthorizer
 import dev.j3pf.rp.data.repo.AgentsRepository
@@ -11,6 +12,7 @@ import dev.j3pf.rp.data.repo.AttachmentsRepository
 import dev.j3pf.rp.data.repo.HostRepository
 import dev.j3pf.rp.data.repo.MachinesRepository
 import dev.j3pf.rp.data.repo.PromptsRepository
+import dev.j3pf.rp.data.secure.SecretStore
 import dev.j3pf.rp.di.AppScope
 import dev.j3pf.rp.push.NotificationChannels
 import kotlinx.coroutines.CoroutineScope
@@ -40,6 +42,8 @@ class RpApp :
 
     @Inject lateinit var biometricAuthorizer: BiometricAuthorizer
 
+    @Inject lateinit var secrets: SecretStore
+
     @Inject
     @AppScope
     lateinit var appScope: CoroutineScope
@@ -50,6 +54,9 @@ class RpApp :
     override fun onCreate() {
         super.onCreate()
         channels.ensureServiceChannel()
+        // Modo directo: a partir de aquí los campos sellados llegan ya descifrados a los repositorios.
+        // Sin par de claves (o sin clave de la máquina todavía) la app sigue funcionando en claro.
+        E2eContentHub.install(secrets)
         // Los repositorios escuchan el bus de mensajes del relay y mantienen Room al día.
         machines.start()
         agents.start()

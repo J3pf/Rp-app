@@ -63,6 +63,10 @@ data class MachineSummary(
     val openPromptCount: Int = 0,
     val hostOnline: Boolean = false,
     val quotas: List<MachineQuota>? = null,
+    /** Clave pública P-256 (SPKI base64url) para el contenido sellado; opcional en v1 (PROTOCOLO-V2 §7). */
+    val pubkey: String? = null,
+    /** Capacidades que anuncia este extremo; `enc1` habilita el contenido sellado. */
+    val caps: List<String>? = null,
 )
 
 @Serializable

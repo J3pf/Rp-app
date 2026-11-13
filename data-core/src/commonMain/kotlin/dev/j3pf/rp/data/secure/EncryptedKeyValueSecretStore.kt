@@ -2,6 +2,7 @@ package dev.j3pf.rp.data.secure
 
 import dev.j3pf.rp.data.crypto.Aes256Gcm
 import dev.j3pf.rp.data.crypto.AesGcmSecureCrypto
+import dev.j3pf.rp.data.crypto.DeviceKeyStore
 import dev.j3pf.rp.data.crypto.platformSecureRandom
 import dev.j3pf.rp.data.ports.SecretStore
 import dev.j3pf.rp.data.ports.SecureCrypto
@@ -108,7 +109,9 @@ class EncryptedKeyValueSecretStore(
     private val cryptoFactory: (masterKey: ByteArray) -> SecureCrypto = { masterKey ->
         AesGcmSecureCrypto(masterKey, random)
     },
-) : SecretStore {
+) :
+    SecretStore,
+    DeviceKeyStore {
     @Volatile
     private var cachedCrypto: SecureCrypto? = null
 
@@ -162,6 +165,17 @@ class EncryptedKeyValueSecretStore(
             SESSION_KEYS.forEach { runCatching { backing.remove(it) } }
             loadedFromLegacy = false
         }
+    }
+
+    /** Par E2E del dispositivo (PROTOCOLO-V2 §1): cifrado con la misma clave maestra que el token. */
+    override fun readDeviceKey(tag: String): String? = runCatching { getDecrypted(getOrCreateCrypto(), tag) }.getOrNull()
+
+    override fun writeDeviceKey(
+        tag: String,
+        value: String,
+    ) {
+        val crypto = getOrCreateCrypto()
+        backing.putString(tag, crypto.encrypt(tag, value))
     }
 
     override fun clear() {

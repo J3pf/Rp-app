@@ -26,6 +26,8 @@ import dev.j3pf.rp.data.net.AnswerOutcome
 import dev.j3pf.rp.data.net.ApiResult
 import dev.j3pf.rp.data.net.ConnState
 import dev.j3pf.rp.data.net.WsReply
+import dev.j3pf.rp.data.crypto.DeviceKeyStore
+import dev.j3pf.rp.data.crypto.E2eContentHub
 import dev.j3pf.rp.data.pairing.PairingQr
 import dev.j3pf.rp.data.pairing.PairingQrParser
 import dev.j3pf.rp.data.ports.BiometricAuthResult
@@ -188,6 +190,12 @@ class SharedAppController(
     private val onFileDownloaded: ((HostFileExportResult, ByteArray) -> Unit)? = null,
     private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
+    init {
+        // Modo directo: si el almacén de secretos también guarda el par E2E, desde aquí los campos
+        // sellados llegan descifrados al resto de la app (Android lo instala en su Application).
+        (secrets as? DeviceKeyStore)?.let { E2eContentHub.install(it) }
+    }
+
     private val storeLock = RelayLock()
 
     val bus = RelayMessageBus()
