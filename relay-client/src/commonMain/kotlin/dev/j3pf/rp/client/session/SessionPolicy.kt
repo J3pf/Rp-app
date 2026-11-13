@@ -22,10 +22,20 @@ class SessionPolicy(
     private val revokeDevice: suspend (String) -> ApiResult<OkResponse>,
     private val platform: SessionPlatform,
 ) {
+    /**
+     * Empareja el dispositivo. Con `endpointKind = direct` la huella del QR es obligatoria: sin ella no
+     * hay contra qué fijar la clave de la máquina, así que el emparejamiento se rechaza (PROTOCOLO-V2 §9).
+     */
     suspend fun pair(
         rawUrl: String,
         rawCode: String,
+        endpointKind: String = Session.ENDPOINT_RELAY,
+        fingerprint: String? = null,
     ): PairResult {
+        val pinned = fingerprint?.trim()?.takeIf { it.isNotEmpty() }
+        if (endpointKind == Session.ENDPOINT_DIRECT && pinned == null) {
+            return PairResult.Failure("Este QR no trae la huella del endpoint: vuelve a escanearlo desde /rp serve")
+        }
         val url = normalizeUrl(rawUrl) ?: return PairResult.Failure("URL del relay no válida (debe ser https://…)")
         val code =
             rawCode
@@ -68,6 +78,8 @@ class SessionPolicy(
                 deviceId = paired.deviceId,
                 deviceToken = paired.deviceToken,
                 pushKey = paired.pushKey,
+                endpointKind = endpointKind,
+                fingerprint = pinned,
             ),
         )
         val direct = platform.directPush()

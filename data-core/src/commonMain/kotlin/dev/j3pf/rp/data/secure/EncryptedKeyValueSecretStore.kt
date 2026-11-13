@@ -273,6 +273,9 @@ class EncryptedKeyValueSecretStore(
                 deviceId = deviceId,
                 deviceToken = deviceToken,
                 pushKey = pushKey,
+                // Sessions stored before v2 have neither field: they are plain relay pairings.
+                endpointKind = getDecrypted(crypto, K_ENDPOINT_KIND) ?: Session.ENDPOINT_RELAY,
+                fingerprint = getDecrypted(crypto, K_FINGERPRINT)?.takeIf { it.isNotBlank() },
             )
         } catch (_: IllegalArgumentException) {
             runCatching { clearEncryptedSessionEntries() }
@@ -292,6 +295,8 @@ class EncryptedKeyValueSecretStore(
             put(K_DEVICE_ID, session.deviceId)
             put(K_TOKEN, session.deviceToken)
             put(K_PUSH_KEY, session.pushKey)
+            put(K_ENDPOINT_KIND, session.endpointKind)
+            session.fingerprint?.let { put(K_FINGERPRINT, it) }
         }.toString()
 
     private fun decodeSessionJson(rawJson: String): Session? {
@@ -302,6 +307,9 @@ class EncryptedKeyValueSecretStore(
         val deviceId = obj.stringField(K_DEVICE_ID) ?: return null
         val deviceToken = obj.stringField(K_TOKEN) ?: return null
         val pushKey = obj.stringField(K_PUSH_KEY) ?: return null
+        // Sessions written before v2 carry neither field: they are plain relay pairings.
+        val endpointKind = obj.stringField(K_ENDPOINT_KIND) ?: Session.ENDPOINT_RELAY
+        val fingerprint = obj.stringField(K_FINGERPRINT)?.takeIf { it.isNotBlank() }
         return Session(
             relayId = relayId,
             relayUrl = relayUrl,
@@ -309,6 +317,8 @@ class EncryptedKeyValueSecretStore(
             deviceId = deviceId,
             deviceToken = deviceToken,
             pushKey = pushKey,
+            endpointKind = endpointKind,
+            fingerprint = fingerprint,
         )
     }
 
@@ -360,6 +370,8 @@ class EncryptedKeyValueSecretStore(
         const val K_DEVICE_ID = "deviceId"
         const val K_TOKEN = "deviceToken"
         const val K_PUSH_KEY = "pushKey"
+        const val K_ENDPOINT_KIND = "endpointKind"
+        const val K_FINGERPRINT = "fingerprint"
         const val K_NSE_PUSH_KEY = "rp_nse_push_key"
         const val TRANSIENT_READ_ERROR_SENTINEL = "__RP_TRANSIENT_KEYCHAIN_ERROR__"
         private val SESSION_KEYS =
@@ -370,6 +382,8 @@ class EncryptedKeyValueSecretStore(
                 K_DEVICE_ID,
                 K_TOKEN,
                 K_PUSH_KEY,
+                K_ENDPOINT_KIND,
+                K_FINGERPRINT,
             )
         private const val HEX_DIGITS = "0123456789abcdef"
     }

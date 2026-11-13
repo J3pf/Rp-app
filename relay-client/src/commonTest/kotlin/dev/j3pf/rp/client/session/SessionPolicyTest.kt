@@ -493,6 +493,29 @@ class SessionPolicyTest {
         }
 
     @Test
+    fun pairingWithADirectEndpointRequiresAndStoresTheFingerprint() = runTest {
+        val rejected = Fixture()
+        val failure = rejected.policy.pair("https://direct.example", "ABCD2345", Session.ENDPOINT_DIRECT)
+        assertTrue(failure is PairResult.Failure)
+        assertTrue((failure as PairResult.Failure).message.contains("huella"))
+        assertTrue(rejected.events.none { it.startsWith("pair:") })
+
+        val accepted = Fixture()
+        assertEquals(PairResult.Success, accepted.policy.pair("https://direct.example", "ABCD2345", Session.ENDPOINT_DIRECT, "qLNV4haRjb3tLsm-JOmlOP"))
+        assertEquals(Session.ENDPOINT_DIRECT, accepted.session?.endpointKind)
+        assertEquals("qLNV4haRjb3tLsm-JOmlOP", accepted.session?.fingerprint)
+        assertTrue(accepted.session?.isDirect == true)
+    }
+
+    @Test
+    fun aRelayPairingKeepsTheV1Shape() = runTest {
+        val f = Fixture()
+        assertEquals(PairResult.Success, f.policy.pair("https://relay.example", "ABCD2345"))
+        assertEquals(Session.ENDPOINT_RELAY, f.session?.endpointKind)
+        assertEquals(null, f.session?.fingerprint)
+    }
+
+    @Test
     fun sessionWsBaseRetainsExistingConversionBehavior() {
         val s = Fixture().old
         assertEquals("wss://relay/path", s.copy(relayUrl = "https://relay/path///").wsBase)

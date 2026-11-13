@@ -272,3 +272,57 @@ class EncryptedKeyValueSecretStoreTest {
         assertNull(tamperedNativeStore.current())
     }
 }
+
+/**
+ * Protocol v2 fields (endpoint kind and pinned fingerprint) must survive a reload and must default to a
+ * plain relay pairing for sessions written before v2 existed.
+ */
+class EncryptedKeyValueSecretStoreEndpointTest {
+    private val backing = InMemorySecretKeyValueBacking()
+
+    private fun store() = EncryptedKeyValueSecretStore(backing = backing, accessGroup = "group", onPushKeyChanged = { _, _ -> })
+
+    @Test
+    fun roundTripsEndpointKindAndFingerprint() {
+        val store = store()
+        store.save(
+            Session(
+                relayId = "rid",
+                relayUrl = "https://direct.example",
+                relayName = "direct",
+                deviceId = "dev",
+                deviceToken = "tok",
+                pushKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+                endpointKind = Session.ENDPOINT_DIRECT,
+                fingerprint = "qLNV4haRjb3tLsm-JOmlOP",
+            ),
+        )
+
+        val reloaded = store().current()
+        assertEquals(Session.ENDPOINT_DIRECT, reloaded?.endpointKind)
+        assertEquals("qLNV4haRjb3tLsm-JOmlOP", reloaded?.fingerprint)
+        assertTrue(reloaded?.isDirect == true)
+    }
+
+    @Test
+    fun aSessionWrittenWithoutTheNewFieldsReadsAsAPlainRelayPairing() {
+        val store = store()
+        store.save(
+            Session(
+                relayId = "rid",
+                relayUrl = "https://relay.example",
+                relayName = "relay",
+                deviceId = "dev",
+                deviceToken = "tok",
+                pushKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            ),
+        )
+        // Simulate a pre-v2 entry: the endpoint keys simply are not there.
+        backing.remove(EncryptedKeyValueSecretStore.K_ENDPOINT_KIND)
+        backing.remove(EncryptedKeyValueSecretStore.K_FINGERPRINT)
+
+        val reloaded = store().current()
+        assertEquals(Session.ENDPOINT_RELAY, reloaded?.endpointKind)
+        assertNull(reloaded?.fingerprint)
+    }
+}
