@@ -126,6 +126,7 @@ data class HealthResponse(
 @Serializable
 data class HostBackends(
     val herdr: String? = null,
+    val rex: String? = null,
     val tmux: String? = null,
     val wt: Boolean = false,
     val console: Boolean = false,
@@ -218,6 +219,7 @@ data class HostSpawned(
     val backend: String? = null,
     val herdr: HerdrSpawnLoc? = null,
     val tmuxSession: String? = null,
+    val rex: RexSpawnLoc? = null,
 )
 
 @Serializable
@@ -230,4 +232,11 @@ data class HostKill(
 data class HerdrSpawnLoc(
     val workspaceId: String? = null,
     val paneId: String? = null,
+)
+
+@Serializable
+data class RexSpawnLoc(
+    val sessionId: String? = null,
+    val windowId: String? = null,
+    val blockId: String? = null,
 )

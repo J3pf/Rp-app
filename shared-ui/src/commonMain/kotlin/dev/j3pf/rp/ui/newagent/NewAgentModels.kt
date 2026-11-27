@@ -43,6 +43,7 @@ data class NewAgentUi(
             buildList {
                 host?.backends?.let { b ->
                     if (b.herdr != null) add("herdr")
+                    if (b.rex != null) add("rex")
                     if (b.tmux != null) add("tmux")
                     if (b.wt) add("wt")
                     if (b.console) add("console")
@@ -68,6 +69,7 @@ data class NewAgentUi(
 fun backendLabel(b: String): String =
     when (b) {
         "herdr" -> "herdr"
+        "rex" -> "Rex"
         "tmux" -> "tmux"
         "wt" -> "Windows Terminal"
         "console" -> "Consola"

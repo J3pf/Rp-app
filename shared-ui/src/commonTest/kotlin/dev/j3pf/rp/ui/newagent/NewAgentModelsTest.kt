@@ -12,6 +12,7 @@ class NewAgentModelsTest {
     @Test
     fun backendLabels() {
         assertEquals("herdr", backendLabel("herdr"))
+        assertEquals("Rex", backendLabel("rex"))
         assertEquals("tmux", backendLabel("tmux"))
         assertEquals("Windows Terminal", backendLabel("wt"))
         assertEquals("Consola", backendLabel("console"))
@@ -49,6 +50,7 @@ class NewAgentModelsTest {
         val backends =
             HostBackends(
                 herdr = "1.0.0",
+                rex = "0.1.0-preview.25",
                 tmux = "3.2",
                 wt = true,
                 console = false,
@@ -61,7 +63,7 @@ class NewAgentModelsTest {
                         backends = backends,
                     ),
             )
-        assertEquals(listOf("herdr", "tmux", "wt"), ui.backends)
+        assertEquals(listOf("herdr", "rex", "tmux", "wt"), ui.backends)
     }
 
     @Test
