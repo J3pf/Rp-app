@@ -185,8 +185,14 @@ internal fun infoDialogRows(
     liveModel: String? = null,
     liveThinking: String? = null,
     contextSummary: String? = null,
-): List<Pair<String, String?>> =
-    listOf(
+): List<Pair<String, String?>> {
+    val muxLabel =
+        if (agent.herdr?.paneId?.startsWith("block:") == true || agent.agentId.contains(":rex:")) {
+            "rex"
+        } else {
+            "herdr"
+        }
+    return listOf(
         "PC" to agent.machineName,
         "Carpeta" to if (agent.redacted) null else agent.cwd,
         "Rama" to if (agent.redacted) null else agent.gitBranch,
@@ -194,10 +200,11 @@ internal fun infoDialogRows(
         "Razonamiento" to liveThinking,
         "Contexto" to contextSummary,
         "Lanzador" to agent.launcher,
-        "herdr" to agent.herdr?.let { listOfNotNull(it.workspaceId, cleanHerdrTabId(it.tabId), it.paneId).joinToString(" / ") },
+        muxLabel to agent.herdr?.let { listOfNotNull(it.workspaceId, cleanHerdrTabId(it.tabId), it.paneId).joinToString(" / ") },
         "Modo gentle" to agent.gentleMode,
         "Id" to agent.agentId,
     )
+}
 
 @Composable
 fun InfoDialog(

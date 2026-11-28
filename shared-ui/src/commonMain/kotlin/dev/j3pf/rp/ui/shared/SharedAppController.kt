@@ -718,12 +718,14 @@ class SharedAppController(
                 val counts = welcome.openPrompts.groupingBy { it.agentId }.eachCount()
                 val onlineHerdrMachines =
                     welcome.agents
-                        .filter { it.online && (it.herdr != null || it.agentId.contains(":herdr:")) }
+                        .filter { it.online && (it.herdr != null || it.agentId.contains(":herdr:") || it.agentId.contains(":rex:")) }
                         .map { it.machineId }
                         .toSet()
                 val (staleHerdr, liveAgents) =
                     welcome.agents.partition {
-                        !it.online && it.machineId in onlineHerdrMachines && (it.herdr != null || it.agentId.contains(":herdr:"))
+                        !it.online &&
+                            it.machineId in onlineHerdrMachines &&
+                            (it.herdr != null || it.agentId.contains(":herdr:") || it.agentId.contains(":rex:"))
                     }
                 val prevById = _agents.value.associateBy { it.agentId }
                 _agents.value =
@@ -1168,7 +1170,7 @@ class SharedAppController(
                         when (wsClient.request(Envelope.of(MsgType.AGENT_FORGET, ref, id = newId()))) {
                             is WsReply.Ok -> {
                                 _agents.update { list -> list.filterNot { it.agentId == agentId } }
-                                _actionMessage.value = "No había un pane de Herdr vinculado; el historial quedó archivado."
+                                _actionMessage.value = "No había un panel de terminal vinculado; el historial quedó archivado."
                                 onClosed()
                             }
 
@@ -1210,7 +1212,12 @@ class SharedAppController(
     fun resumeAgent(agent: AgentSummary) {
         val cwd = agent.cwd ?: return
         val host = _hosts.value[agent.machineId]
-        val effectiveBackend = host?.defaultBackend ?: if (host?.backends?.herdr != null) "herdr" else null
+        val effectiveBackend =
+            host?.defaultBackend ?: when {
+                host?.backends?.herdr != null -> "herdr"
+                host?.backends?.rex != null -> "rex"
+                else -> null
+            }
         val target = if (effectiveBackend == "herdr") HerdrTarget(type = "workspace") else null
         scope.launch {
             val reply =

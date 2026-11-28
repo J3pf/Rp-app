@@ -109,7 +109,7 @@ class AgentsLifecycleTest {
             }
         }
 
-        rule.onNodeWithText("Esto cerrará el pane en Herdr y detendrá el agente").assertIsDisplayed()
+        rule.onNodeWithText("Esto cerrará el panel del terminal y detendrá el agente").assertIsDisplayed()
         rule.onNodeWithText("Cerrar agente").performClick()
         rule.runOnIdle { assertEquals(1, confirms) }
     }
@@ -138,7 +138,7 @@ class AgentsLifecycleTest {
             assertEquals(0, confirms)
             assertEquals(1, cancels)
         }
-        assertTrue(rule.onAllNodesWithText("Esto cerrará el pane en Herdr y detendrá el agente").fetchSemanticsNodes().isEmpty())
+        assertTrue(rule.onAllNodesWithText("Esto cerrará el panel del terminal y detendrá el agente").fetchSemanticsNodes().isEmpty())
     }
 
     @Test
