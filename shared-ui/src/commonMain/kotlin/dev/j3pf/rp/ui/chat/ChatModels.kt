@@ -1,5 +1,8 @@
 package dev.j3pf.rp.ui.chat
 
+import androidx.compose.runtime.Immutable
+import dev.j3pf.rp.protocol.AgentSummary
+
 /** Método de entrega elegido en el compositor (PLAN-APP §3). */
 enum class DeliveryChoice(
     val label: String,
@@ -17,3 +20,24 @@ enum class AttachmentUploadState {
     DONE,
     ERROR,
 }
+
+@Immutable
+data class TerminalQuickAction(
+    val label: String,
+    val command: String,
+    val isDestructive: Boolean = false,
+)
+
+val TERMINAL_QUICK_ACTIONS: List<TerminalQuickAction> =
+    listOf(
+        TerminalQuickAction(label = "📺 Leer", command = "/term"),
+        TerminalQuickAction(label = "⏎ Enter", command = "/term enter"),
+        TerminalQuickAction(label = "⎋ Esc", command = "/term esc"),
+        TerminalQuickAction(label = "^C Ctrl+C", command = "/term ctrl+c", isDestructive = true),
+        TerminalQuickAction(label = "⇥ Tab", command = "/term tab"),
+        TerminalQuickAction(label = "y ⏎", command = "/term y"),
+        TerminalQuickAction(label = "n ⏎", command = "/term n"),
+    )
+
+fun supportsQuickTerminalBar(agent: AgentSummary?): Boolean =
+    agent != null && agent.online && (agent.herdr != null || agent.launcher != "pi")

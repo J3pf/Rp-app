@@ -1,9 +1,15 @@
 package dev.j3pf.rp.ui.chat
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -45,7 +51,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.j3pf.rp.protocol.AgentSummary
@@ -106,6 +115,7 @@ data class ChatComposerActions(
     val onAbort: () -> Unit = {},
     val onDismissShortcuts: () -> Unit = {},
     val onPreviewAttachment: (String) -> Unit = {},
+    val onSendTerminalCommand: ((String) -> Unit)? = null,
 )
 
 @Composable
@@ -136,6 +146,7 @@ fun ChatComposer(
     onAbort: () -> Unit = {},
     showShortcuts: Boolean = false,
     onDismissShortcuts: () -> Unit = {},
+    onSendTerminalCommand: ((String) -> Unit)? = null,
 ) {
     ChatComposer(
         state =
@@ -169,6 +180,7 @@ fun ChatComposer(
                 onVoiceStop = onVoiceStop,
                 onAbort = onAbort,
                 onDismissShortcuts = onDismissShortcuts,
+                onSendTerminalCommand = onSendTerminalCommand,
             ),
     )
 }
@@ -205,9 +217,12 @@ fun ChatComposer(
     val onVoiceStop = actions.onVoiceStop
     val onAbort = actions.onAbort
     val onDismissShortcuts = actions.onDismissShortcuts
+    val onSendTerminalCommand = actions.onSendTerminalCommand
 
     var attachMenu by remember { mutableStateOf(false) }
     var choiceMenu by remember { mutableStateOf(false) }
+    var showQuickTermBar by remember(agent?.agentId) { mutableStateOf(false) }
+    val canQuickTerm = onSendTerminalCommand != null && supportsQuickTerminalBar(agent)
 
     val canSendNow = canSend && (text.isNotBlank() || attachments.isNotEmpty())
 
@@ -427,6 +442,86 @@ fun ChatComposer(
                     }
                 }
             }
+            val haptic = LocalHapticFeedback.current
+            AnimatedVisibility(
+                visible = showQuickTermBar && canQuickTerm,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                val quickTermScroll = rememberScrollState()
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalEdgeFade(quickTermScroll, edgeColor = MaterialTheme.colorScheme.surface)
+                            .horizontalScroll(quickTermScroll),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TERMINAL_QUICK_ACTIONS.forEach { action ->
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color =
+                                if (action.isDestructive) {
+                                    MaterialTheme.colorScheme.errorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                },
+                            border =
+                                BorderStroke(
+                                    1.dp,
+                                    if (action.isDestructive) {
+                                        MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                                    },
+                                ),
+                            modifier =
+                                Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable {
+                                        haptic.performHapticFeedback(
+                                            if (action.isDestructive) {
+                                                HapticFeedbackType.LongPress
+                                            } else {
+                                                HapticFeedbackType.TextHandleMove
+                                            },
+                                        )
+                                        onSendTerminalCommand?.invoke(action.command)
+                                    },
+                        ) {
+                            Text(
+                                text = action.label,
+                                style =
+                                    MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.sp,
+                                    ),
+                                color =
+                                    if (action.isDestructive) {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    },
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                        modifier = Modifier.clip(CircleShape).clickable { showQuickTermBar = false },
+                    ) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = "Ocultar teclas rápidas de terminal",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(5.dp).size(14.dp),
+                        )
+                    }
+                }
+            }
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Column {
                     Surface(
@@ -453,7 +548,59 @@ fun ChatComposer(
                         })
                     }
                 }
-                val haptic = LocalHapticFeedback.current
+                if (canQuickTerm) {
+                    Surface(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showQuickTermBar = !showQuickTermBar
+                        },
+                        shape = CircleShape,
+                        color =
+                            if (showQuickTermBar) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+                            },
+                        border =
+                            BorderStroke(
+                                1.dp,
+                                if (showQuickTermBar) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                },
+                            ),
+                        modifier =
+                            Modifier
+                                .size(40.dp)
+                                .semantics {
+                                    contentDescription =
+                                        if (showQuickTermBar) {
+                                            "Ocultar barra de teclas de terminal"
+                                        } else {
+                                            "Mostrar barra de teclas de terminal"
+                                        }
+                                },
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = ">_",
+                                style =
+                                    MaterialTheme.typography.labelMedium.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                    ),
+                                color =
+                                    if (showQuickTermBar) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                            )
+                        }
+                    }
+                }
                 val hasDraft = text.isNotBlank() || attachments.isNotEmpty()
                 val isAbortMode = working && !hasDraft && !sending && !isListening
                 val isVoiceMode = !working && !hasDraft && !sending && isVoiceAvailable

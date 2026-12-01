@@ -271,6 +271,7 @@ fun ChatContent(
                     onAbort = onAbort,
                     showShortcuts = showQuickShortcuts,
                     onDismissShortcuts = { showQuickShortcuts = false },
+                    onSendTerminalCommand = onSendTerminalCommand,
                     voiceInputHost = voiceInputHost,
                     isVoiceInputAvailable = isVoiceInputAvailable,
                 )
@@ -602,6 +603,7 @@ internal fun Composer(
     onAbort: () -> Unit = {},
     showShortcuts: Boolean = false,
     onDismissShortcuts: () -> Unit = {},
+    onSendTerminalCommand: ((String) -> Unit)? = null,
     voiceInputHost: VoiceInputHost? = null,
     isVoiceInputAvailable: Boolean = false,
 ) {
@@ -757,6 +759,7 @@ internal fun Composer(
                 onVoiceStop = voiceInput::stopListening,
                 onAbort = onAbort,
                 onDismissShortcuts = onDismissShortcuts,
+                onSendTerminalCommand = onSendTerminalCommand,
             ),
     )
 

@@ -50,4 +50,49 @@ class ChatModelsTest {
         assertTrue("herdr" in herdrRows)
         assertEquals("w1 / t1 / w1:p1", herdrRows["herdr"])
     }
+
+    @Test
+    fun terminalQuickActionsExposeExpectedCommands() {
+        assertEquals(
+            listOf("/term", "/term enter", "/term esc", "/term ctrl+c", "/term tab", "/term y", "/term n"),
+            TERMINAL_QUICK_ACTIONS.map { it.command },
+        )
+        assertEquals(
+            listOf("/term ctrl+c"),
+            TERMINAL_QUICK_ACTIONS.filter { it.isDestructive }.map { it.command },
+        )
+    }
+
+    @Test
+    fun supportsQuickTerminalBarOnlyForOnlineExternalOrMultiplexerAgents() {
+        val onlineHerdr =
+            AgentSummary(
+                agentId = "m1:herdr:p1",
+                machineId = "m1",
+                online = true,
+                launcher = "pi",
+                herdr = HerdrInfo(workspaceId = "w1", tabId = "t1", paneId = "p1"),
+            )
+        val onlineExternal =
+            AgentSummary(
+                agentId = "m1:claude:1",
+                machineId = "m1",
+                online = true,
+                launcher = "claude",
+            )
+        val offlineHerdr = onlineHerdr.copy(online = false)
+        val nativePi =
+            AgentSummary(
+                agentId = "m1:pi:1",
+                machineId = "m1",
+                online = true,
+                launcher = "pi",
+            )
+
+        assertTrue(supportsQuickTerminalBar(onlineHerdr))
+        assertTrue(supportsQuickTerminalBar(onlineExternal))
+        assertEquals(false, supportsQuickTerminalBar(offlineHerdr))
+        assertEquals(false, supportsQuickTerminalBar(nativePi))
+        assertEquals(false, supportsQuickTerminalBar(null))
+    }
 }

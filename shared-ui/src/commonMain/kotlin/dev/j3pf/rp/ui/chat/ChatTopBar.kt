@@ -246,8 +246,7 @@ fun ChatTopBar(
     val canPeekTerminal =
         !readOnly &&
             onSendTerminalCommand != null &&
-            agent?.online == true &&
-            (agent.herdr != null || agent.launcher != "pi")
+            supportsQuickTerminalBar(agent)
 
     Column(modifier = Modifier.fillMaxWidth()) {
         TopAppBar(
@@ -798,29 +797,29 @@ fun ChatTopBar(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val termActions =
-                        listOf(
-                            "📺 Leer" to "/term",
-                            "⏎ Enter" to "/term enter",
-                            "⎋ Esc" to "/term esc",
-                            "^C Ctrl+C" to "/term ctrl+c",
-                            "⇥ Tab" to "/term tab",
-                            "y ⏎" to "/term y",
-                            "n ⏎" to "/term n",
-                        )
-                    termActions.forEach { (label, cmd) ->
+                    TERMINAL_QUICK_ACTIONS.forEach { action ->
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            color =
+                                if (action.isDestructive) {
+                                    MaterialTheme.colorScheme.errorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                },
                             modifier =
                                 Modifier
                                     .clip(RoundedCornerShape(999.dp))
-                                    .clickable { onSendTerminalCommand(cmd) },
+                                    .clickable { onSendTerminalCommand(action.command) },
                         ) {
                             Text(
-                                text = label,
+                                text = action.label,
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                color =
+                                    if (action.isDestructive) {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    },
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             )
                         }

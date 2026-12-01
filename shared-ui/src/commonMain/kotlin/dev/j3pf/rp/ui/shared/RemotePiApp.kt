@@ -774,6 +774,17 @@ private fun SharedChatScreen(
     val working = agent?.status == AgentStatus.WORKING || (!isAgentSettled && chatState.working)
     val effectiveReadOnly = readOnly || agent?.online == false
     val muted = agentId in settings.mutedAgents
+    val sendTerminalCommand: (String) -> Unit = { cmd ->
+        appController.sendChatMessage(
+            session = chatSession,
+            text = cmd,
+            choice = DeliveryChoice.COMMAND,
+            workingDelivery = workingDelivery,
+            working = working,
+            agent = agent,
+            onSent = {},
+        )
+    }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -810,17 +821,7 @@ private fun SharedChatScreen(
                             onForget = { appController.requestForgetAgent(agentId) },
                             onSearchQueryChange = { searchQuery = it },
                             onToggleHideToolCalls = { hideToolCalls = !hideToolCalls },
-                            onSendTerminalCommand = { cmd ->
-                                appController.sendChatMessage(
-                                    session = chatSession,
-                                    text = cmd,
-                                    choice = DeliveryChoice.COMMAND,
-                                    workingDelivery = workingDelivery,
-                                    working = working,
-                                    agent = agent,
-                                    onSent = {},
-                                )
-                            },
+                            onSendTerminalCommand = sendTerminalCommand,
                             onSwitchAgent = { targetId -> appController.navigateTo(ChatRoute(targetId)) },
                             onToggleQuickShortcuts = { showQuickShortcuts = !showQuickShortcuts },
                             onOpenMultitaskSwitcher =
@@ -893,6 +894,7 @@ private fun SharedChatScreen(
                             onVoiceStop = {},
                             onAbort = { chatSession.abort() },
                             onDismissShortcuts = { showQuickShortcuts = false },
+                            onSendTerminalCommand = sendTerminalCommand,
                         ),
                 )
             }
