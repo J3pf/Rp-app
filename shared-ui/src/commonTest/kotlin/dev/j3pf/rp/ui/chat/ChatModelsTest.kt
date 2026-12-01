@@ -1,6 +1,7 @@
 package dev.j3pf.rp.ui.chat
 
 import dev.j3pf.rp.protocol.AgentSummary
+import dev.j3pf.rp.protocol.DevPort
 import dev.j3pf.rp.protocol.HerdrInfo
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -94,5 +95,13 @@ class ChatModelsTest {
         assertEquals(false, supportsQuickTerminalBar(offlineHerdr))
         assertEquals(false, supportsQuickTerminalBar(nativePi))
         assertEquals(false, supportsQuickTerminalBar(null))
+    }
+
+    @Test
+    fun formatDevPortChipLabelAndLocalUrl() {
+        assertEquals(":5173 · vite", formatDevPortChipLabel(DevPort(port = 5173, label = "vite")))
+        assertEquals(":3000", formatDevPortChipLabel(DevPort(port = 3000, label = null)))
+        assertEquals(":8080", formatDevPortChipLabel(DevPort(port = 8080, label = "  ")))
+        assertEquals("http://localhost:5173", devPortLocalUrl(5173))
     }
 }

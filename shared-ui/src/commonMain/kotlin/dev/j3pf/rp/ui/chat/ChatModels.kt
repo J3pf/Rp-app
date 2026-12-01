@@ -2,6 +2,7 @@ package dev.j3pf.rp.ui.chat
 
 import androidx.compose.runtime.Immutable
 import dev.j3pf.rp.protocol.AgentSummary
+import dev.j3pf.rp.protocol.DevPort
 
 /** Método de entrega elegido en el compositor (PLAN-APP §3). */
 enum class DeliveryChoice(
@@ -41,3 +42,10 @@ val TERMINAL_QUICK_ACTIONS: List<TerminalQuickAction> =
 
 fun supportsQuickTerminalBar(agent: AgentSummary?): Boolean =
     agent != null && agent.online && (agent.herdr != null || agent.launcher != "pi")
+
+fun formatDevPortChipLabel(devPort: DevPort): String {
+    val cleanLabel = devPort.label?.trim().orEmpty()
+    return if (cleanLabel.isNotEmpty()) ":${devPort.port} · $cleanLabel" else ":${devPort.port}"
+}
+
+fun devPortLocalUrl(port: Int): String = "http://localhost:$port"

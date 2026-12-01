@@ -19,6 +19,7 @@ import dev.j3pf.rp.protocol.AgentRef
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.AgentsUpdate
 import dev.j3pf.rp.protocol.AppWelcome
+import dev.j3pf.rp.protocol.DevPort
 import dev.j3pf.rp.protocol.Envelope
 import dev.j3pf.rp.protocol.ErrorCodes
 import dev.j3pf.rp.protocol.MsgType
@@ -27,6 +28,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
@@ -35,6 +37,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -51,11 +54,23 @@ class AgentsRepository
         private val settings: SettingsRepository,
         @AppScope private val scope: CoroutineScope,
     ) : AgentsGate {
+        private val liveDevPorts = MutableStateFlow<Map<String, List<DevPort>>>(emptyMap())
+
         /** Todos los agentes con su contador de prompts abiertos. */
         override val agents: Flow<List<AgentSummary>> =
             secrets.session
                 .flatMapLatest { s ->
-                    if (s == null) emptyFlow() else dao.observe(s.relayId).map { list -> list.map { it.agent.toModel(it.openPrompts) } }
+                    if (s == null) {
+                        emptyFlow()
+                    } else {
+                        combine(dao.observe(s.relayId), liveDevPorts) { list, ports ->
+                            list.map { row ->
+                                val model = row.agent.toModel(row.openPrompts)
+                                val activePorts = if (model.online && !model.redacted) ports[model.agentId].orEmpty() else emptyList()
+                                if (activePorts.isEmpty()) model else model.copy(devPorts = activePorts)
+                            }
+                        }
+                    }
                 }.distinctUntilChanged()
 
         /** Agentes filtrados por el selector de PC (`"all"` o un `context`). */
@@ -67,7 +82,15 @@ class AgentsRepository
         override fun observe(agentId: String): Flow<AgentSummary?> =
             secrets.session
                 .flatMapLatest { s ->
-                    if (s == null) emptyFlow() else dao.observeOne(s.relayId, agentId).map { it?.agent?.toModel(it.openPrompts) }
+                    if (s == null) {
+                        emptyFlow()
+                    } else {
+                        combine(dao.observeOne(s.relayId, agentId), liveDevPorts) { row, ports ->
+                            val model = row?.agent?.toModel(row.openPrompts) ?: return@combine null
+                            val activePorts = if (model.online && !model.redacted) ports[model.agentId].orEmpty() else emptyList()
+                            if (activePorts.isEmpty()) model else model.copy(devPorts = activePorts)
+                        }
+                    }
                 }.distinctUntilChanged()
 
         override fun start() {
@@ -87,6 +110,10 @@ class AgentsRepository
                                     w.agents.partition { !it.online && it.machineId in onlineHerdrMachines && isHerdrManagedSession(it) }
                                 val existingById = loadExistingByIds(relayId, liveAgents.map { it.agentId })
                                 val mergedLive = liveAgents.map { mergeTelemetry(relayId, it, existingById[it.agentId]) }
+                                liveDevPorts.value =
+                                    liveAgents
+                                        .filter { it.online && !it.redacted && it.devPorts.isNotEmpty() }
+                                        .associate { it.agentId to it.devPorts }
                                 dao.syncWelcome(
                                     relayId,
                                     mergedLive,
@@ -119,6 +146,20 @@ class AgentsRepository
         /** Persists an `agents.update` frame into Room (used by both foreground bus and `DirectPushService`). */
         internal suspend fun applyAgentsUpdate(u: AgentsUpdate) {
             val relayId = secrets.current()?.relayId ?: return
+            if (u.upsert.isNotEmpty() || u.remove.isNotEmpty()) {
+                liveDevPorts.update { current ->
+                    val next = current.toMutableMap()
+                    u.upsert.forEach { s ->
+                        if (s.online && !s.redacted && s.devPorts.isNotEmpty()) {
+                            next[s.agentId] = s.devPorts
+                        } else {
+                            next.remove(s.agentId)
+                        }
+                    }
+                    u.remove.forEach { next.remove(it) }
+                    next
+                }
+            }
             if (u.upsert.isNotEmpty()) {
                 val existingById = loadExistingByIds(relayId, u.upsert.map { it.agentId })
                 val changed =

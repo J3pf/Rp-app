@@ -48,6 +48,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -671,6 +673,85 @@ fun ChatTopBar(
                             color = barColor.copy(alpha = 0.85f),
                             trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
                         )
+                    }
+                }
+            }
+        }
+
+        val liveDevPorts =
+            if (agent?.online == true && !agent.redacted) {
+                agent.devPorts
+            } else {
+                emptyList()
+            }
+        if (liveDevPorts.isNotEmpty()) {
+            val portsScroll = rememberScrollState()
+            val clipboard = LocalClipboardManager.current
+            val uriHandler = LocalUriHandler.current
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(portsScroll)
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Puertos:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    liveDevPorts.forEach { devPort ->
+                        var portMenuExpanded by remember(devPort.port) { mutableStateOf(false) }
+                        val localUrl = devPortLocalUrl(devPort.port)
+                        Box {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.40f)),
+                                modifier =
+                                    Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable { portMenuExpanded = true },
+                            ) {
+                                Text(
+                                    text = "🌐 ${formatDevPortChipLabel(devPort)}",
+                                    style =
+                                        MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Medium,
+                                        ),
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = portMenuExpanded,
+                                onDismissRequest = { portMenuExpanded = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Copiar $localUrl") },
+                                    onClick = {
+                                        portMenuExpanded = false
+                                        clipboard.setText(AnnotatedString(localUrl))
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Abrir $localUrl") },
+                                    onClick = {
+                                        portMenuExpanded = false
+                                        runCatching { uriHandler.openUri(localUrl) }
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -129,6 +129,12 @@ object AgentStatus {
 }
 
 @Serializable
+data class DevPort(
+    val port: Int,
+    val label: String? = null,
+)
+
+@Serializable
 data class AgentSummary(
     val agentId: String,
     val machineId: String,
@@ -157,6 +163,7 @@ data class AgentSummary(
     val contextTokens: Int? = null,
     val contextWindow: Int? = null,
     val contextPercent: Int? = null,
+    val devPorts: List<DevPort> = emptyList(),
 )
 
 data class HerdrTabMeta(
