@@ -92,6 +92,10 @@ class KeyValueSettingsStore(
         update(SettingsKeys.K_CHAT_MESSAGE_SPACING, v) { copy(chatMessageSpacing = v) }
     }
 
+    override suspend fun setMultitaskGrouping(v: String) {
+        update(SettingsKeys.K_MULTITASK_GROUPING, v) { copy(multitaskGrouping = v) }
+    }
+
     override suspend fun setMeshSelectedMachine(machineId: String?) {
         if (machineId == null) {
             backing.remove(SettingsKeys.K_MESH_SELECTED_MACHINE)
@@ -150,6 +154,7 @@ class KeyValueSettingsStore(
             chatMessageSpacing = backing.getString(SettingsKeys.K_CHAT_MESSAGE_SPACING) ?: "normal",
             selectedMeshMachine = backing.getString(SettingsKeys.K_MESH_SELECTED_MACHINE),
             selectedMeshGroup = backing.getString(SettingsKeys.K_MESH_SELECTED_GROUP),
+            multitaskGrouping = backing.getString(SettingsKeys.K_MULTITASK_GROUPING) ?: AppSettings.MULTITASK_STATUS,
         )
     }
 }

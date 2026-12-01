@@ -51,6 +51,7 @@ import dev.j3pf.rp.protocol.Delivery
 import dev.j3pf.rp.protocol.parseHerdrTabMeta
 import dev.j3pf.rp.ui.agents.AgentsContent
 import dev.j3pf.rp.ui.agents.AgentsUiState
+import dev.j3pf.rp.ui.agents.indexOpenPromptsByAgent
 import dev.j3pf.rp.ui.chat.AutoDeliveryBanner
 import dev.j3pf.rp.ui.chat.ChatComposer
 import dev.j3pf.rp.ui.chat.ChatComposerActions
@@ -61,6 +62,8 @@ import dev.j3pf.rp.ui.chat.ChatTopBarState
 import dev.j3pf.rp.ui.chat.DeliveryChoice
 import dev.j3pf.rp.ui.chat.InfoDialog
 import dev.j3pf.rp.ui.chat.MessageList
+import dev.j3pf.rp.ui.chat.MultitaskGroupingMode
+import dev.j3pf.rp.ui.chat.MultitaskSwitcherOverlay
 import dev.j3pf.rp.ui.chat.TodoBanner
 import dev.j3pf.rp.ui.components.ConnectionBanner
 import dev.j3pf.rp.ui.components.QuotaDynamicIsland
@@ -461,6 +464,7 @@ fun RemotePiApp(controller: SharedAppController? = null) {
                                                     onLogout = appController::logout,
                                                     onSelectFontScale = appController::setChatFontScale,
                                                     onSelectMessageSpacing = appController::setChatMessageSpacing,
+                                                    onSelectMultitaskGrouping = appController::setMultitaskGrouping,
                                                     versionName = appController.appVersion,
                                                 )
                                             }
@@ -710,6 +714,8 @@ private fun SharedChatScreen(
     val chatState by chatSession.state.collectAsState()
     val syncing by chatSession.syncing.collectAsState()
     val agents by appController.agents.collectAsState()
+    val openPrompts by appController.openPrompts.collectAsState()
+    val openPromptsByAgent = remember(openPrompts) { indexOpenPromptsByAgent(openPrompts) }
     val settings by appController.settings.collectAsState()
     val conn by appController.connState.collectAsState()
     val busyPromptId by appController.busyPromptId.collectAsState()
@@ -743,6 +749,7 @@ private fun SharedChatScreen(
     var choice by rememberSaveable(agentId) { mutableStateOf(DeliveryChoice.AUTO) }
     var workingDelivery by rememberSaveable(agentId) { mutableStateOf(Delivery.FOLLOW_UP) }
     var showInfo by remember { mutableStateOf(false) }
+    var showMultitaskSwitcher by remember(agentId) { mutableStateOf(false) }
     var searchQuery by rememberSaveable(agentId) { mutableStateOf("") }
     var hideToolCalls by rememberSaveable(agentId) { mutableStateOf(false) }
     var showQuickShortcuts by remember(agentId) { mutableStateOf(false) }
@@ -816,6 +823,12 @@ private fun SharedChatScreen(
                             },
                             onSwitchAgent = { targetId -> appController.navigateTo(ChatRoute(targetId)) },
                             onToggleQuickShortcuts = { showQuickShortcuts = !showQuickShortcuts },
+                            onOpenMultitaskSwitcher =
+                                if (agents.isNotEmpty()) {
+                                    { showMultitaskSwitcher = true }
+                                } else {
+                                    null
+                                },
                         ),
                 )
             }
@@ -967,6 +980,19 @@ private fun SharedChatScreen(
             liveModel = chatState.model,
             liveThinking = chatState.thinkingLevel,
             onDismiss = { showInfo = false },
+        )
+    }
+
+    if (showMultitaskSwitcher) {
+        MultitaskSwitcherOverlay(
+            agents = agents,
+            currentAgentId = agentId,
+            openPromptsByAgent = openPromptsByAgent,
+            groupingMode = MultitaskGroupingMode.fromId(settings.multitaskGrouping),
+            onGroupingModeChange = { appController.setMultitaskGrouping(it.id) },
+            onSelectAgent = { targetId -> appController.navigateTo(ChatRoute(targetId)) },
+            onOpenPrompt = appController::openPromptSheet,
+            onDismiss = { showMultitaskSwitcher = false },
         )
     }
 

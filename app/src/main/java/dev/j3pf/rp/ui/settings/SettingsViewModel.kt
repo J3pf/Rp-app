@@ -139,6 +139,8 @@ class SettingsViewModel
 
         fun setChatMessageSpacing(spacing: String) = viewModelScope.launch { settingsRepo.setChatMessageSpacing(spacing) }
 
+        fun setMultitaskGrouping(mode: String) = viewModelScope.launch { settingsRepo.setMultitaskGrouping(mode) }
+
         // ───────────────────────────── Notificaciones ─────────────────────────────
 
         fun setDirectPush(v: Boolean) = viewModelScope.launch { sessionRepo.applyPushChannels(v) }

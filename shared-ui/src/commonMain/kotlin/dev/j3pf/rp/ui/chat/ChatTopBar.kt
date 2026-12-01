@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AssistChip
@@ -126,6 +127,7 @@ data class ChatTopBarActions(
     val onSendTerminalCommand: ((String) -> Unit)? = null,
     val onSwitchAgent: (String) -> Unit = {},
     val onToggleQuickShortcuts: (() -> Unit)? = null,
+    val onOpenMultitaskSwitcher: (() -> Unit)? = null,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -159,6 +161,7 @@ fun ChatTopBar(
     onSwitchAgent: (String) -> Unit = {},
     showQuickShortcuts: Boolean = false,
     onToggleQuickShortcuts: (() -> Unit)? = null,
+    onOpenMultitaskSwitcher: (() -> Unit)? = null,
 ) {
     ChatTopBar(
         state =
@@ -193,6 +196,7 @@ fun ChatTopBar(
                 onSendTerminalCommand = onSendTerminalCommand,
                 onSwitchAgent = onSwitchAgent,
                 onToggleQuickShortcuts = onToggleQuickShortcuts,
+                onOpenMultitaskSwitcher = onOpenMultitaskSwitcher,
             ),
     )
 }
@@ -230,6 +234,7 @@ fun ChatTopBar(
     val onSendTerminalCommand = actions.onSendTerminalCommand
     val onSwitchAgent = actions.onSwitchAgent
     val onToggleQuickShortcuts = actions.onToggleQuickShortcuts
+    val onOpenMultitaskSwitcher = actions.onOpenMultitaskSwitcher
 
     var showQuitDialog by remember { mutableStateOf(false) }
     var showSearchBar by remember { mutableStateOf(false) }
@@ -367,6 +372,15 @@ fun ChatTopBar(
                         border = null,
                         modifier = Modifier.padding(end = 4.dp),
                     )
+                }
+                if (onOpenMultitaskSwitcher != null) {
+                    IconButton(onClick = onOpenMultitaskSwitcher) {
+                        Icon(
+                            Icons.Filled.GridView,
+                            contentDescription = "Multitask (2×2)",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 IconButton(
                     onClick = {

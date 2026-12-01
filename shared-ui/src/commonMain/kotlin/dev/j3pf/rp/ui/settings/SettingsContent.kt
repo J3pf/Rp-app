@@ -153,12 +153,14 @@ fun SettingsContent(
     modifier: Modifier = Modifier,
     onSelectFontScale: (Float) -> Unit = {},
     onSelectMessageSpacing: (String) -> Unit = {},
+    onSelectMultitaskGrouping: (String) -> Unit = {},
     versionName: String = "0.9.7",
 ) {
     var confirmLogout by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
     var showFontScaleDialog by remember { mutableStateOf(false) }
     var showSpacingDialog by remember { mutableStateOf(false) }
+    var showMultitaskGroupingDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier =
@@ -246,6 +248,12 @@ fun SettingsContent(
                 messageSpacingLabel(state.settings.chatMessageSpacing),
                 icon = Icons.Filled.Palette,
             ) { showSpacingDialog = true }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+            NavRow(
+                "Vista del multitask",
+                multitaskGroupingLabel(state.settings.multitaskGrouping),
+                icon = Icons.Filled.Palette,
+            ) { showMultitaskGroupingDialog = true }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
             NavRow("Notificaciones", healthSummary(state.health), icon = Icons.Filled.Notifications) { onNav(SettingsDest.Notifications) }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
@@ -422,6 +430,42 @@ fun SettingsContent(
             },
             confirmButton = {
                 TextButton(onClick = { showSpacingDialog = false }) { Text("Cerrar") }
+            },
+        )
+    }
+
+    if (showMultitaskGroupingDialog) {
+        val groupingOptions =
+            listOf(
+                AppSettings.MULTITASK_STATUS to "Prioridad de estado (urgentes primero)",
+                AppSettings.MULTITASK_FOLDER to "Agrupado por carpeta / repo",
+            )
+        AlertDialog(
+            onDismissRequest = { showMultitaskGroupingDialog = false },
+            title = { Text("Vista del multitask") },
+            text = {
+                Column {
+                    groupingOptions.forEach { (id, label) ->
+                        val isSelected = state.settings.multitaskGrouping == id
+                        ListItem(
+                            headlineContent = { Text(label) },
+                            trailingContent = {
+                                if (isSelected) Text("✓", color = MaterialTheme.colorScheme.primary)
+                            },
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clickable {
+                                        onSelectMultitaskGrouping(id)
+                                        showMultitaskGroupingDialog = false
+                                    },
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showMultitaskGroupingDialog = false }) { Text("Cerrar") }
             },
         )
     }

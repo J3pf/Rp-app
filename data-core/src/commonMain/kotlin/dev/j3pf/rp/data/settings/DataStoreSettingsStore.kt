@@ -47,6 +47,7 @@ object SettingsKeys {
     const val K_CHAT_MESSAGE_SPACING = "chatMessageSpacing"
     const val K_MESH_SELECTED_MACHINE = "mesh_selected_machine"
     const val K_MESH_SELECTED_GROUP = "mesh_selected_group"
+    const val K_MULTITASK_GROUPING = "multitask_grouping"
 
     val ALL_NAMES =
         listOf(
@@ -65,6 +66,7 @@ object SettingsKeys {
             K_CHAT_MESSAGE_SPACING,
             K_MESH_SELECTED_MACHINE,
             K_MESH_SELECTED_GROUP,
+            K_MULTITASK_GROUPING,
         )
 
     val SELECTED = stringPreferencesKey(K_SELECTED_CONTEXT)
@@ -82,6 +84,7 @@ object SettingsKeys {
     val CHAT_MESSAGE_SPACING = stringPreferencesKey(K_CHAT_MESSAGE_SPACING)
     val MESH_SELECTED_MACHINE = stringPreferencesKey(K_MESH_SELECTED_MACHINE)
     val MESH_SELECTED_GROUP = stringPreferencesKey(K_MESH_SELECTED_GROUP)
+    val MULTITASK_GROUPING = stringPreferencesKey(K_MULTITASK_GROUPING)
 }
 
 class DataStoreSettingsStore(
@@ -111,6 +114,7 @@ class DataStoreSettingsStore(
                     chatMessageSpacing = p[SettingsKeys.CHAT_MESSAGE_SPACING] ?: "normal",
                     selectedMeshMachine = p[SettingsKeys.MESH_SELECTED_MACHINE],
                     selectedMeshGroup = p[SettingsKeys.MESH_SELECTED_GROUP],
+                    multitaskGrouping = p[SettingsKeys.MULTITASK_GROUPING] ?: AppSettings.MULTITASK_STATUS,
                 )
             }
 
@@ -135,6 +139,8 @@ class DataStoreSettingsStore(
     override suspend fun setChatFontScale(v: Float) = edit { it[SettingsKeys.CHAT_FONT_SCALE] = v.coerceIn(0.80f, 1.45f) }
 
     override suspend fun setChatMessageSpacing(v: String) = edit { it[SettingsKeys.CHAT_MESSAGE_SPACING] = v }
+
+    override suspend fun setMultitaskGrouping(v: String) = edit { it[SettingsKeys.MULTITASK_GROUPING] = v }
 
     override suspend fun setMeshSelectedMachine(machineId: String?) =
         edit {

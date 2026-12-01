@@ -102,6 +102,8 @@ fun ChatContent(
     onOpenDiff: () -> Unit = {},
     onSendTerminalCommand: ((String) -> Unit)? = null,
     onSwitchAgent: (String) -> Unit = {},
+    onOpenPrompt: ((String) -> Unit)? = null,
+    onMultitaskGroupingChange: (String) -> Unit = {},
     busyPromptId: String? = null,
     listState: androidx.compose.foundation.lazy.LazyListState =
         androidx.compose.foundation.lazy
@@ -113,6 +115,7 @@ fun ChatContent(
     val agent = ui.agent
     val working = ui.isEffectivelyWorking()
     var showInfo by remember { mutableStateOf(false) }
+    var showMultitaskSwitcher by remember(agent?.agentId) { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var hideToolCalls by rememberSaveable { mutableStateOf(false) }
     var showQuickShortcuts by rememberSaveable { mutableStateOf(false) }
@@ -182,6 +185,12 @@ fun ChatContent(
                         onSendTerminalCommand = onSendTerminalCommand,
                         onSwitchAgent = onSwitchAgent,
                         onToggleQuickShortcuts = { showQuickShortcuts = !showQuickShortcuts },
+                        onOpenMultitaskSwitcher =
+                            if (ui.allAgents.isNotEmpty()) {
+                                { showMultitaskSwitcher = true }
+                            } else {
+                                null
+                            },
                     ),
             )
         },
@@ -298,6 +307,18 @@ fun ChatContent(
             onDismiss = { showInfo = false },
         )
     }
+    if (showMultitaskSwitcher) {
+        MultitaskSwitcherOverlay(
+            agents = ui.allAgents,
+            currentAgentId = agent?.agentId.orEmpty(),
+            openPromptsByAgent = ui.openPromptsByAgent,
+            groupingMode = MultitaskGroupingMode.fromId(ui.multitaskGrouping),
+            onGroupingModeChange = { onMultitaskGroupingChange(it.id) },
+            onSelectAgent = onSwitchAgent,
+            onOpenPrompt = onOpenPrompt,
+            onDismiss = { showMultitaskSwitcher = false },
+        )
+    }
     if (ui.showForgetConfirmation) {
         AgentCloseConfirmationDialog(onConfirm = onConfirmForget, onDismiss = onCancelForget)
     }
@@ -308,6 +329,7 @@ fun ChatContent(
 fun ChatScreen(
     onBack: () -> Unit,
     onSwitchAgent: (String) -> Unit = {},
+    onOpenPrompt: ((String) -> Unit)? = null,
     readOnly: Boolean = false,
     vm: ChatViewModel = hiltViewModel(),
     promptVm: PromptSheetViewModel = hiltViewModel(),
@@ -446,6 +468,8 @@ fun ChatScreen(
         onOpenDiff = vm::openDiffSheet,
         onSendTerminalCommand = vm::sendTerminalCommand,
         onSwitchAgent = onSwitchAgent,
+        onOpenPrompt = onOpenPrompt,
+        onMultitaskGroupingChange = vm::setMultitaskGrouping,
         busyPromptId = busyPrompt,
         snackbarHostState = snackbar,
         voiceInputHost = voiceInputHost,

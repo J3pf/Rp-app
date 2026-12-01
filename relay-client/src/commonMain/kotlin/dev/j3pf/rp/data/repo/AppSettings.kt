@@ -60,8 +60,11 @@ data class AppSettings(
     val chatMessageSpacing: String = "normal",
     val selectedMeshMachine: String? = null,
     val selectedMeshGroup: String? = null,
+    val multitaskGrouping: String = MULTITASK_STATUS,
 ) {
     companion object {
         const val ALL = "all"
+        const val MULTITASK_STATUS = "status"
+        const val MULTITASK_FOLDER = "folder"
     }
 }

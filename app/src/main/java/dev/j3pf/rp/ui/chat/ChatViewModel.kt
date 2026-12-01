@@ -16,11 +16,13 @@ import dev.j3pf.rp.data.ports.BiometricAuthorizer
 import dev.j3pf.rp.data.ports.CloseOutcome
 import dev.j3pf.rp.data.ports.HostResult
 import dev.j3pf.rp.data.repo.AgentsRepository
+import dev.j3pf.rp.data.repo.AppSettings
 import dev.j3pf.rp.data.repo.AttachmentUi
 import dev.j3pf.rp.data.repo.AttachmentsRepository
 import dev.j3pf.rp.data.repo.ChatRepository
 import dev.j3pf.rp.data.repo.HostRepository
 import dev.j3pf.rp.data.repo.LocalAttachment
+import dev.j3pf.rp.data.repo.PromptsRepository
 import dev.j3pf.rp.data.repo.SendResult
 import dev.j3pf.rp.data.repo.SettingsRepository
 import dev.j3pf.rp.data.repo.UploadState
@@ -29,15 +31,19 @@ import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.Delivery
 import dev.j3pf.rp.protocol.DeliveryMethod
 import dev.j3pf.rp.protocol.HostGitDiffResult
+import dev.j3pf.rp.protocol.Prompt
+import dev.j3pf.rp.ui.agents.indexOpenPromptsByAgent
 import dev.j3pf.rp.ui.nav.ChatRoute
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -48,7 +54,9 @@ import kotlin.math.abs
 
 data class ChatUiState(
     val agent: AgentSummary? = null,
+    val allAgents: List<AgentSummary> = emptyList(),
     val otherActiveAgents: List<AgentSummary> = emptyList(),
+    val openPromptsByAgent: Map<String, Prompt> = emptyMap(),
     val chat: ChatState = ChatState(),
     val conn: ConnState = ConnState.Disconnected,
     val attachments: List<AttachmentUi> = emptyList(),
@@ -62,6 +70,7 @@ data class ChatUiState(
     val muted: Boolean = false,
     val chatFontScale: Float = 1.0f,
     val chatMessageSpacing: String = "normal",
+    val multitaskGrouping: String = AppSettings.MULTITASK_STATUS,
     /** Última entrega interactiva falló por indisponibilidad → ofrecer "Pasar a Normal". */
     val interactiveUnavailable: Boolean = false,
     val message: String? = null,
@@ -80,8 +89,7 @@ data class ChatUiState(
 
 @HiltViewModel
 class ChatViewModel
-    @Inject
-    constructor(
+    private constructor(
         savedStateHandle: SavedStateHandle,
         private val chats: ChatRepository,
         private val agentsRepo: AgentsRepository,
@@ -90,7 +98,52 @@ class ChatViewModel
         private val hostRepo: HostRepository,
         connection: RelayConnection,
         val gate: BiometricAuthorizer,
+        openPrompts: Flow<List<Prompt>>,
     ) : ViewModel() {
+        @Inject
+        constructor(
+            savedStateHandle: SavedStateHandle,
+            chats: ChatRepository,
+            agentsRepo: AgentsRepository,
+            settingsRepo: SettingsRepository,
+            attachmentsRepo: AttachmentsRepository,
+            hostRepo: HostRepository,
+            connection: RelayConnection,
+            gate: BiometricAuthorizer,
+            promptsRepo: PromptsRepository,
+        ) : this(
+            savedStateHandle = savedStateHandle,
+            chats = chats,
+            agentsRepo = agentsRepo,
+            settingsRepo = settingsRepo,
+            attachmentsRepo = attachmentsRepo,
+            hostRepo = hostRepo,
+            connection = connection,
+            gate = gate,
+            openPrompts = promptsRepo.open,
+        )
+
+        internal constructor(
+            savedStateHandle: SavedStateHandle,
+            chats: ChatRepository,
+            agentsRepo: AgentsRepository,
+            settingsRepo: SettingsRepository,
+            attachmentsRepo: AttachmentsRepository,
+            hostRepo: HostRepository,
+            connection: RelayConnection,
+            gate: BiometricAuthorizer,
+        ) : this(
+            savedStateHandle = savedStateHandle,
+            chats = chats,
+            agentsRepo = agentsRepo,
+            settingsRepo = settingsRepo,
+            attachmentsRepo = attachmentsRepo,
+            hostRepo = hostRepo,
+            connection = connection,
+            gate = gate,
+            openPrompts = flowOf(emptyList()),
+        )
+
         val agentId: String = savedStateHandle.toRoute<ChatRoute>().agentId
         private val session = chats.open(agentId)
 
@@ -116,14 +169,20 @@ class ChatViewModel
                 }.distinctUntilChanged()
                 .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+        private val openPromptsByAgentFlow: StateFlow<Map<String, Prompt>> =
+            openPrompts
+                .map(::indexOpenPromptsByAgent)
+                .distinctUntilChanged()
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
         val state: StateFlow<ChatUiState> =
             combine(
                 combine(session.state, session.syncing, ::Pair),
-                combine(agentsRepo.observe(agentId), otherActiveAgentsFlow, ::Pair),
-                connection.state,
+                combine(agentsRepo.observe(agentId), agentsRepo.agents, otherActiveAgentsFlow, ::Triple),
+                combine(connection.state, openPromptsByAgentFlow, ::Pair),
                 extra,
                 settingsRepo.settings,
-            ) { (chat, syncing), (agent, siblings), conn, e, st ->
+            ) { (chat, syncing), (agent, allAgents, siblings), (conn, openPromptsByAgent), e, st ->
                 val hasHistoryEpoch = chat.epoch != null
                 val enrichedAgent =
                     agent?.copy(
@@ -138,11 +197,14 @@ class ChatViewModel
                     chat = chat,
                     syncingHistory = syncing,
                     agent = enrichedAgent,
+                    allAgents = allAgents,
                     otherActiveAgents = siblings,
+                    openPromptsByAgent = openPromptsByAgent,
                     conn = conn,
                     muted = agentId in st.mutedAgents,
                     chatFontScale = st.chatFontScale,
                     chatMessageSpacing = st.chatMessageSpacing,
+                    multitaskGrouping = st.multitaskGrouping,
                     requireUnlockToApprove = st.requireUnlockToApprove,
                 )
             }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ChatUiState())
@@ -184,6 +246,10 @@ class ChatViewModel
 
         fun setChatMessageSpacing(spacing: String) {
             viewModelScope.launch { settingsRepo.setChatMessageSpacing(spacing) }
+        }
+
+        fun setMultitaskGrouping(mode: String) {
+            viewModelScope.launch { settingsRepo.setMultitaskGrouping(mode) }
         }
 
         fun openDiffSheet(targetFile: String? = null) {

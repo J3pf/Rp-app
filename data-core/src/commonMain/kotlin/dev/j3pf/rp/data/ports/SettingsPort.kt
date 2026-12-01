@@ -48,6 +48,8 @@ interface SettingsStore {
 
     suspend fun setMeshSelectedGroup(groupId: String?)
 
+    suspend fun setMultitaskGrouping(v: String) {}
+
     /** Clears EVERY key (logout path, SE-05). */
     suspend fun wipe()
 }

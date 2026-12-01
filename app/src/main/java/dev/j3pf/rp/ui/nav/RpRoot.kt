@@ -297,6 +297,7 @@ fun RpRoot(
                                 }
                             }
                         },
+                        onOpenPrompt = mainVm::openPrompt,
                         readOnly = route.readOnly,
                     )
                 }

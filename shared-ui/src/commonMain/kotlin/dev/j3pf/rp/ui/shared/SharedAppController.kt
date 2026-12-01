@@ -2284,6 +2284,10 @@ class SharedAppController(
         scope.launch { settingsStore.setChatMessageSpacing(spacing) }
     }
 
+    fun setMultitaskGrouping(mode: String) {
+        scope.launch { settingsStore.setMultitaskGrouping(mode) }
+    }
+
     fun setRequireUnlock(enabled: Boolean) {
         scope.launch { settingsStore.setRequireUnlock(enabled) }
     }

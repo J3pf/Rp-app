@@ -50,6 +50,13 @@ class SettingsModelsTest {
     }
 
     @Test
+    fun multitaskGroupingLabelFormatting() {
+        assertEquals("Prioridad de estado", multitaskGroupingLabel("status"))
+        assertEquals("Agrupado por carpeta", multitaskGroupingLabel("folder"))
+        assertEquals("Prioridad de estado", multitaskGroupingLabel("unknown"))
+    }
+
+    @Test
     fun healthSummaryMessages() {
         val disabled = HealthState(notificationsEnabled = false)
         assertEquals("⚠ Notificaciones desactivadas", healthSummary(disabled))

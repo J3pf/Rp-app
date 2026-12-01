@@ -51,6 +51,12 @@ fun messageSpacingLabel(spacing: String): String =
         else -> "Normal"
     }
 
+fun multitaskGroupingLabel(mode: String): String =
+    when (mode) {
+        AppSettings.MULTITASK_FOLDER -> "Agrupado por carpeta"
+        else -> "Prioridad de estado"
+    }
+
 fun healthSummary(h: HealthState): String =
     when {
         !h.notificationsEnabled -> "⚠ Notificaciones desactivadas"
