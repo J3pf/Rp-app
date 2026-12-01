@@ -412,6 +412,7 @@ fun RemotePiApp(controller: SharedAppController? = null) {
                                                     onRefresh = appController::refreshAll,
                                                     onResume = { agent, _ -> appController.resumeAgent(agent) },
                                                     onForget = appController::requestForgetAgent,
+                                                    onOpenPrompt = appController::openPromptSheet,
                                                     onOpenArchived = { appController.navigateTo(ArchivedAgentsRoute) },
                                                 )
                                             }

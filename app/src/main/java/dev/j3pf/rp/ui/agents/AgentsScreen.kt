@@ -59,6 +59,7 @@ fun AgentsScreen(
             }
         },
         onForget = vm::forget,
+        onOpenPrompt = mainVm::openPrompt,
         onOpenArchived = onOpenArchived,
     )
 

@@ -3,6 +3,7 @@ package dev.j3pf.rp.ui.agents
 import dev.j3pf.rp.data.repo.AppSettings
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.MachineSummary
+import dev.j3pf.rp.protocol.Prompt
 import dev.j3pf.rp.protocol.parseHerdrTabMeta
 
 enum class SessionQuickFilter(
@@ -78,7 +79,40 @@ data class AgentsUiState(
     /** Alguna PC visible tiene `rp-host` conectado → se puede crear agentes. */
     val canSpawn: Boolean = false,
     val refreshing: Boolean = false,
+    val openPromptsByAgent: Map<String, Prompt> = emptyMap(),
 )
+
+private fun promptUrgencyRank(p: Prompt): Int =
+    when {
+        p.danger.equals("high", ignoreCase = true) -> 3
+        p.category.equals("permission", ignoreCase = true) -> 2
+        else -> 1
+    }
+
+/** Picks the highest-urgency open prompt per agentId (high danger > permission > earliest createdAt). */
+fun indexOpenPromptsByAgent(prompts: List<Prompt>): Map<String, Prompt> {
+    if (prompts.isEmpty()) return emptyMap()
+    return prompts
+        .groupBy { it.agentId }
+        .mapValues { (_, list) ->
+            list.minWith(
+                compareByDescending<Prompt> { promptUrgencyRank(it) }
+                    .thenBy { it.openedAt ?: Long.MAX_VALUE }
+                    .thenBy { it.promptId },
+            )
+        }
+}
+
+fun inlinePromptBannerText(
+    prompt: Prompt,
+    redacted: Boolean = false,
+): String {
+    if (redacted) return "Requiere atención"
+    val primary = prompt.title.trim()
+    if (primary.isNotEmpty()) return primary
+    val fallback = prompt.message?.trim().orEmpty()
+    return fallback.ifEmpty { "Requiere atención" }
+}
 
 fun filterAgentGroups(
     groups: List<MachineGroup>,

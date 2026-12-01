@@ -3,6 +3,7 @@ package dev.j3pf.rp.ui.agents
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.HerdrInfo
 import dev.j3pf.rp.protocol.MachineSummary
+import dev.j3pf.rp.protocol.Prompt
 import dev.j3pf.rp.protocol.formatCompactTokens
 import dev.j3pf.rp.protocol.parseHerdrTabMeta
 import kotlin.test.Test
@@ -206,5 +207,44 @@ class AgentsModelsTest {
         assertEquals("118k", formatCompactTokens(118_400))
         assertEquals("256k", formatCompactTokens(256_000))
         assertEquals("1.2M", formatCompactTokens(1_200_000))
+    }
+
+    @Test
+    fun indexOpenPromptsByAgentPicksHighestUrgencyAndFormatsInlineBanner() {
+        val question =
+            Prompt(
+                promptId = "p-q",
+                agentId = "a-1",
+                kind = "select",
+                category = "question",
+                title = "Choose target",
+                openedAt = 10L,
+            )
+        val highDanger =
+            Prompt(
+                promptId = "p-hi",
+                agentId = "a-1",
+                kind = "confirm",
+                category = "permission",
+                title = "Allow pnpm db:migrate?",
+                danger = "high",
+                openedAt = 20L,
+            )
+        val blankTitle =
+            Prompt(
+                promptId = "p-blank",
+                agentId = "a-2",
+                kind = "input",
+                title = "   ",
+                message = "Enter API key",
+                openedAt = 5L,
+            )
+
+        val indexed = indexOpenPromptsByAgent(listOf(question, highDanger, blankTitle))
+        assertEquals("p-hi", indexed["a-1"]?.promptId)
+        assertEquals("p-blank", indexed["a-2"]?.promptId)
+        assertEquals("Allow pnpm db:migrate?", inlinePromptBannerText(highDanger, redacted = false))
+        assertEquals("Requiere atención", inlinePromptBannerText(highDanger, redacted = true))
+        assertEquals("Enter API key", inlinePromptBannerText(blankTitle, redacted = false))
     }
 }

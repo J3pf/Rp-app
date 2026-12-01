@@ -446,6 +446,7 @@ fun AgentsContent(
     onRefresh: () -> Unit,
     onResume: (AgentSummary, String) -> Unit,
     onForget: (String) -> Unit,
+    onOpenPrompt: ((String) -> Unit)? = null,
     onOpenArchived: (() -> Unit)? = null,
     listState: LazyListState = rememberLazyListState(),
 ) {
@@ -719,6 +720,8 @@ fun AgentsContent(
                                             onClick = { onOpenChat(a.agentId) },
                                             onResume = { onResume(a, g.machine.name) },
                                             onForget = { onForget(a.agentId) },
+                                            openPrompt = state.openPromptsByAgent[a.agentId],
+                                            onOpenPrompt = onOpenPrompt,
                                         )
                                     }
                                 }

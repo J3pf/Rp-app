@@ -11,16 +11,20 @@ import dev.j3pf.rp.data.repo.AgentsRepository
 import dev.j3pf.rp.data.repo.AppSettings
 import dev.j3pf.rp.data.repo.HostRepository
 import dev.j3pf.rp.data.repo.MachinesRepository
+import dev.j3pf.rp.data.repo.PromptsRepository
 import dev.j3pf.rp.data.repo.SettingsRepository
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.ArchivedAgentSummary
 import dev.j3pf.rp.protocol.MachineSummary
+import dev.j3pf.rp.protocol.Prompt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -38,14 +42,32 @@ data class AgentsLifecycleState(
 
 @HiltViewModel
 class AgentsViewModel
-    @Inject
-    constructor(
+    private constructor(
         machines: MachinesRepository,
         agents: AgentsRepository,
         private val settings: SettingsRepository,
         private val connection: RelayConnection,
         private val hostRepo: HostRepository,
+        openPrompts: Flow<List<Prompt>>,
     ) : ViewModel() {
+        @Inject
+        constructor(
+            machines: MachinesRepository,
+            agents: AgentsRepository,
+            settings: SettingsRepository,
+            connection: RelayConnection,
+            hostRepo: HostRepository,
+            prompts: PromptsRepository,
+        ) : this(machines, agents, settings, connection, hostRepo, prompts.open)
+
+        internal constructor(
+            machines: MachinesRepository,
+            agents: AgentsRepository,
+            settings: SettingsRepository,
+            connection: RelayConnection,
+            hostRepo: HostRepository,
+        ) : this(machines, agents, settings, connection, hostRepo, flowOf(emptyList()))
+
         private val isRefreshing = MutableStateFlow(false)
         private val _lifecycleState = MutableStateFlow(AgentsLifecycleState())
         val lifecycleState: StateFlow<AgentsLifecycleState> = _lifecycleState.asStateFlow()
@@ -54,9 +76,10 @@ class AgentsViewModel
             combine(
                 machines.machines,
                 agents.agents,
+                openPrompts,
                 settings.settings,
                 isRefreshing,
-            ) { ms, all, st, refreshing ->
+            ) { ms, all, prompts, st, refreshing ->
                 val sel = st.selectedContext
                 val visibleMachines = if (sel == AppSettings.ALL) ms else ms.filter { it.context == sel || it.machineId == sel }
                 val visibleAgents = if (sel == AppSettings.ALL) all else all.filter { it.machineContext == sel || it.machineId == sel }
@@ -85,7 +108,15 @@ class AgentsViewModel
                             g.agents.maxOfOrNull { it.lastSeenAt ?: Long.MIN_VALUE } ?: Long.MIN_VALUE
                         },
                     )
-                AgentsUiState(ms, all, sortedGroups, sel, canSpawn = visibleMachines.any { it.hostOnline }, refreshing = refreshing)
+                AgentsUiState(
+                    machines = ms,
+                    allAgents = all,
+                    groups = sortedGroups,
+                    selected = sel,
+                    canSpawn = visibleMachines.any { it.hostOnline },
+                    refreshing = refreshing,
+                    openPromptsByAgent = indexOpenPromptsByAgent(prompts),
+                )
             }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AgentsUiState())
 
         private val agentsRepo = agents

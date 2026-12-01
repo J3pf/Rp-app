@@ -89,6 +89,7 @@ import dev.j3pf.rp.protocol.UserMessage
 import dev.j3pf.rp.protocol.normalized
 import dev.j3pf.rp.ui.agents.AgentsUiState
 import dev.j3pf.rp.ui.agents.MachineGroup
+import dev.j3pf.rp.ui.agents.indexOpenPromptsByAgent
 import dev.j3pf.rp.ui.agents.sortAgentsWithinGroup
 import dev.j3pf.rp.ui.chat.DeliveryChoice
 import dev.j3pf.rp.ui.mesh.LiveCommBubble
@@ -566,8 +567,8 @@ class SharedAppController(
         )
 
     val agentsUiState: Flow<AgentsUiState> =
-        combine(_machines, _agents, _settings, refreshingAgents) { machines, agents, cfg, refreshing ->
-            buildAgentsUiState(machines, agents, cfg.selectedContext, refreshing)
+        combine(_machines, _agents, _openPrompts, _settings, refreshingAgents) { machines, agents, prompts, cfg, refreshing ->
+            buildAgentsUiState(machines, agents, cfg.selectedContext, refreshing, prompts)
         }
 
     val pendingUiState: Flow<PendingUiState> =
@@ -2321,6 +2322,7 @@ class SharedAppController(
             agents: List<AgentSummary>,
             selectedContext: String,
             refreshing: Boolean = false,
+            openPrompts: List<Prompt> = emptyList(),
         ): AgentsUiState {
             val visibleMachines =
                 if (selectedContext == AppSettings.ALL) {
@@ -2363,6 +2365,7 @@ class SharedAppController(
                 isLoading = false,
                 canSpawn = visibleMachines.any { it.hostOnline },
                 refreshing = refreshing,
+                openPromptsByAgent = indexOpenPromptsByAgent(openPrompts),
             )
         }
 

@@ -2,6 +2,7 @@ package dev.j3pf.rp.ui.agents
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.j3pf.rp.protocol.AgentStatus
 import dev.j3pf.rp.protocol.AgentSummary
+import dev.j3pf.rp.protocol.Prompt
 import dev.j3pf.rp.protocol.formatCompactTokens
 import dev.j3pf.rp.protocol.parseHerdrTabMeta
 import dev.j3pf.rp.ui.components.MetaTag
@@ -227,6 +229,8 @@ fun AgentCard(
     modifier: Modifier = Modifier,
     canResume: Boolean = false,
     onResume: () -> Unit = {},
+    openPrompt: Prompt? = null,
+    onOpenPrompt: ((String) -> Unit)? = null,
 ) {
     val (menu, setMenu) = remember { mutableStateOf(false) }
     val semantic = MaterialTheme.colorScheme.rpSemantic
@@ -640,6 +644,60 @@ fun AgentCard(
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
                     )
+                }
+            }
+
+            // Alerta inline de permiso o pregunta pendiente (estilo Rex)
+            if (openPrompt != null) {
+                val promptText = inlinePromptBannerText(openPrompt, a.redacted)
+                val promptTint =
+                    if (openPrompt.danger.equals("high", ignoreCase = true)) {
+                        semantic.danger
+                    } else {
+                        semantic.warning
+                    }
+                Surface(
+                    shape = RpShapes.small,
+                    color = promptTint.copy(alpha = 0.14f),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RpShapes.small)
+                            .clickable {
+                                val handler = onOpenPrompt
+                                if (handler != null) handler(openPrompt.promptId) else onClick()
+                            },
+                ) {
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .drawBehind {
+                                    drawRect(
+                                        color = promptTint,
+                                        topLeft = Offset.Zero,
+                                        size = Size(width = 3.dp.toPx(), height = size.height),
+                                    )
+                                }.padding(start = 11.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "⚠",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = promptTint,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = promptText,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = promptTint,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
 
