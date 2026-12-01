@@ -183,6 +183,37 @@ class RelayHttpClient(
             RelayHttpTimeout.QUICK,
         )
 
+    /** Downloads a blob authorized for this device via `GET /v1/blobs/{blobId}` with size cap. */
+    suspend fun downloadBlob(
+        blobId: String,
+        maxBytes: Long = MAX_BLOB_DOWNLOAD_BYTES,
+    ): ApiResult<ByteArray> {
+        if (!SAFE_BLOB_ID_RE.matches(blobId)) return ApiResult.Http(400, "blobId inválido")
+        val session = credentials() ?: return ApiResult.Http(401, "sin sesión")
+        val request =
+            RelayHttpRequest(
+                url = url(session.relayUrl, "/v1/blobs/${encodePathSegment(blobId)}"),
+                method = "GET",
+                body = null,
+                authorization = "Bearer ${session.deviceToken}",
+                timeout = RelayHttpTimeout.DEFAULT,
+            )
+        return when (val result = transport.executeBinary(request, maxBytes)) {
+            is ApiResult.Ok -> {
+                if (result.value.code !in 200..299) {
+                    ApiResult.Http(result.value.code, result.value.bytes.decodeToString())
+                } else if (result.value.bytes.size.toLong() > maxBytes) {
+                    ApiResult.Http(413, "Archivo demasiado grande")
+                } else {
+                    ApiResult.Ok(result.value.bytes)
+                }
+            }
+
+            is ApiResult.Http -> result
+            is ApiResult.Network -> result
+        }
+    }
+
     private suspend fun <T> authed(
         method: String,
         path: String,
@@ -263,4 +294,9 @@ class RelayHttpClient(
         base: String,
         path: String,
     ) = base.trimEnd('/') + path
+
+    companion object {
+        const val MAX_BLOB_DOWNLOAD_BYTES: Long = 25L * 1024L * 1024L
+        private val SAFE_BLOB_ID_RE = Regex("^[A-Za-z0-9_-]{8,64}$")
+    }
 }

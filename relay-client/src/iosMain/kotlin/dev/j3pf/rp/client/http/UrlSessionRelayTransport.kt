@@ -9,8 +9,7 @@ import platform.Foundation.*
 import platform.darwin.*
 import kotlin.coroutines.resume
 
-/** JSON HTTP adapter backed by a reused Foundation URLSession with resource timeout and body size cap. */
-
+/** HTTP adapter backed by a reused Foundation URLSession with resource timeout and body size cap. */
 class UrlSessionRelayTransport : RelayHttpTransport {
     private val delegate = SharedHttpDelegate()
     private val session: NSURLSession =
@@ -27,7 +26,17 @@ class UrlSessionRelayTransport : RelayHttpTransport {
         session.finishTasksAndInvalidate()
     }
 
-    override suspend fun execute(request: RelayHttpRequest): ApiResult<RelayHttpResponse> {
+    override suspend fun execute(request: RelayHttpRequest): ApiResult<RelayHttpResponse> =
+        when (val binary = executeBinary(request, MAX_RESPONSE_BYTES.toLong())) {
+            is ApiResult.Ok -> ApiResult.Ok(RelayHttpResponse(binary.value.code, binary.value.bytes.decodeToString()))
+            is ApiResult.Http -> binary
+            is ApiResult.Network -> binary
+        }
+
+    override suspend fun executeBinary(
+        request: RelayHttpRequest,
+        maxBytes: Long,
+    ): ApiResult<RelayHttpBinaryResponse> {
         val url = NSURL.URLWithString(request.url)
             ?: return ApiResult.Network(IllegalArgumentException("Invalid relay URL"))
         val timeout = if (request.timeout == RelayHttpTimeout.QUICK) QUICK_TIMEOUT_SECONDS else DEFAULT_TIMEOUT_SECONDS
@@ -44,7 +53,7 @@ class UrlSessionRelayTransport : RelayHttpTransport {
 
         return suspendCancellableCoroutine { continuation ->
             val task = session.dataTaskWithRequest(nativeRequest)
-            delegate.register(task, continuation)
+            delegate.register(task, maxBytes, continuation)
             continuation.invokeOnCancellation {
                 delegate.remove(task)
                 task.cancel()
@@ -54,10 +63,11 @@ class UrlSessionRelayTransport : RelayHttpTransport {
     }
 
     private class TaskState(
-        val continuation: CancellableContinuation<ApiResult<RelayHttpResponse>>,
+        val maxBytes: Long,
+        val continuation: CancellableContinuation<ApiResult<RelayHttpBinaryResponse>>,
     ) {
         val responseChunks = mutableListOf<ByteArray>()
-        var totalBytes: Int = 0
+        var totalBytes: Long = 0L
         var exceededLimit: Boolean = false
     }
 
@@ -67,10 +77,11 @@ class UrlSessionRelayTransport : RelayHttpTransport {
 
         fun register(
             task: NSURLSessionTask,
-            continuation: CancellableContinuation<ApiResult<RelayHttpResponse>>,
+            maxBytes: Long,
+            continuation: CancellableContinuation<ApiResult<RelayHttpBinaryResponse>>,
         ) {
             lock.withLock {
-                tasks[task] = TaskState(continuation)
+                tasks[task] = TaskState(maxBytes, continuation)
             }
         }
 
@@ -89,14 +100,14 @@ class UrlSessionRelayTransport : RelayHttpTransport {
             lock.withLock {
                 val state = tasks[dataTask] ?: return@withLock
                 if (state.exceededLimit) return@withLock
-                val nextSize = state.totalBytes.toLong() + chunk.size.toLong()
-                if (nextSize > MAX_RESPONSE_BYTES.toLong()) {
+                val nextSize = state.totalBytes + chunk.size.toLong()
+                if (nextSize > state.maxBytes) {
                     state.exceededLimit = true
                     state.responseChunks.clear()
                     cancelForSize = true
                 } else {
                     state.responseChunks += chunk
-                    state.totalBytes = nextSize.toInt()
+                    state.totalBytes = nextSize
                 }
             }
             if (cancelForSize) {
@@ -113,7 +124,7 @@ class UrlSessionRelayTransport : RelayHttpTransport {
             val result =
                 when {
                     state.exceededLimit -> {
-                        ApiResult.Network(IllegalStateException("Response body exceeded $MAX_RESPONSE_BYTES bytes limit"))
+                        ApiResult.Http(413, "Response body exceeded ${state.maxBytes} bytes limit")
                     }
                     didCompleteWithError != null -> {
                         ApiResult.Network(IllegalStateException(didCompleteWithError.localizedDescription))
@@ -123,7 +134,14 @@ class UrlSessionRelayTransport : RelayHttpTransport {
                     }
                     else -> {
                         val response = task.response as NSHTTPURLResponse
-                        ApiResult.Ok(RelayHttpResponse(response.statusCode.toInt(), state.responseChunks.toUtf8String()))
+                        val contentType = response.allHeaderFields["Content-Type"] as? String
+                        ApiResult.Ok(
+                            RelayHttpBinaryResponse(
+                                code = response.statusCode.toInt(),
+                                bytes = state.responseChunks.combineBytes(),
+                                contentType = contentType,
+                            ),
+                        )
                     }
                 }
             if (state.continuation.isActive) {
@@ -159,12 +177,12 @@ private fun NSData.toByteArray(): ByteArray {
     return pointer.readBytes(byteCount)
 }
 
-private fun List<ByteArray>.toUtf8String(): String {
+private fun List<ByteArray>.combineBytes(): ByteArray {
     val combined = ByteArray(sumOf(ByteArray::size))
     var offset = 0
     forEach { chunk ->
         chunk.copyInto(combined, destinationOffset = offset)
         offset += chunk.size
     }
-    return combined.decodeToString()
+    return combined
 }

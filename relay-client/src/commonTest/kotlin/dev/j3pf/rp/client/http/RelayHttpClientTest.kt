@@ -284,4 +284,51 @@ class RelayHttpClientTest {
                 requests.map { "${it.method} ${it.url.removePrefix("https://first")}" },
             )
         }
+
+    @Test
+    fun downloadBlobValidatesIdAttachesBearerAndEnforcesMaxBytes() =
+        runTest {
+            // Traversal / malformed blobId rejected with zero network calls
+            val bad = client.downloadBlob("../secret")
+            assertEquals(ApiResult.Http(400, "blobId inválido"), bad)
+            assertTrue(requests.isEmpty())
+
+            // Missing credentials returns 401
+            session = null
+            assertEquals(ApiResult.Http(401, "sin sesión"), client.downloadBlob("01JBLOBVALID1234"))
+            assertTrue(requests.isEmpty())
+
+            // Binary download attaches Bearer token and returns exact bytes
+            session = RelayCredentials("https://first", "dev-tok-1")
+            val binaryRequests = mutableListOf<RelayHttpRequest>()
+            val payload = byteArrayOf(0x25, 0x50, 0x44, 0x46, 0x00, 0x7F)
+            val binaryTransport =
+                object : RelayHttpTransport {
+                    override suspend fun execute(request: RelayHttpRequest): ApiResult<RelayHttpResponse> =
+                        ApiResult.Ok(RelayHttpResponse(200, "{}"))
+
+                    override suspend fun executeBinary(
+                        request: RelayHttpRequest,
+                        maxBytes: Long,
+                    ): ApiResult<RelayHttpBinaryResponse> {
+                        binaryRequests += request
+                        return if (payload.size.toLong() > maxBytes) {
+                            ApiResult.Http(413, "Archivo demasiado grande")
+                        } else {
+                            ApiResult.Ok(RelayHttpBinaryResponse(200, payload, "application/pdf"))
+                        }
+                    }
+                }
+            val binaryClient = RelayHttpClient(binaryTransport, { session }, { it }, { IllegalStateException(it) })
+
+            val ok = assertIs<ApiResult.Ok<ByteArray>>(binaryClient.downloadBlob("01JBLOBVALID1234", maxBytes = 1024L))
+            assertTrue(ok.value.contentEquals(payload))
+            assertEquals("GET", binaryRequests.single().method)
+            assertEquals("https://first/v1/blobs/01JBLOBVALID1234", binaryRequests.single().url)
+            assertEquals("Bearer dev-tok-1", binaryRequests.single().authorization)
+
+            // Oversized download returns 413
+            val tooBig = binaryClient.downloadBlob("01JBLOBVALID1234", maxBytes = 2L)
+            assertEquals(ApiResult.Http(413, "Archivo demasiado grande"), tooBig)
+        }
 }

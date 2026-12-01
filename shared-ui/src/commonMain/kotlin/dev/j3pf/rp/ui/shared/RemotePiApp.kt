@@ -989,7 +989,12 @@ private fun SharedChatScreen(
                                 } else {
                                     null
                                 },
-                            onDownloadFile = { path -> appController.exportFile(agent, path) },
+                            onDownloadFile =
+                                if (!effectiveReadOnly && agent?.online == true && !agent.redacted) {
+                                    { path -> appController.exportFile(agent, path) }
+                                } else {
+                                    null
+                                },
                         ),
                 )
             }
@@ -1179,7 +1184,12 @@ private fun SharedChatScreen(
                 appController.setDraft(agentId, quickText)
                 appController.dismissDiffSheet()
             },
-            onDownloadFile = { filePath -> appController.exportFile(agent, filePath) },
+            onDownloadFile =
+                if (!effectiveReadOnly && agent?.online == true && !agent.redacted) {
+                    { filePath -> appController.exportFile(agent, filePath) }
+                } else {
+                    null
+                },
             downloadingFile = downloadingFile,
         )
     }

@@ -179,6 +179,7 @@ class SharedAppController(
     private val isSocketConnected: () -> Boolean = { false },
     private val sendSocketText: (String) -> Boolean = { false },
     val connState: StateFlow<ConnState> = MutableStateFlow(ConnState.Disconnected),
+    private val onFileDownloaded: ((HostFileExportResult, ByteArray) -> Unit)? = null,
 ) {
     private val storeLock = RelayLock()
 
@@ -1594,9 +1595,10 @@ class SharedAppController(
     fun exportFile(
         agent: AgentSummary?,
         path: String,
-        onExported: ((HostFileExportResult, String) -> Unit)? = null,
+        onExported: ((HostFileExportResult, ByteArray) -> Unit)? = null,
     ) {
         val target = agent ?: return
+        if (!target.online || target.redacted) return
         val cwd = target.cwd?.takeIf { it.isNotBlank() } ?: return
         val cleanPath = path.trim()
         if (cleanPath.isEmpty() || _downloadingFile.value != null) return
@@ -1619,12 +1621,21 @@ class SharedAppController(
                         if (res == null) {
                             _actionMessage.value = "Respuesta inválida al exportar archivo"
                         } else {
-                            val relayUrl = secrets.current()?.relayUrl
-                            val base = relayUrl?.trimEnd('/').orEmpty()
-                            val encodedId = percentEncodeComponent(res.blobId)
-                            val url = if (base.isNotEmpty()) "$base/v1/blobs/$encodedId" else ""
-                            onExported?.invoke(res, url)
-                            _actionMessage.value = "Archivo listo: ${res.name} (${res.size} bytes)"
+                            when (val dl = httpClient.downloadBlob(res.blobId)) {
+                                is ApiResult.Ok -> {
+                                    onExported?.invoke(res, dl.value)
+                                    onFileDownloaded?.invoke(res, dl.value)
+                                    _actionMessage.value = "Archivo descargado: ${res.name} (${dl.value.size} bytes)"
+                                }
+
+                                is ApiResult.Http -> {
+                                    _actionMessage.value = "Error descargando ${res.name} (${dl.code})"
+                                }
+
+                                is ApiResult.Network -> {
+                                    _actionMessage.value = "Error de red descargando ${res.name}"
+                                }
+                            }
                         }
                     }
 

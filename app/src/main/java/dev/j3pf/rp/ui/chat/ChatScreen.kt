@@ -406,6 +406,7 @@ fun ChatScreen(
                     }
                 val chooser =
                     Intent.createChooser(shareIntent, "Abrir o compartir $name").apply {
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         if (activity == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
                 runCatching { ctx.startActivity(chooser) }
@@ -532,7 +533,12 @@ fun ChatScreen(
                 vm.setDraft(quickText)
                 vm.closeDiffSheet()
             },
-            onDownloadFile = handleDownloadFile,
+            onDownloadFile =
+                if (!readOnly && ui.agent?.online == true && ui.agent?.redacted == false) {
+                    handleDownloadFile
+                } else {
+                    null
+                },
             downloadingFile = ui.downloadingFile,
         )
     }

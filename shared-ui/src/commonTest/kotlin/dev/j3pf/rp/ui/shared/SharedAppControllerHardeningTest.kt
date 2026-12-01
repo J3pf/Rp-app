@@ -2,6 +2,7 @@ package dev.j3pf.rp.ui.shared
 
 import dev.j3pf.rp.chat.DiffKind
 import dev.j3pf.rp.chat.DiffLine
+import dev.j3pf.rp.client.http.RelayHttpBinaryResponse
 import dev.j3pf.rp.client.http.RelayHttpRequest
 import dev.j3pf.rp.client.http.RelayHttpResponse
 import dev.j3pf.rp.client.http.RelayHttpTransport
@@ -27,6 +28,7 @@ import dev.j3pf.rp.protocol.Delivery
 import dev.j3pf.rp.protocol.Envelope
 import dev.j3pf.rp.protocol.ErrorBody
 import dev.j3pf.rp.protocol.HerdrInfo
+import dev.j3pf.rp.protocol.HostFileExportResult
 import dev.j3pf.rp.protocol.MachineSummary
 import dev.j3pf.rp.protocol.MeshNode
 import dev.j3pf.rp.protocol.MeshSnapshot
@@ -830,5 +832,82 @@ class SharedAppControllerHardeningTest {
             setOf("m1:rex:pane-block:b2", "m2:herdr:pane-p3"),
             forgottenIds,
         )
+    }
+
+    @Test
+    fun exportFileGuardsRedactedAndOfflineAgentsAndDownloadsAuthenticatedBlob() {
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val secrets = EncryptedKeyValueSecretStore(InMemorySecretKeyValueBacking()).apply { save(sampleSession()) }
+        val sentEnvelopes = mutableListOf<Envelope>()
+        val downloadedRequests = mutableListOf<RelayHttpRequest>()
+        val delivered = mutableListOf<Pair<HostFileExportResult, ByteArray>>()
+        val fileBytes = "pdf-bytes-123".encodeToByteArray()
+        lateinit var controller: SharedAppController
+        val transport =
+            object : RelayHttpTransport {
+                override suspend fun execute(request: RelayHttpRequest): ApiResult<RelayHttpResponse> =
+                    ApiResult.Ok(RelayHttpResponse(200, "{}"))
+
+                override suspend fun executeBinary(
+                    request: RelayHttpRequest,
+                    maxBytes: Long,
+                ): ApiResult<RelayHttpBinaryResponse> {
+                    downloadedRequests += request
+                    return ApiResult.Ok(RelayHttpBinaryResponse(200, fileBytes, "application/pdf"))
+                }
+            }
+        controller =
+            SharedAppController(
+                scope = scope,
+                secrets = secrets,
+                httpTransport = transport,
+                isSocketConnected = { true },
+                sendSocketText = { raw ->
+                    val env = Envelope.parse(raw)
+                    sentEnvelopes += env
+                    if (env.t == MsgType.HOST_FILE_EXPORT) {
+                        controller.wsClient.onText(
+                            Envelope
+                                .of(
+                                    MsgType.HOST_FILE_EXPORT_RESULT,
+                                    HostFileExportResult(
+                                        blobId = "01JEXPORTTEST0001",
+                                        name = "report.pdf",
+                                        mime = "application/pdf",
+                                        size = fileBytes.size.toLong(),
+                                        sha256 = "a".repeat(64),
+                                    ),
+                                    re = env.id,
+                                ).encode(),
+                        )
+                    }
+                    true
+                },
+                onFileDownloaded = { meta, bytes -> delivered += meta to bytes },
+            )
+
+        // Redacted and offline agents must be refused without sending any WS frame
+        sentEnvelopes.clear()
+        val redactedAgent = AgentSummary(agentId = "m1:a1", machineId = "m1", cwd = "/repo", online = true, redacted = true)
+        val offlineAgent = AgentSummary(agentId = "m1:a2", machineId = "m1", cwd = "/repo", online = false, redacted = false)
+        controller.exportFile(redactedAgent, "report.pdf")
+        controller.exportFile(offlineAgent, "report.pdf")
+        assertTrue(sentEnvelopes.isEmpty())
+        assertTrue(downloadedRequests.isEmpty())
+
+        // Online, non-redacted agent exports and downloads authenticated blob bytes
+        val onlineAgent = AgentSummary(agentId = "m1:a3", machineId = "m1", cwd = "/repo", online = true, redacted = false)
+        var callbackBytes: ByteArray? = null
+        controller.exportFile(onlineAgent, "dist/report.pdf") { _, bytes -> callbackBytes = bytes }
+
+        assertEquals(1, sentEnvelopes.size)
+        assertEquals(MsgType.HOST_FILE_EXPORT, sentEnvelopes.single().t)
+        assertEquals(1, downloadedRequests.size)
+        assertTrue(downloadedRequests.single().url.endsWith("/v1/blobs/01JEXPORTTEST0001"))
+        assertEquals("Bearer ${sampleSession().deviceToken}", downloadedRequests.single().authorization)
+        assertEquals(1, delivered.size)
+        assertTrue(delivered.single().second.contentEquals(fileBytes))
+        assertTrue(callbackBytes?.contentEquals(fileBytes) == true)
+        assertNull(controller.downloadingFile.value)
     }
 }

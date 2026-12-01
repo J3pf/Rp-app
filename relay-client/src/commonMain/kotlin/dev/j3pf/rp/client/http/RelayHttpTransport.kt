@@ -27,7 +27,31 @@ class RelayHttpResponse(
     val body: String,
 )
 
+class RelayHttpBinaryResponse(
+    val code: Int,
+    val bytes: ByteArray,
+    val contentType: String? = null,
+)
+
 /** Implementations retain native URL validation, I/O failures and cancellation. */
 fun interface RelayHttpTransport {
     suspend fun execute(request: RelayHttpRequest): ApiResult<RelayHttpResponse>
+
+    suspend fun executeBinary(
+        request: RelayHttpRequest,
+        maxBytes: Long,
+    ): ApiResult<RelayHttpBinaryResponse> =
+        when (val res = execute(request)) {
+            is ApiResult.Ok -> {
+                val bytes = res.value.body.encodeToByteArray()
+                if (bytes.size.toLong() > maxBytes) {
+                    ApiResult.Http(413, "Archivo demasiado grande")
+                } else {
+                    ApiResult.Ok(RelayHttpBinaryResponse(res.value.code, bytes))
+                }
+            }
+
+            is ApiResult.Http -> res
+            is ApiResult.Network -> res
+        }
 }

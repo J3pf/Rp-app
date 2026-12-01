@@ -130,4 +130,21 @@ class DiffSheetWrapperTest {
         }
         rule.onAllNodesWithText("Descargar").assertCountEquals(0)
     }
+
+    @Test
+    fun `wrapper hides Descargar when onDownloadFile is null for gated agents`() {
+        rule.setContent {
+            AppDiffSheet(
+                diff = diff,
+                selectedFile = filePath,
+                isLoading = false,
+                onSelectFile = {},
+                onDiscardFile = {},
+                onRequestAdjustment = {},
+                onDismiss = {},
+                onDownloadFile = null,
+            )
+        }
+        rule.onAllNodesWithText("Descargar").assertCountEquals(0)
+    }
 }

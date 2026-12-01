@@ -71,6 +71,7 @@ class FixturesTest {
                     MsgType.USER_MESSAGE_ACK -> env.body<UserMessageAck>()
                     MsgType.PUSH_NOTIFY -> env.body<PushNotify>()
                     MsgType.HOSTS_UPDATE -> env.body<HostsUpdate>()
+                    MsgType.HOST_FILE_EXPORT_RESULT -> env.body<HostFileExportResult>()
                     MsgType.MESH_SNAPSHOT, MsgType.MESH_UPDATE -> env.body<MeshSnapshot>()
                     MsgType.MESH_COMM -> env.body<MeshCommEvent>()
                     else -> Unit // mensajes del lado plugin/host que la app no consume
@@ -229,6 +230,7 @@ class FixturesTest {
         assertEquals("report.pdf", result.name)
         assertEquals("application/pdf", result.mime)
         assertEquals(4096L, result.size)
+        assertEquals("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", result.sha256)
     }
 
     @Test

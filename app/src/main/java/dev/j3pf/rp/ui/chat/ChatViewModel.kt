@@ -297,6 +297,7 @@ class ChatViewModel
             onReady: (Uri, String, String) -> Unit,
         ) {
             val agent = state.value.agent ?: return
+            if (state.value.readOnly || !agent.online || agent.redacted) return
             val cwd = agent.cwd?.takeIf { it.isNotBlank() } ?: return
             val cleanPath = path.trim()
             if (cleanPath.isEmpty() || extra.value.downloadingFile != null) return
