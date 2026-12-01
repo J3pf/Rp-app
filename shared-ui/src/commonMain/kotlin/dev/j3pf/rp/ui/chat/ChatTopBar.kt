@@ -110,6 +110,7 @@ data class ChatTopBarState(
     val hideToolCalls: Boolean = false,
     val otherActiveAgents: List<AgentSummary> = emptyList(),
     val showQuickShortcuts: Boolean = false,
+    val showBackButton: Boolean = true,
 )
 
 @Immutable
@@ -357,7 +358,11 @@ fun ChatTopBar(
                     }
                 }
             },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Atrás") } },
+            navigationIcon = {
+                if (state.showBackButton) {
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Atrás") }
+                }
+            },
             actions = {
                 if (diffFileCount > 0) {
                     AssistChip(

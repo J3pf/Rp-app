@@ -26,6 +26,7 @@ fun AgentsScreen(
     onOpenChat: (String) -> Unit,
     onNewAgent: () -> Unit,
     onOpenArchived: () -> Unit = {},
+    selectedAgentId: String? = null,
     mainVm: MainViewModel,
     vm: AgentsViewModel = hiltViewModel(),
 ) {
@@ -61,6 +62,7 @@ fun AgentsScreen(
         onForget = vm::forget,
         onOpenPrompt = mainVm::openPrompt,
         onOpenArchived = onOpenArchived,
+        selectedAgentId = selectedAgentId,
     )
 
     lifecycle.forgetAgentId?.let {

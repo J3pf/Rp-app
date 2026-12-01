@@ -3,13 +3,16 @@ package dev.j3pf.rp.ui.shared
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -26,6 +29,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -72,13 +76,16 @@ import dev.j3pf.rp.ui.mesh.MeshScreenContent
 import dev.j3pf.rp.ui.nav.AboutRoute
 import dev.j3pf.rp.ui.nav.AddMachineRoute
 import dev.j3pf.rp.ui.nav.AppBottomBar
+import dev.j3pf.rp.ui.nav.AppNavigationRail
 import dev.j3pf.rp.ui.nav.AppTab
 import dev.j3pf.rp.ui.nav.ArchivedAgentsRoute
 import dev.j3pf.rp.ui.nav.BatteryRoute
 import dev.j3pf.rp.ui.nav.ChatRoute
 import dev.j3pf.rp.ui.nav.DevicesRoute
 import dev.j3pf.rp.ui.nav.LockScreen
+import dev.j3pf.rp.ui.nav.MASTER_LIST_WIDTH_DP
 import dev.j3pf.rp.ui.nav.MachinesRoute
+import dev.j3pf.rp.ui.nav.MasterDetailEmptyPane
 import dev.j3pf.rp.ui.nav.MeshRoute
 import dev.j3pf.rp.ui.nav.NewAgentRoute
 import dev.j3pf.rp.ui.nav.NotificationSettingsRoute
@@ -88,6 +95,7 @@ import dev.j3pf.rp.ui.nav.PendingRoute
 import dev.j3pf.rp.ui.nav.ScanRoute
 import dev.j3pf.rp.ui.nav.SecuritySettingsRoute
 import dev.j3pf.rp.ui.nav.SettingsRoute
+import dev.j3pf.rp.ui.nav.isMasterDetailWidth
 import dev.j3pf.rp.ui.newagent.HerdrPlacementSection
 import dev.j3pf.rp.ui.newagent.NewAgentContent
 import dev.j3pf.rp.ui.newagent.NewAgentUi
@@ -112,6 +120,7 @@ import dev.j3pf.rp.ui.theme.LocalReducedMotion
 import dev.j3pf.rp.ui.theme.RpTheme
 import dev.j3pf.rp.ui.theme.rememberIsReducedMotion
 import dev.j3pf.rp.ui.theme.resolveThemeChoice
+import dev.j3pf.rp.ui.theme.rpSurfaces
 import dev.j3pf.rp.ui.util.agentTitle
 import dev.j3pf.rp.ui.util.relativeTime
 import kotlinx.coroutines.delay
@@ -179,12 +188,24 @@ fun RemotePiApp(controller: SharedAppController? = null) {
                 modifier = Modifier.fillMaxSize(),
                 color = MaterialTheme.colorScheme.background,
             ) {
-                Box(
+                BoxWithConstraints(
                     modifier =
                         Modifier
                             .fillMaxSize()
                             .statusBarsPadding(),
                 ) {
+                    val isExpanded = isMasterDetailWidth(maxWidth.value)
+                    var selectedSplitAgentId by rememberSaveable { mutableStateOf<String?>(null) }
+                    var selectedSplitReadOnly by rememberSaveable { mutableStateOf(false) }
+
+                    LaunchedEffect(route) {
+                        val currentRoute = route
+                        if (currentRoute is ChatRoute) {
+                            selectedSplitAgentId = currentRoute.agentId
+                            selectedSplitReadOnly = currentRoute.readOnly
+                        }
+                    }
+
                     if (locked) {
                         val appLockMessage by appController.appLockMessage.collectAsState()
                         LockScreen(
@@ -219,12 +240,27 @@ fun RemotePiApp(controller: SharedAppController? = null) {
                             }
 
                             is ChatRoute -> {
-                                SharedChatScreen(
-                                    agentId = current.agentId,
-                                    readOnly = current.readOnly,
-                                    appController = appController,
-                                    snackbarHostState = snackbarHostState,
-                                )
+                                if (isExpanded) {
+                                    SharedExpandedTabShell(
+                                        selectedTab = AppTab.AGENTS,
+                                        selectedAgentId = current.agentId,
+                                        selectedReadOnly = current.readOnly,
+                                        onSelectAgent = { id, readOnly ->
+                                            selectedSplitAgentId = id
+                                            selectedSplitReadOnly = readOnly
+                                            appController.selectTab(AppTab.AGENTS)
+                                        },
+                                        appController = appController,
+                                        snackbarHostState = snackbarHostState,
+                                    )
+                                } else {
+                                    SharedChatScreen(
+                                        agentId = current.agentId,
+                                        readOnly = current.readOnly,
+                                        appController = appController,
+                                        snackbarHostState = snackbarHostState,
+                                    )
+                                }
                             }
 
                             is ArchivedAgentsRoute -> {
@@ -373,101 +409,56 @@ fun RemotePiApp(controller: SharedAppController? = null) {
                                         is SettingsRoute -> AppTab.SETTINGS
                                         else -> AppTab.AGENTS
                                     }
-                                val pendingCountFlow =
-                                    remember(appController) {
-                                        appController.openPrompts.map { it.size }.distinctUntilChanged()
-                                    }
-                                val pendingCount by pendingCountFlow.collectAsState(initial = appController.openPrompts.value.size)
-                                Scaffold(
-                                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                                    snackbarHost = { SnackbarHost(snackbarHostState) },
-                                    bottomBar = {
-                                        Column(modifier = Modifier.fillMaxWidth()) {
-                                            if (selectedTab == AppTab.AGENTS) {
-                                                AgentsQuotaIslandBar(appController = appController)
+                                if (isExpanded) {
+                                    SharedExpandedTabShell(
+                                        selectedTab = selectedTab,
+                                        selectedAgentId = selectedSplitAgentId,
+                                        selectedReadOnly = selectedSplitReadOnly,
+                                        onSelectAgent = { id, readOnly ->
+                                            selectedSplitAgentId = id
+                                            selectedSplitReadOnly = readOnly
+                                            if (selectedTab != AppTab.AGENTS) {
+                                                appController.selectTab(AppTab.AGENTS)
                                             }
-                                            AppBottomBar(
-                                                selectedTab = selectedTab,
-                                                pending = pendingCount,
-                                                onSelectTab = appController::selectTab,
-                                            )
+                                        },
+                                        appController = appController,
+                                        snackbarHostState = snackbarHostState,
+                                    )
+                                } else {
+                                    val pendingCountFlow =
+                                        remember(appController) {
+                                            appController.openPrompts.map { it.size }.distinctUntilChanged()
                                         }
-                                    },
-                                ) { innerPadding ->
-                                    Box(
-                                        modifier =
-                                            Modifier
-                                                .fillMaxSize()
-                                                .padding(innerPadding),
-                                    ) {
-                                        when (selectedTab) {
-                                            AppTab.AGENTS -> {
-                                                val agentsState by appController.agentsUiState.collectAsState(initial = AgentsUiState())
-                                                val conn by appController.connState.collectAsState()
-                                                AgentsContent(
-                                                    state = agentsState,
-                                                    conn = conn,
-                                                    snackbarHostState = snackbarHostState,
-                                                    bottomBar = {},
-                                                    onOpenChat = { id -> appController.navigateTo(ChatRoute(id)) },
-                                                    onNewAgent = { appController.navigateTo(NewAgentRoute) },
-                                                    onSelect = appController::selectContext,
-                                                    onRefresh = appController::refreshAll,
-                                                    onResume = { agent, _ -> appController.resumeAgent(agent) },
-                                                    onForget = appController::requestForgetAgent,
-                                                    onOpenPrompt = appController::openPromptSheet,
-                                                    onOpenArchived = { appController.navigateTo(ArchivedAgentsRoute) },
+                                    val pendingCount by pendingCountFlow.collectAsState(initial = appController.openPrompts.value.size)
+                                    Scaffold(
+                                        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                                        snackbarHost = { SnackbarHost(snackbarHostState) },
+                                        bottomBar = {
+                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                                if (selectedTab == AppTab.AGENTS) {
+                                                    AgentsQuotaIslandBar(appController = appController)
+                                                }
+                                                AppBottomBar(
+                                                    selectedTab = selectedTab,
+                                                    pending = pendingCount,
+                                                    onSelectTab = appController::selectTab,
                                                 )
                                             }
-
-                                            AppTab.MESH -> {
-                                                val meshState by appController.meshState.collectAsState()
-                                                val conn by appController.connState.collectAsState()
-                                                MeshScreenContent(
-                                                    uiState = meshState.copy(isConnected = conn == ConnState.Connected),
-                                                    onOpenChat = { id -> appController.navigateTo(ChatRoute(id)) },
-                                                    onToggleListView = appController::toggleMeshListView,
-                                                    onSelectMachine = appController::selectMeshMachine,
-                                                    onSelectGroup = appController::selectMeshGroup,
-                                                    onNodeClick = appController::selectMeshNode,
-                                                    onEdgeClick = appController::onMeshEdgeClick,
-                                                    onViewportSizeChanged = appController::onMeshViewportSizeChanged,
-                                                    onCardHeightsChanged = appController::onMeshCardHeightsChanged,
-                                                    onDismissNodeDetail = appController::dismissMeshNodeDetail,
-                                                    onViewConversation = appController::openMeshConversation,
-                                                    onDismissConversation = appController::dismissMeshConversation,
-                                                    onLoadMoreConversation = appController::loadMoreMeshConversation,
-                                                    onRetry = { appController.refreshMesh() },
-                                                )
-                                            }
-
-                                            AppTab.PENDING -> {
-                                                val pendingState by appController.pendingUiState.collectAsState(initial = PendingUiState())
-                                                val busyPromptId by appController.busyPromptId.collectAsState()
-                                                PendingContent(
-                                                    state = pendingState,
-                                                    onOpenPrompt = appController::openPromptSheet,
-                                                    onSelect = appController::selectContext,
-                                                    busyPromptId = busyPromptId,
-                                                    onQuickAnswer = { p, ans -> appController.answerPrompt(p.promptId, ans) },
-                                                )
-                                            }
-
-                                            AppTab.SETTINGS -> {
-                                                val settingsState by appController.settingsUiState.collectAsState(
-                                                    initial = SettingsUiState(),
-                                                )
-                                                SettingsContent(
-                                                    state = settingsState,
-                                                    onNav = appController::navigateSettingsDest,
-                                                    onSelectTheme = appController::setTheme,
-                                                    onLogout = appController::logout,
-                                                    onSelectFontScale = appController::setChatFontScale,
-                                                    onSelectMessageSpacing = appController::setChatMessageSpacing,
-                                                    onSelectMultitaskGrouping = appController::setMultitaskGrouping,
-                                                    versionName = appController.appVersion,
-                                                )
-                                            }
+                                        },
+                                    ) { innerPadding ->
+                                        Box(
+                                            modifier =
+                                                Modifier
+                                                    .fillMaxSize()
+                                                    .padding(innerPadding),
+                                        ) {
+                                            SharedTabBody(
+                                                selectedTab = selectedTab,
+                                                selectedAgentId = null,
+                                                onOpenChat = { id -> appController.navigateTo(ChatRoute(id)) },
+                                                appController = appController,
+                                                snackbarHostState = snackbarHostState,
+                                            )
                                         }
                                     }
                                 }
@@ -493,6 +484,168 @@ private fun ActionSnackbarEffect(
         val msg = actionMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
         appController.consumeActionMessage()
+    }
+}
+
+@Composable
+private fun SharedExpandedTabShell(
+    selectedTab: AppTab,
+    selectedAgentId: String?,
+    selectedReadOnly: Boolean,
+    onSelectAgent: (String, Boolean) -> Unit,
+    appController: SharedAppController,
+    snackbarHostState: SnackbarHostState,
+) {
+    val pendingCountFlow =
+        remember(appController) {
+            appController.openPrompts.map { it.size }.distinctUntilChanged()
+        }
+    val pendingCount by pendingCountFlow.collectAsState(initial = appController.openPrompts.value.size)
+
+    Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+    ) { innerPadding ->
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+        ) {
+            AppNavigationRail(
+                selectedTab = selectedTab,
+                pending = pendingCount,
+                onSelectTab = appController::selectTab,
+            )
+            if (selectedTab == AppTab.AGENTS) {
+                Row(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    Column(
+                        modifier =
+                            Modifier
+                                .width(MASTER_LIST_WIDTH_DP)
+                                .fillMaxHeight(),
+                    ) {
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            SharedTabBody(
+                                selectedTab = AppTab.AGENTS,
+                                selectedAgentId = selectedAgentId,
+                                onOpenChat = { id -> onSelectAgent(id, false) },
+                                appController = appController,
+                                snackbarHostState = snackbarHostState,
+                            )
+                        }
+                        AgentsQuotaIslandBar(appController = appController)
+                    }
+                    VerticalDivider(color = MaterialTheme.colorScheme.rpSurfaces.hairline)
+                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        if (selectedAgentId != null) {
+                            SharedChatScreen(
+                                agentId = selectedAgentId,
+                                readOnly = selectedReadOnly,
+                                showBackButton = false,
+                                onSwitchAgent = { targetId -> onSelectAgent(targetId, false) },
+                                appController = appController,
+                                snackbarHostState = snackbarHostState,
+                            )
+                        } else {
+                            MasterDetailEmptyPane(
+                                onNewAgent = { appController.navigateTo(NewAgentRoute) },
+                            )
+                        }
+                    }
+                }
+            } else {
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    SharedTabBody(
+                        selectedTab = selectedTab,
+                        selectedAgentId = selectedAgentId,
+                        onOpenChat = { id -> onSelectAgent(id, false) },
+                        appController = appController,
+                        snackbarHostState = snackbarHostState,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SharedTabBody(
+    selectedTab: AppTab,
+    selectedAgentId: String?,
+    onOpenChat: (String) -> Unit,
+    appController: SharedAppController,
+    snackbarHostState: SnackbarHostState,
+) {
+    when (selectedTab) {
+        AppTab.AGENTS -> {
+            val agentsState by appController.agentsUiState.collectAsState(initial = AgentsUiState())
+            val conn by appController.connState.collectAsState()
+            AgentsContent(
+                state = agentsState,
+                conn = conn,
+                snackbarHostState = snackbarHostState,
+                bottomBar = {},
+                onOpenChat = onOpenChat,
+                onNewAgent = { appController.navigateTo(NewAgentRoute) },
+                onSelect = appController::selectContext,
+                onRefresh = appController::refreshAll,
+                onResume = { agent, _ -> appController.resumeAgent(agent) },
+                onForget = appController::requestForgetAgent,
+                onOpenPrompt = appController::openPromptSheet,
+                onOpenArchived = { appController.navigateTo(ArchivedAgentsRoute) },
+                selectedAgentId = selectedAgentId,
+            )
+        }
+
+        AppTab.MESH -> {
+            val meshState by appController.meshState.collectAsState()
+            val conn by appController.connState.collectAsState()
+            MeshScreenContent(
+                uiState = meshState.copy(isConnected = conn == ConnState.Connected),
+                onOpenChat = onOpenChat,
+                onToggleListView = appController::toggleMeshListView,
+                onSelectMachine = appController::selectMeshMachine,
+                onSelectGroup = appController::selectMeshGroup,
+                onNodeClick = appController::selectMeshNode,
+                onEdgeClick = appController::onMeshEdgeClick,
+                onViewportSizeChanged = appController::onMeshViewportSizeChanged,
+                onCardHeightsChanged = appController::onMeshCardHeightsChanged,
+                onDismissNodeDetail = appController::dismissMeshNodeDetail,
+                onViewConversation = appController::openMeshConversation,
+                onDismissConversation = appController::dismissMeshConversation,
+                onLoadMoreConversation = appController::loadMoreMeshConversation,
+                onRetry = { appController.refreshMesh() },
+            )
+        }
+
+        AppTab.PENDING -> {
+            val pendingState by appController.pendingUiState.collectAsState(initial = PendingUiState())
+            val busyPromptId by appController.busyPromptId.collectAsState()
+            PendingContent(
+                state = pendingState,
+                onOpenPrompt = appController::openPromptSheet,
+                onSelect = appController::selectContext,
+                busyPromptId = busyPromptId,
+                onQuickAnswer = { p, ans -> appController.answerPrompt(p.promptId, ans) },
+            )
+        }
+
+        AppTab.SETTINGS -> {
+            val settingsState by appController.settingsUiState.collectAsState(
+                initial = SettingsUiState(),
+            )
+            SettingsContent(
+                state = settingsState,
+                onNav = appController::navigateSettingsDest,
+                onSelectTheme = appController::setTheme,
+                onLogout = appController::logout,
+                onSelectFontScale = appController::setChatFontScale,
+                onSelectMessageSpacing = appController::setChatMessageSpacing,
+                onSelectMultitaskGrouping = appController::setMultitaskGrouping,
+                versionName = appController.appVersion,
+            )
+        }
     }
 }
 
@@ -701,6 +854,8 @@ private fun SharedArchivedAgentRow(
 private fun SharedChatScreen(
     agentId: String,
     readOnly: Boolean = false,
+    showBackButton: Boolean = true,
+    onSwitchAgent: ((String) -> Unit)? = null,
     appController: SharedAppController,
     snackbarHostState: SnackbarHostState,
 ) {
@@ -808,6 +963,7 @@ private fun SharedChatScreen(
                             hideToolCalls = hideToolCalls,
                             otherActiveAgents = otherActiveAgents,
                             showQuickShortcuts = showQuickShortcuts,
+                            showBackButton = showBackButton,
                         ),
                     actions =
                         ChatTopBarActions(
@@ -822,7 +978,9 @@ private fun SharedChatScreen(
                             onSearchQueryChange = { searchQuery = it },
                             onToggleHideToolCalls = { hideToolCalls = !hideToolCalls },
                             onSendTerminalCommand = sendTerminalCommand,
-                            onSwitchAgent = { targetId -> appController.navigateTo(ChatRoute(targetId)) },
+                            onSwitchAgent = { targetId ->
+                                onSwitchAgent?.invoke(targetId) ?: appController.navigateTo(ChatRoute(targetId))
+                            },
                             onToggleQuickShortcuts = { showQuickShortcuts = !showQuickShortcuts },
                             onOpenMultitaskSwitcher =
                                 if (agents.isNotEmpty()) {
@@ -992,7 +1150,9 @@ private fun SharedChatScreen(
             openPromptsByAgent = openPromptsByAgent,
             groupingMode = MultitaskGroupingMode.fromId(settings.multitaskGrouping),
             onGroupingModeChange = { appController.setMultitaskGrouping(it.id) },
-            onSelectAgent = { targetId -> appController.navigateTo(ChatRoute(targetId)) },
+            onSelectAgent = { targetId ->
+                onSwitchAgent?.invoke(targetId) ?: appController.navigateTo(ChatRoute(targetId))
+            },
             onOpenPrompt = appController::openPromptSheet,
             onDismiss = { showMultitaskSwitcher = false },
         )

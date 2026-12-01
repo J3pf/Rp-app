@@ -9,18 +9,27 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -62,6 +71,7 @@ import dev.j3pf.rp.ui.settings.SettingsScreen
 import dev.j3pf.rp.ui.theme.LocalReducedMotion
 import dev.j3pf.rp.ui.theme.RpMotion
 import dev.j3pf.rp.ui.theme.rememberIsReducedMotion
+import dev.j3pf.rp.ui.theme.rpSurfaces
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
@@ -112,44 +122,6 @@ fun RpRoot(
         }
     }
 
-    // Destinos pedidos desde notificaciones / deep links.
-    LaunchedEffect(target, session) {
-        val t = target ?: return@LaunchedEffect
-        when (t) {
-            is NavTarget.Pair -> {
-                if (session == null) {
-                    nav.navigate(PairRoute(t.url, t.code))
-                } else {
-                    pendingPairTarget = t
-                }
-                mainVm.consumeTarget()
-            }
-
-            is NavTarget.Agent -> {
-                if (session != null) {
-                    nav.navigate(ChatRoute(t.agentId)) {
-                        popUpTo<ChatRoute> { inclusive = true }
-                        launchSingleTop = true
-                    }
-                    mainVm.consumeTarget()
-                }
-            }
-
-            is NavTarget.Prompt -> {
-                if (session != null) {
-                    t.agentId?.let {
-                        nav.navigate(ChatRoute(it)) {
-                            popUpTo<ChatRoute> { inclusive = true }
-                            launchSingleTop = true
-                        }
-                    }
-                    mainVm.openPrompt(t.promptId)
-                    mainVm.consumeTarget()
-                }
-            }
-        }
-    }
-
     val backStack by nav.currentBackStackEntryAsState()
     val dest = backStack?.destination
     val showBar =
@@ -159,6 +131,8 @@ fun RpRoot(
             dest?.hasRoute<SettingsRoute>() == true
 
     val reducedMotion = rememberIsReducedMotion()
+    var selectedSplitAgentId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedSplitReadOnly by rememberSaveable { mutableStateOf(false) }
 
     fun isBottomTab(d: androidx.navigation.NavDestination?): Boolean =
         d?.hasRoute<AgentsRoute>() == true ||
@@ -166,149 +140,299 @@ fun RpRoot(
             d?.hasRoute<PendingRoute>() == true ||
             d?.hasRoute<SettingsRoute>() == true
 
-    CompositionLocalProvider(LocalReducedMotion provides reducedMotion) {
-        Scaffold(
-            bottomBar = {
-                AnimatedVisibility(
-                    visible = showBar,
-                    enter =
-                        slideInVertically(
-                            initialOffsetY = { it },
-                            animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
-                        ) + fadeIn(animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)),
-                    exit =
-                        slideOutVertically(
-                            targetOffsetY = { it },
-                            animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
-                        ) + fadeOut(animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing)),
-                ) {
-                    BottomBar(nav, pendingCount)
-                }
-            },
-        ) { padding ->
-            NavHost(
-                navController = nav,
-                startDestination = start,
-                modifier = Modifier.padding(padding).consumeWindowInsets(padding),
-                enterTransition = {
-                    if (reducedMotion) {
-                        EnterTransition.None
-                    } else if (isBottomTab(initialState.destination) && isBottomTab(targetState.destination)) {
-                        RpMotion.tabEnter
-                    } else {
-                        RpMotion.detailEnter
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isExpanded = isMasterDetailWidth(maxWidth.value)
+
+        // Si el usuario estaba en un chat en vertical y rota a tablet/landscape (>= 840dp), pasar al split sin perder el chat.
+        LaunchedEffect(isExpanded, backStack) {
+            if (isExpanded && backStack?.destination?.hasRoute<ChatRoute>() == true) {
+                val route = runCatching { backStack?.toRoute<ChatRoute>() }.getOrNull()
+                if (route != null) {
+                    selectedSplitAgentId = route.agentId
+                    selectedSplitReadOnly = route.readOnly
+                    nav.navigate(AgentsRoute) {
+                        popUpTo<ChatRoute> { inclusive = true }
+                        launchSingleTop = true
                     }
-                },
-                exitTransition = {
-                    if (reducedMotion) {
-                        ExitTransition.None
-                    } else if (isBottomTab(initialState.destination) && isBottomTab(targetState.destination)) {
-                        RpMotion.tabExit
+                }
+            }
+        }
+
+        // Destinos pedidos desde notificaciones / deep links.
+        LaunchedEffect(target, session, isExpanded) {
+            val t = target ?: return@LaunchedEffect
+            when (t) {
+                is NavTarget.Pair -> {
+                    if (session == null) {
+                        nav.navigate(PairRoute(t.url, t.code))
                     } else {
-                        RpMotion.detailExit
+                        pendingPairTarget = t
                     }
-                },
-                popEnterTransition = {
-                    if (reducedMotion) {
-                        EnterTransition.None
-                    } else if (isBottomTab(initialState.destination) && isBottomTab(targetState.destination)) {
-                        RpMotion.tabEnter
-                    } else {
-                        RpMotion.detailPopEnter
+                    mainVm.consumeTarget()
+                }
+
+                is NavTarget.Agent -> {
+                    if (session != null) {
+                        if (isExpanded) {
+                            selectedSplitAgentId = t.agentId
+                            selectedSplitReadOnly = false
+                            nav.navigate(AgentsRoute) {
+                                popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        } else {
+                            nav.navigate(ChatRoute(t.agentId)) {
+                                popUpTo<ChatRoute> { inclusive = true }
+                                launchSingleTop = true
+                            }
+                        }
+                        mainVm.consumeTarget()
                     }
-                },
-                popExitTransition = {
-                    if (reducedMotion) {
-                        ExitTransition.None
-                    } else if (isBottomTab(initialState.destination) && isBottomTab(targetState.destination)) {
-                        RpMotion.tabExit
-                    } else {
-                        RpMotion.detailPopExit
-                    }
-                },
-            ) {
-                composable<OnboardingRoute> { OnboardingScreen(onStart = { nav.navigate(ScanRoute) }) }
-                composable<ScanRoute> {
-                    ScanScreen(
-                        onResult = { u, c -> nav.navigate(PairRoute(u, c)) { popUpTo<ScanRoute> { inclusive = true } } },
-                        onManual = { nav.navigate(PairRoute()) { popUpTo<ScanRoute> { inclusive = true } } },
-                    )
                 }
-                composable<PairRoute> { e ->
-                    val r = e.toRoute<PairRoute>()
-                    PairScreen(
-                        initialUrl = r.url,
-                        initialCode = r.code,
-                        onScan = { nav.navigate(ScanRoute) },
-                        onPaired = { nav.navigate(PermissionsRoute) { popUpTo(nav.graph.findStartDestination().id) { inclusive = true } } },
-                    )
-                }
-                composable<PermissionsRoute> {
-                    PermissionsScreen(onDone = { nav.navigate(AgentsRoute) { popUpTo(nav.graph.id) { inclusive = true } } })
-                }
-                composable<AgentsRoute> {
-                    AgentsScreen(
-                        onOpenChat = { nav.navigate(ChatRoute(it)) },
-                        onNewAgent = { nav.navigate(NewAgentRoute) },
-                        onOpenArchived = { nav.navigate(ArchivedAgentsRoute) },
-                        mainVm = mainVm,
-                    )
-                }
-                composable<ArchivedAgentsRoute> {
-                    ArchivedScreen(
-                        onBack = { nav.popBackStack() },
-                        onOpenChat = { agentId ->
-                            nav.navigate(ChatRoute(agentId, readOnly = true))
-                        },
-                    )
-                }
-                composable<MeshRoute> {
-                    MeshScreen(onOpenChat = { nav.navigate(ChatRoute(it)) })
-                }
-                composable<PendingRoute> { PendingScreen(onOpenPrompt = mainVm::openPrompt) }
-                composable<SettingsRoute> {
-                    SettingsScreen(
-                        nav = { d ->
-                            nav.navigate(
-                                when (d) {
-                                    SettingsDest.Devices -> DevicesRoute
-                                    SettingsDest.Machines -> MachinesRoute
-                                    SettingsDest.AddMachine -> AddMachineRoute
-                                    SettingsDest.Notifications -> NotificationSettingsRoute
-                                    SettingsDest.Security -> SecuritySettingsRoute
-                                    SettingsDest.Battery -> BatteryRoute
-                                    SettingsDest.About -> AboutRoute
-                                },
-                            )
-                        },
-                        onLoggedOut = {},
-                    )
-                }
-                composable<ChatRoute> { entry ->
-                    val route = entry.toRoute<ChatRoute>()
-                    val agentId = route.agentId
-                    ChatScreen(
-                        onBack = { nav.popBackStack() },
-                        onSwitchAgent = { targetId ->
-                            if (targetId != agentId) {
-                                nav.navigate(ChatRoute(targetId)) {
+
+                is NavTarget.Prompt -> {
+                    if (session != null) {
+                        t.agentId?.let { id ->
+                            if (isExpanded) {
+                                selectedSplitAgentId = id
+                                selectedSplitReadOnly = false
+                                nav.navigate(AgentsRoute) {
+                                    popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            } else {
+                                nav.navigate(ChatRoute(id)) {
                                     popUpTo<ChatRoute> { inclusive = true }
                                     launchSingleTop = true
                                 }
                             }
-                        },
-                        onOpenPrompt = mainVm::openPrompt,
-                        readOnly = route.readOnly,
-                    )
+                        }
+                        mainVm.openPrompt(t.promptId)
+                        mainVm.consumeTarget()
+                    }
                 }
-                composable<NewAgentRoute> { NewAgentScreen(onBack = { nav.popBackStack() }, onCreated = { nav.popBackStack() }) }
-                composable<DevicesRoute> { DevicesScreen(onBack = { nav.popBackStack() }) }
-                composable<MachinesRoute> { MachinesScreen(onBack = { nav.popBackStack() }) }
-                composable<AddMachineRoute> { AddMachineScreen(onBack = { nav.popBackStack() }) }
-                composable<NotificationSettingsRoute> { NotificationSettingsScreen(onBack = { nav.popBackStack() }) }
-                composable<SecuritySettingsRoute> { SecuritySettingsScreen(onBack = { nav.popBackStack() }) }
-                composable<BatteryRoute> { BatteryScreen(onBack = { nav.popBackStack() }) }
-                composable<AboutRoute> { AboutScreen(onBack = { nav.popBackStack() }) }
+            }
+        }
+
+        CompositionLocalProvider(LocalReducedMotion provides reducedMotion) {
+            Scaffold(
+                bottomBar = {
+                    AnimatedVisibility(
+                        visible = showBar && !isExpanded,
+                        enter =
+                            slideInVertically(
+                                initialOffsetY = { it },
+                                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+                            ) + fadeIn(animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)),
+                        exit =
+                            slideOutVertically(
+                                targetOffsetY = { it },
+                                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                            ) + fadeOut(animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing)),
+                    ) {
+                        BottomBar(nav, pendingCount)
+                    }
+                },
+            ) { padding ->
+                Row(
+                    modifier =
+                        Modifier
+                            .padding(padding)
+                            .consumeWindowInsets(padding)
+                            .fillMaxSize(),
+                ) {
+                    if (showBar && isExpanded) {
+                        val activeTab =
+                            when {
+                                dest.hasRoute<AgentsRoute>() -> AppTab.AGENTS
+                                dest.hasRoute<MeshRoute>() -> AppTab.MESH
+                                dest.hasRoute<PendingRoute>() -> AppTab.PENDING
+                                dest.hasRoute<SettingsRoute>() -> AppTab.SETTINGS
+                                else -> AppTab.AGENTS
+                            }
+                        AppNavigationRail(
+                            selectedTab = activeTab,
+                            pending = pendingCount,
+                            onSelectTab = { tab ->
+                                nav.navigate(tab.route) {
+                                    popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                        )
+                    }
+                    NavHost(
+                        navController = nav,
+                        startDestination = start,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        enterTransition = {
+                            if (reducedMotion) {
+                                EnterTransition.None
+                            } else if (isBottomTab(initialState.destination) && isBottomTab(targetState.destination)) {
+                                RpMotion.tabEnter
+                            } else {
+                                RpMotion.detailEnter
+                            }
+                        },
+                        exitTransition = {
+                            if (reducedMotion) {
+                                ExitTransition.None
+                            } else if (isBottomTab(initialState.destination) && isBottomTab(targetState.destination)) {
+                                RpMotion.tabExit
+                            } else {
+                                RpMotion.detailExit
+                            }
+                        },
+                        popEnterTransition = {
+                            if (reducedMotion) {
+                                EnterTransition.None
+                            } else if (isBottomTab(initialState.destination) && isBottomTab(targetState.destination)) {
+                                RpMotion.tabEnter
+                            } else {
+                                RpMotion.detailPopEnter
+                            }
+                        },
+                        popExitTransition = {
+                            if (reducedMotion) {
+                                ExitTransition.None
+                            } else if (isBottomTab(initialState.destination) && isBottomTab(targetState.destination)) {
+                                RpMotion.tabExit
+                            } else {
+                                RpMotion.detailPopExit
+                            }
+                        },
+                    ) {
+                        composable<OnboardingRoute> { OnboardingScreen(onStart = { nav.navigate(ScanRoute) }) }
+                        composable<ScanRoute> {
+                            ScanScreen(
+                                onResult = { u, c -> nav.navigate(PairRoute(u, c)) { popUpTo<ScanRoute> { inclusive = true } } },
+                                onManual = { nav.navigate(PairRoute()) { popUpTo<ScanRoute> { inclusive = true } } },
+                            )
+                        }
+                        composable<PairRoute> { e ->
+                            val r = e.toRoute<PairRoute>()
+                            PairScreen(
+                                initialUrl = r.url,
+                                initialCode = r.code,
+                                onScan = { nav.navigate(ScanRoute) },
+                                onPaired = {
+                                    nav.navigate(PermissionsRoute) {
+                                        popUpTo(nav.graph.findStartDestination().id) { inclusive = true }
+                                    }
+                                },
+                            )
+                        }
+                        composable<PermissionsRoute> {
+                            PermissionsScreen(onDone = { nav.navigate(AgentsRoute) { popUpTo(nav.graph.id) { inclusive = true } } })
+                        }
+                        composable<AgentsRoute> {
+                            if (isExpanded) {
+                                SplitAgentsPane(
+                                    selectedAgentId = selectedSplitAgentId,
+                                    selectedReadOnly = selectedSplitReadOnly,
+                                    onSelectAgent = { id, ro ->
+                                        selectedSplitAgentId = id
+                                        selectedSplitReadOnly = ro
+                                    },
+                                    onClearSelection = { selectedSplitAgentId = null },
+                                    onNewAgent = { nav.navigate(NewAgentRoute) },
+                                    onOpenArchived = { nav.navigate(ArchivedAgentsRoute) },
+                                    onOpenPrompt = mainVm::openPrompt,
+                                    mainVm = mainVm,
+                                )
+                            } else {
+                                AgentsScreen(
+                                    onOpenChat = { nav.navigate(ChatRoute(it)) },
+                                    onNewAgent = { nav.navigate(NewAgentRoute) },
+                                    onOpenArchived = { nav.navigate(ArchivedAgentsRoute) },
+                                    mainVm = mainVm,
+                                )
+                            }
+                        }
+                        composable<ArchivedAgentsRoute> {
+                            ArchivedScreen(
+                                onBack = { nav.popBackStack() },
+                                onOpenChat = { agentId ->
+                                    if (isExpanded) {
+                                        selectedSplitAgentId = agentId
+                                        selectedSplitReadOnly = true
+                                        nav.navigate(AgentsRoute) {
+                                            popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                                            launchSingleTop = true
+                                            restoreState = true
+                                        }
+                                    } else {
+                                        nav.navigate(ChatRoute(agentId, readOnly = true))
+                                    }
+                                },
+                            )
+                        }
+                        composable<MeshRoute> {
+                            MeshScreen(
+                                onOpenChat = { agentId ->
+                                    if (isExpanded) {
+                                        selectedSplitAgentId = agentId
+                                        selectedSplitReadOnly = false
+                                        nav.navigate(AgentsRoute) {
+                                            popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                                            launchSingleTop = true
+                                            restoreState = true
+                                        }
+                                    } else {
+                                        nav.navigate(ChatRoute(agentId))
+                                    }
+                                },
+                            )
+                        }
+                        composable<PendingRoute> { PendingScreen(onOpenPrompt = mainVm::openPrompt) }
+                        composable<SettingsRoute> {
+                            SettingsScreen(
+                                nav = { d ->
+                                    nav.navigate(
+                                        when (d) {
+                                            SettingsDest.Devices -> DevicesRoute
+                                            SettingsDest.Machines -> MachinesRoute
+                                            SettingsDest.AddMachine -> AddMachineRoute
+                                            SettingsDest.Notifications -> NotificationSettingsRoute
+                                            SettingsDest.Security -> SecuritySettingsRoute
+                                            SettingsDest.Battery -> BatteryRoute
+                                            SettingsDest.About -> AboutRoute
+                                        },
+                                    )
+                                },
+                                onLoggedOut = {},
+                            )
+                        }
+                        composable<ChatRoute> { entry ->
+                            val route = entry.toRoute<ChatRoute>()
+                            val agentId = route.agentId
+                            ChatScreen(
+                                onBack = { nav.popBackStack() },
+                                onSwitchAgent = { targetId ->
+                                    if (targetId != agentId) {
+                                        nav.navigate(ChatRoute(targetId)) {
+                                            popUpTo<ChatRoute> { inclusive = true }
+                                            launchSingleTop = true
+                                        }
+                                    }
+                                },
+                                onOpenPrompt = mainVm::openPrompt,
+                                readOnly = route.readOnly,
+                            )
+                        }
+                        composable<NewAgentRoute> { NewAgentScreen(onBack = { nav.popBackStack() }, onCreated = { nav.popBackStack() }) }
+                        composable<DevicesRoute> { DevicesScreen(onBack = { nav.popBackStack() }) }
+                        composable<MachinesRoute> { MachinesScreen(onBack = { nav.popBackStack() }) }
+                        composable<AddMachineRoute> { AddMachineScreen(onBack = { nav.popBackStack() }) }
+                        composable<NotificationSettingsRoute> { NotificationSettingsScreen(onBack = { nav.popBackStack() }) }
+                        composable<SecuritySettingsRoute> { SecuritySettingsScreen(onBack = { nav.popBackStack() }) }
+                        composable<BatteryRoute> { BatteryScreen(onBack = { nav.popBackStack() }) }
+                        composable<AboutRoute> { AboutScreen(onBack = { nav.popBackStack() }) }
+                    }
+                }
             }
         }
     }
@@ -369,4 +493,88 @@ internal fun BottomBar(
             }
         },
     )
+}
+
+@Composable
+private fun SplitAgentsPane(
+    selectedAgentId: String?,
+    selectedReadOnly: Boolean,
+    onSelectAgent: (String, Boolean) -> Unit,
+    onClearSelection: () -> Unit,
+    onNewAgent: () -> Unit,
+    onOpenArchived: () -> Unit,
+    onOpenPrompt: (String) -> Unit,
+    mainVm: MainViewModel,
+) {
+    val detailNav = rememberNavController()
+    val detailBackStack by detailNav.currentBackStackEntryAsState()
+
+    LaunchedEffect(selectedAgentId, selectedReadOnly) {
+        if (selectedAgentId == null) {
+            if (detailBackStack?.destination?.hasRoute<DetailEmptyRoute>() != true) {
+                detailNav.popBackStack<DetailEmptyRoute>(inclusive = false)
+            }
+        } else {
+            val currentChat =
+                if (detailBackStack?.destination?.hasRoute<ChatRoute>() == true) {
+                    runCatching { detailBackStack?.toRoute<ChatRoute>() }.getOrNull()
+                } else {
+                    null
+                }
+            if (currentChat == null || currentChat.agentId != selectedAgentId || currentChat.readOnly != selectedReadOnly) {
+                detailNav.navigate(ChatRoute(selectedAgentId, readOnly = selectedReadOnly)) {
+                    popUpTo<DetailEmptyRoute> { inclusive = false }
+                    launchSingleTop = true
+                }
+            }
+        }
+    }
+
+    Row(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier =
+                Modifier
+                    .width(MASTER_LIST_WIDTH_DP)
+                    .fillMaxHeight(),
+        ) {
+            AgentsScreen(
+                onOpenChat = { id -> onSelectAgent(id, false) },
+                onNewAgent = onNewAgent,
+                onOpenArchived = onOpenArchived,
+                selectedAgentId = selectedAgentId,
+                mainVm = mainVm,
+            )
+        }
+        VerticalDivider(color = MaterialTheme.colorScheme.rpSurfaces.hairline)
+        Box(
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+        ) {
+            NavHost(
+                navController = detailNav,
+                startDestination = DetailEmptyRoute,
+                modifier = Modifier.fillMaxSize(),
+                enterTransition = { EnterTransition.None },
+                exitTransition = { ExitTransition.None },
+                popEnterTransition = { EnterTransition.None },
+                popExitTransition = { ExitTransition.None },
+            ) {
+                composable<DetailEmptyRoute> {
+                    MasterDetailEmptyPane(onNewAgent = onNewAgent)
+                }
+                composable<ChatRoute> { entry ->
+                    val route = entry.toRoute<ChatRoute>()
+                    ChatScreen(
+                        onBack = onClearSelection,
+                        onSwitchAgent = { targetId -> onSelectAgent(targetId, false) },
+                        onOpenPrompt = onOpenPrompt,
+                        readOnly = route.readOnly,
+                        showBackButton = false,
+                    )
+                }
+            }
+        }
+    }
 }

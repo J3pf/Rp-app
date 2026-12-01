@@ -104,6 +104,7 @@ fun ChatContent(
     onSwitchAgent: (String) -> Unit = {},
     onOpenPrompt: ((String) -> Unit)? = null,
     onMultitaskGroupingChange: (String) -> Unit = {},
+    showBackButton: Boolean = true,
     busyPromptId: String? = null,
     listState: androidx.compose.foundation.lazy.LazyListState =
         androidx.compose.foundation.lazy
@@ -169,6 +170,7 @@ fun ChatContent(
                         hideToolCalls = hideToolCalls,
                         otherActiveAgents = ui.otherActiveAgents,
                         showQuickShortcuts = showQuickShortcuts,
+                        showBackButton = showBackButton,
                     ),
                 actions =
                     ChatTopBarActions(
@@ -332,6 +334,7 @@ fun ChatScreen(
     onSwitchAgent: (String) -> Unit = {},
     onOpenPrompt: ((String) -> Unit)? = null,
     readOnly: Boolean = false,
+    showBackButton: Boolean = true,
     vm: ChatViewModel = hiltViewModel(),
     promptVm: PromptSheetViewModel = hiltViewModel(),
 ) {
@@ -471,6 +474,7 @@ fun ChatScreen(
         onSwitchAgent = onSwitchAgent,
         onOpenPrompt = onOpenPrompt,
         onMultitaskGroupingChange = vm::setMultitaskGrouping,
+        showBackButton = showBackButton,
         busyPromptId = busyPrompt,
         snackbarHostState = snackbar,
         voiceInputHost = voiceInputHost,

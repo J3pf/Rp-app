@@ -33,6 +33,9 @@ data object PendingRoute
 data object SettingsRoute
 
 @Serializable
+data object DetailEmptyRoute
+
+@Serializable
 data class ChatRoute(
     val agentId: String,
     val readOnly: Boolean = false,

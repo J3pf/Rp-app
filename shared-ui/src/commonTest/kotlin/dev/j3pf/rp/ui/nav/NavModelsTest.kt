@@ -59,6 +59,7 @@ class NavModelsTest {
         assertRouteRoundTrip(MeshRoute)
         assertRouteRoundTrip(PendingRoute)
         assertRouteRoundTrip(SettingsRoute)
+        assertRouteRoundTrip(DetailEmptyRoute)
         assertRouteRoundTrip(ChatRoute(agentId = "agent-42"))
         assertRouteRoundTrip(NewAgentRoute)
         assertRouteRoundTrip(DevicesRoute)
@@ -68,6 +69,15 @@ class NavModelsTest {
         assertRouteRoundTrip(SecuritySettingsRoute)
         assertRouteRoundTrip(BatteryRoute)
         assertRouteRoundTrip(AboutRoute)
+    }
+
+    @Test
+    fun `isMasterDetailWidth follows 840dp breakpoint`() {
+        assertEquals(false, isMasterDetailWidth(390f))
+        assertEquals(false, isMasterDetailWidth(600f))
+        assertEquals(false, isMasterDetailWidth(839.9f))
+        assertEquals(true, isMasterDetailWidth(840f))
+        assertEquals(true, isMasterDetailWidth(1024f))
     }
 
     private inline fun <reified T> assertRouteRoundTrip(route: T) {

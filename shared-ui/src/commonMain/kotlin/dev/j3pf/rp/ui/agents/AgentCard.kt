@@ -231,6 +231,7 @@ fun AgentCard(
     onResume: () -> Unit = {},
     openPrompt: Prompt? = null,
     onOpenPrompt: ((String) -> Unit)? = null,
+    selected: Boolean = false,
 ) {
     val (menu, setMenu) = remember { mutableStateOf(false) }
     val semantic = MaterialTheme.colorScheme.rpSemantic
@@ -260,6 +261,7 @@ fun AgentCard(
     val staticBorder =
         when {
             needsAnim -> null
+            selected -> BorderStroke(width = 2.dp, color = MaterialTheme.colorScheme.primary)
             isWorking -> BorderStroke(width = 1.6.dp, color = semantic.working.copy(alpha = 0.80f))
             isWaiting -> BorderStroke(width = 1.5.dp, color = semantic.warning.copy(alpha = 0.78f))
             isDone -> BorderStroke(width = 1.dp, color = semantic.success.copy(alpha = 0.55f))
@@ -395,7 +397,13 @@ fun AgentCard(
                 .padding(horizontal = 16.dp)
                 .then(animatedBorderModifier),
         shape = RpShapes.card,
-        tonalElevation = if (isWorking || isWaiting) 2.dp else 1.dp,
+        color =
+            if (selected) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f)
+            } else {
+                MaterialTheme.colorScheme.surface
+            },
+        tonalElevation = if (selected || isWorking || isWaiting) 2.dp else 1.dp,
         border = staticBorder,
     ) {
         Column(

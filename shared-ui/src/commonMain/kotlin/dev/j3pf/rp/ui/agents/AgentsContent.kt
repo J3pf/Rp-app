@@ -448,6 +448,7 @@ fun AgentsContent(
     onForget: (String) -> Unit,
     onOpenPrompt: ((String) -> Unit)? = null,
     onOpenArchived: (() -> Unit)? = null,
+    selectedAgentId: String? = null,
     listState: LazyListState = rememberLazyListState(),
 ) {
     val isFabExpanded by remember {
@@ -722,6 +723,7 @@ fun AgentsContent(
                                             onForget = { onForget(a.agentId) },
                                             openPrompt = state.openPromptsByAgent[a.agentId],
                                             onOpenPrompt = onOpenPrompt,
+                                            selected = a.agentId == selectedAgentId,
                                         )
                                     }
                                 }
