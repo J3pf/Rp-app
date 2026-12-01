@@ -177,4 +177,39 @@ class AttachmentsCropTest {
                 AttachmentsRepository.clearCache(context)
             }
         }
+
+    @Test
+    fun downloadExportedBlobValidatesBlobIdSanitizesFilenameAndDownloads() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            AttachmentsRepository.clearCache(context)
+            val server = MockWebServer().apply { start() }
+            try {
+                val repo =
+                    AttachmentsRepository(
+                        context,
+                        RelayApi(testClient(), FakeSecretStore(context, testSession(server.url("/").toString().trimEnd('/')))),
+                    )
+                // Traversal blobId rejected without hitting the network
+                val badId = repo.downloadExportedBlob("../secret", "report.pdf")
+                assertTrue(badId is dev.j3pf.rp.data.net.ApiResult.Http && badId.code == 400)
+                assertEquals(0, server.requestCount)
+
+                // Happy path with traversal-like filename is sanitized inside cacheDir/attachments
+                val payload = "hello exported world".toByteArray()
+                server.enqueue(MockResponse().setResponseCode(200).setBody(Buffer().write(payload)))
+                val ok = repo.downloadExportedBlob("01JEXPORTBLOB0001", "../../nested/report.txt")
+                assertTrue(ok is dev.j3pf.rp.data.net.ApiResult.Ok)
+                val file = (ok as dev.j3pf.rp.data.net.ApiResult.Ok).value
+                assertTrue(file.exists())
+                assertEquals("hello exported world", file.readText())
+                assertEquals(File(context.cacheDir, "attachments").canonicalFile, file.canonicalFile.parentFile)
+                assertFalse(file.name.contains(".."))
+                val req = server.takeRequest()
+                assertEquals("/v1/blobs/01JEXPORTBLOB0001", req.path)
+            } finally {
+                server.shutdown()
+                AttachmentsRepository.clearCache(context)
+            }
+        }
 }

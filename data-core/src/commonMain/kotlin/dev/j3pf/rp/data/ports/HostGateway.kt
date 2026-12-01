@@ -3,6 +3,7 @@ package dev.j3pf.rp.data.ports
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.HerdrLayout
 import dev.j3pf.rp.protocol.HostDirs
+import dev.j3pf.rp.protocol.HostFileExportResult
 import dev.j3pf.rp.protocol.HostGitDiffResult
 import dev.j3pf.rp.protocol.HostGitDiscardResult
 import dev.j3pf.rp.protocol.HostInfo
@@ -44,6 +45,12 @@ interface HostGateway {
         cwd: String,
         path: String,
     ): HostResult<HostGitDiscardResult>
+
+    suspend fun fileExport(
+        machineId: String,
+        cwd: String,
+        path: String,
+    ): HostResult<HostFileExportResult> = HostResult.Failed("Exportación de archivos no soportada")
 
     /** Android keeps today's resume-argument derivation; common callers pass the agent unchanged. */
     suspend fun resumeAgent(agent: AgentSummary): HostResult<HostSpawned>

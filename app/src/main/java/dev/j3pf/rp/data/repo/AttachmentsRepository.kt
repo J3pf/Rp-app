@@ -254,6 +254,25 @@ class AttachmentsRepository
                 }
             }
 
+        /** Downloads an exported host file blob into `cacheDir/attachments/` (exposed via FileProvider). */
+        suspend fun downloadExportedBlob(
+            blobId: String,
+            fileName: String,
+        ): ApiResult<File> =
+            withContext(Dispatchers.IO) {
+                if (!SAFE_BLOB_ID_RE.matches(blobId)) return@withContext ApiResult.Http(400, "blobId inválido")
+                val baseName = fileName.substringAfterLast('/').substringAfterLast('\\')
+                val safeName = sanitize(baseName).replace("..", "_").trimStart('.').ifBlank { "archivo" }
+                val target = File(dir, "export-${blobId.takeLast(8)}-$safeName")
+                if (target.canonicalFile.parentFile != dir.canonicalFile) {
+                    return@withContext ApiResult.Http(400, "nombre de archivo inválido")
+                }
+                api.downloadBlob(blobId, target, MAX_ATTACHMENT_BYTES)
+            }
+
+        fun contentUriForExport(file: File): Uri =
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+
         private fun pruneSentCache() {
             val files = sentDir.listFiles()?.filter(File::isFile) ?: return
             if (files.size <= MAX_SENT_CACHE_FILES) return

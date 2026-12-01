@@ -878,6 +878,7 @@ private fun SharedChatScreen(
     val diffResult by appController.diffResult.collectAsState()
     val selectedDiffFile by appController.selectedDiffFile.collectAsState()
     val diffLoading by appController.diffLoading.collectAsState()
+    val downloadingFile by appController.downloadingFile.collectAsState()
     val interactiveUnavailable by appController.interactiveUnavailable.collectAsState()
 
     val rawAgent = agents.firstOrNull { it.agentId == agentId }
@@ -988,6 +989,7 @@ private fun SharedChatScreen(
                                 } else {
                                     null
                                 },
+                            onDownloadFile = { path -> appController.exportFile(agent, path) },
                         ),
                 )
             }
@@ -1177,6 +1179,8 @@ private fun SharedChatScreen(
                 appController.setDraft(agentId, quickText)
                 appController.dismissDiffSheet()
             },
+            onDownloadFile = { filePath -> appController.exportFile(agent, filePath) },
+            downloadingFile = downloadingFile,
         )
     }
 }

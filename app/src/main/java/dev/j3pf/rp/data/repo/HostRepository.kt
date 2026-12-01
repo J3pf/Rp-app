@@ -12,6 +12,8 @@ import dev.j3pf.rp.protocol.Envelope
 import dev.j3pf.rp.protocol.HerdrLayout
 import dev.j3pf.rp.protocol.HerdrTarget
 import dev.j3pf.rp.protocol.HostDirs
+import dev.j3pf.rp.protocol.HostFileExport
+import dev.j3pf.rp.protocol.HostFileExportResult
 import dev.j3pf.rp.protocol.HostGitDiff
 import dev.j3pf.rp.protocol.HostGitDiffResult
 import dev.j3pf.rp.protocol.HostGitDiscard
@@ -90,6 +92,15 @@ class HostRepository
             path: String,
         ): HostResult<HostGitDiscardResult> =
             ask(MsgType.HOST_GIT_DISCARD, HostGitDiscard(machineId, cwd, path)) { it.body<HostGitDiscardResult>() }
+
+        override suspend fun fileExport(
+            machineId: String,
+            cwd: String,
+            path: String,
+        ): HostResult<HostFileExportResult> =
+            ask(MsgType.HOST_FILE_EXPORT, HostFileExport(machineId, cwd, path), timeoutMs = 45_000) {
+                it.body<HostFileExportResult>()
+            }
 
         override suspend fun resumeAgent(agent: AgentSummary): HostResult<HostSpawned> {
             val sessionId = agent.agentId.substringAfter(':')

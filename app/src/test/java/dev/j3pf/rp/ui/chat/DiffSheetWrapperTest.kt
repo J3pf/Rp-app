@@ -88,4 +88,46 @@ class DiffSheetWrapperTest {
         assertEquals(listOf(filePath), captured)
         rule.onAllNodesWithText(confirmQuestion).assertCountEquals(0)
     }
+
+    @Test
+    fun `wrapper shows Descargar for modified files and hides it for deleted files`() {
+        val downloaded = mutableListOf<String>()
+        rule.setContent {
+            AppDiffSheet(
+                diff = diff,
+                selectedFile = filePath,
+                isLoading = false,
+                onSelectFile = {},
+                onDiscardFile = {},
+                onRequestAdjustment = {},
+                onDismiss = {},
+                onDownloadFile = { downloaded += it },
+            )
+        }
+        rule.onNodeWithText("Descargar").assertIsDisplayed().performClick()
+        assertEquals(listOf(filePath), downloaded)
+    }
+
+    @Test
+    fun `wrapper hides Descargar for deleted files`() {
+        val deletedPath = "removed/file.txt"
+        val deletedDiff =
+            HostGitDiffResult(
+                branch = "main",
+                files = listOf(HostGitDiffFile(path = deletedPath, status = "D", additions = 0, deletions = 4, patch = "-gone")),
+            )
+        rule.setContent {
+            AppDiffSheet(
+                diff = deletedDiff,
+                selectedFile = deletedPath,
+                isLoading = false,
+                onSelectFile = {},
+                onDiscardFile = {},
+                onRequestAdjustment = {},
+                onDismiss = {},
+                onDownloadFile = {},
+            )
+        }
+        rule.onAllNodesWithText("Descargar").assertCountEquals(0)
+    }
 }

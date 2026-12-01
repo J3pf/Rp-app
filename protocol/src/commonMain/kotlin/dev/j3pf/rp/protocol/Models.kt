@@ -850,3 +850,19 @@ data class HostGitDiscardResult(
     val ok: Boolean = true,
     val path: String,
 )
+
+@Serializable
+data class HostFileExport(
+    val machineId: String,
+    val cwd: String,
+    val path: String,
+)
+
+@Serializable
+data class HostFileExportResult(
+    val blobId: String,
+    val name: String,
+    val mime: String,
+    val size: Long,
+    val sha256: String,
+)

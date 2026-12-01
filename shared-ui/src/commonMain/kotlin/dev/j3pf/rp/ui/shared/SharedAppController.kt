@@ -58,6 +58,8 @@ import dev.j3pf.rp.protocol.ErrorCodes
 import dev.j3pf.rp.protocol.HerdrLayout
 import dev.j3pf.rp.protocol.HerdrTarget
 import dev.j3pf.rp.protocol.HostDirs
+import dev.j3pf.rp.protocol.HostFileExport
+import dev.j3pf.rp.protocol.HostFileExportResult
 import dev.j3pf.rp.protocol.HostGitDiff
 import dev.j3pf.rp.protocol.HostGitDiffResult
 import dev.j3pf.rp.protocol.HostGitDiscard
@@ -323,6 +325,9 @@ class SharedAppController(
 
     private val _showDiffSheet = MutableStateFlow(false)
     val showDiffSheet: StateFlow<Boolean> = _showDiffSheet.asStateFlow()
+
+    private val _downloadingFile = MutableStateFlow<String?>(null)
+    val downloadingFile: StateFlow<String?> = _downloadingFile.asStateFlow()
 
     private val chatHistoryStore = LinkedHashMap<String, ChatState>()
     private val activeChatSessions = mutableMapOf<String, ChatSession>()
@@ -1584,6 +1589,66 @@ class SharedAppController(
 
     fun dismissDiffSheet() {
         _showDiffSheet.value = false
+    }
+
+    fun exportFile(
+        agent: AgentSummary?,
+        path: String,
+        onExported: ((HostFileExportResult, String) -> Unit)? = null,
+    ) {
+        val target = agent ?: return
+        val cwd = target.cwd?.takeIf { it.isNotBlank() } ?: return
+        val cleanPath = path.trim()
+        if (cleanPath.isEmpty() || _downloadingFile.value != null) return
+        _downloadingFile.value = cleanPath
+        scope.launch {
+            try {
+                when (
+                    val reply =
+                        wsClient.request(
+                            Envelope.of(
+                                MsgType.HOST_FILE_EXPORT,
+                                HostFileExport(machineId = target.machineId, cwd = cwd, path = cleanPath),
+                                id = newId(),
+                            ),
+                            timeoutMs = 45_000L,
+                        )
+                ) {
+                    is WsReply.Ok -> {
+                        val res = runCatching { reply.envelope.body<HostFileExportResult>() }.getOrNull()
+                        if (res == null) {
+                            _actionMessage.value = "Respuesta inválida al exportar archivo"
+                        } else {
+                            val relayUrl = secrets.current()?.relayUrl
+                            val base = relayUrl?.trimEnd('/').orEmpty()
+                            val encodedId = percentEncodeComponent(res.blobId)
+                            val url = if (base.isNotEmpty()) "$base/v1/blobs/$encodedId" else ""
+                            onExported?.invoke(res, url)
+                            _actionMessage.value = "Archivo listo: ${res.name} (${res.size} bytes)"
+                        }
+                    }
+
+                    is WsReply.Error -> {
+                        _actionMessage.value =
+                            if (reply.message.isNotBlank()) {
+                                "No se pudo exportar: ${reply.message}"
+                            } else {
+                                "No se pudo exportar: ${reply.code}"
+                            }
+                    }
+
+                    WsReply.Timeout -> {
+                        _actionMessage.value = "Tiempo de espera agotado al exportar archivo"
+                    }
+
+                    WsReply.NotConnected -> {
+                        _actionMessage.value = "Sin conexión con el relay"
+                    }
+                }
+            } finally {
+                _downloadingFile.value = null
+            }
+        }
     }
 
     // ───────────────────────────── New Agent ─────────────────────────────

@@ -79,6 +79,7 @@ data class ChatUiState(
     val loadingDiff: Boolean = false,
     val showDiffSheet: Boolean = false,
     val selectedDiffFile: String? = null,
+    val downloadingFile: String? = null,
     val showForgetConfirmation: Boolean = false,
     val readOnly: Boolean = false,
     val requireUnlockToApprove: Boolean = true,
@@ -286,6 +287,42 @@ class ChatViewModel
                 when (val r = hostRepo.gitDiscard(agent.machineId, cwd, path)) {
                     is HostResult.Ok -> openDiffSheet(null)
                     is HostResult.Failed -> extra.update { it.copy(message = r.message) }
+                }
+            }
+        }
+
+        /** Exports a file from the host PC and downloads it into FileProvider-backed cache. */
+        fun downloadHostFile(
+            path: String,
+            onReady: (Uri, String, String) -> Unit,
+        ) {
+            val agent = state.value.agent ?: return
+            val cwd = agent.cwd?.takeIf { it.isNotBlank() } ?: return
+            val cleanPath = path.trim()
+            if (cleanPath.isEmpty() || extra.value.downloadingFile != null) return
+            extra.update { it.copy(downloadingFile = cleanPath) }
+            viewModelScope.launch {
+                try {
+                    when (val exported = hostRepo.fileExport(agent.machineId, cwd, cleanPath)) {
+                        is HostResult.Failed -> extra.update { it.copy(message = exported.message) }
+                        is HostResult.Ok -> {
+                            val meta = exported.value
+                            when (val dl = attachmentsRepo.downloadExportedBlob(meta.blobId, meta.name)) {
+                                is ApiResult.Ok -> {
+                                    val uri = attachmentsRepo.contentUriForExport(dl.value)
+                                    onReady(uri, meta.mime, meta.name)
+                                }
+
+                                is ApiResult.Http ->
+                                    extra.update { it.copy(message = "Error descargando ${meta.name} (${dl.code})") }
+
+                                is ApiResult.Network ->
+                                    extra.update { it.copy(message = "Error de red descargando ${meta.name}") }
+                            }
+                        }
+                    }
+                } finally {
+                    extra.update { it.copy(downloadingFile = null) }
                 }
             }
         }

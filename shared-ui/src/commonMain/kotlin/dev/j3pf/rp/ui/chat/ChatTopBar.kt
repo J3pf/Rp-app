@@ -131,6 +131,7 @@ data class ChatTopBarActions(
     val onSwitchAgent: (String) -> Unit = {},
     val onToggleQuickShortcuts: (() -> Unit)? = null,
     val onOpenMultitaskSwitcher: (() -> Unit)? = null,
+    val onDownloadFile: ((String) -> Unit)? = null,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -238,8 +239,11 @@ fun ChatTopBar(
     val onSwitchAgent = actions.onSwitchAgent
     val onToggleQuickShortcuts = actions.onToggleQuickShortcuts
     val onOpenMultitaskSwitcher = actions.onOpenMultitaskSwitcher
+    val onDownloadFile = actions.onDownloadFile
 
     var showQuitDialog by remember { mutableStateOf(false) }
+    var showDownloadFileDialog by remember { mutableStateOf(false) }
+    var downloadFilePathInput by remember { mutableStateOf("") }
     var showSearchBar by remember { mutableStateOf(false) }
     var showTerminalBar by remember { mutableStateOf(false) }
     val catalog =
@@ -416,6 +420,15 @@ fun ChatTopBar(
                             onClick = {
                                 menu = false
                                 onOpenDiff()
+                            },
+                        )
+                    }
+                    if (!readOnly && onDownloadFile != null && agent?.online == true && !agent.redacted) {
+                        DropdownMenuItem(
+                            text = { Text("Descargar archivo de la PC…") },
+                            onClick = {
+                                menu = false
+                                showDownloadFileDialog = true
                             },
                         )
                     }
@@ -936,6 +949,45 @@ fun ChatTopBar(
             },
             dismissButton = {
                 TextButton(onClick = { showQuitDialog = false }) { Text("Cancelar") }
+            },
+        )
+    }
+
+    if (showDownloadFileDialog && onDownloadFile != null) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showDownloadFileDialog = false },
+            title = { Text("Descargar archivo de la PC") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Ruta relativa al proyecto del agente (máx. 25 MiB; los archivos de secretos están bloqueados).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = downloadFilePathInput,
+                        onValueChange = { downloadFilePathInput = it },
+                        placeholder = { Text("ej. dist/report.pdf") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = downloadFilePathInput.trim().isNotEmpty(),
+                    onClick = {
+                        val requested = downloadFilePathInput.trim()
+                        showDownloadFileDialog = false
+                        downloadFilePathInput = ""
+                        onDownloadFile(requested)
+                    },
+                ) {
+                    Text("Descargar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDownloadFileDialog = false }) { Text("Cancelar") }
             },
         )
     }

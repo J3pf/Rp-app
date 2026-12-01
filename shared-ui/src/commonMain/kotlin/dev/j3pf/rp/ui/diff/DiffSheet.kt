@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Comment
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ButtonDefaults
@@ -73,6 +74,8 @@ fun DiffSheet(
     discardLabel: String = "Descartar",
     requestAdjustmentLabel: String = "Pedir ajuste",
     onQuickPrompt: ((String) -> Unit)? = null,
+    onDownloadFile: ((String) -> Unit)? = null,
+    downloadingFile: String? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var confirmDiscardFile by remember { mutableStateOf<String?>(null) }
@@ -274,6 +277,37 @@ fun DiffSheet(
                         modifier = Modifier.weight(1f, fill = false),
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val isDeleted =
+                            activeFile.status.equals("deleted", ignoreCase = true) ||
+                                activeFile.status.equals("D", ignoreCase = true)
+                        if (onDownloadFile != null && !isDeleted) {
+                            val isDownloadingThis = downloadingFile == activeFile.path
+                            OutlinedButton(
+                                onClick = { onDownloadFile(activeFile.path) },
+                                enabled = downloadingFile == null,
+                                shape = RoundedCornerShape(999.dp),
+                                contentPadding = ButtonDefaults.TextButtonContentPadding,
+                                modifier = Modifier.height(32.dp),
+                            ) {
+                                if (isDownloadingThis) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Filled.Download,
+                                        contentDescription = "Descargar archivo",
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = if (isDownloadingThis) "Bajando…" else "Descargar",
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
+                        }
                         OutlinedButton(
                             onClick = { onRequestAdjustment(activeFile.path) },
                             shape = RoundedCornerShape(999.dp),

@@ -98,6 +98,7 @@ object MsgType {
     const val HOST_HERDR_CLOSED = "host.herdr_closed"
     const val HOST_GIT_DIFF = "host.git_diff"
     const val HOST_GIT_DISCARD = "host.git_discard"
+    const val HOST_FILE_EXPORT = "host.file_export"
     const val MESH_SUBSCRIBE = "mesh.subscribe"
     const val MESH_UNSUBSCRIBE = "mesh.unsubscribe"
 
@@ -119,6 +120,7 @@ object MsgType {
     const val HOST_SPAWNED = "host.spawned"
     const val HOST_GIT_DIFF_RESULT = "host.git_diff.result"
     const val HOST_GIT_DISCARD_RESULT = "host.git_discard.result"
+    const val HOST_FILE_EXPORT_RESULT = "host.file_export.result"
     const val AGENT_ARCHIVED_LIST = "agent.archived.list"
     const val AGENT_CLOSED = "agent.closed"
     const val MESH_SNAPSHOT = "mesh.snapshot"

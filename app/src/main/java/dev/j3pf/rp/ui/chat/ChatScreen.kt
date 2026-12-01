@@ -1,6 +1,7 @@
 package dev.j3pf.rp.ui.chat
 
 import android.Manifest
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -100,6 +101,7 @@ fun ChatContent(
     onSwitchToNormal: () -> Unit = {},
     onRetryUserMessage: (UserMsg) -> Unit = {},
     onOpenDiff: () -> Unit = {},
+    onDownloadFile: ((String) -> Unit)? = null,
     onSendTerminalCommand: ((String) -> Unit)? = null,
     onSwitchAgent: (String) -> Unit = {},
     onOpenPrompt: ((String) -> Unit)? = null,
@@ -193,6 +195,7 @@ fun ChatContent(
                             } else {
                                 null
                             },
+                        onDownloadFile = onDownloadFile,
                     ),
             )
         },
@@ -383,6 +386,34 @@ fun ChatScreen(
         }
     }
 
+    val handleDownloadFile: (String) -> Unit = { filePath ->
+        vm.downloadHostFile(filePath) { uri, mime, name ->
+            val ctx = activity ?: applicationContext
+            val viewIntent =
+                Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, mime.ifBlank { "*/*" })
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    if (activity == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            val opened = runCatching { ctx.startActivity(viewIntent) }.isSuccess
+            if (!opened) {
+                val shareIntent =
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = mime.ifBlank { "*/*" }
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_TITLE, name)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                val chooser =
+                    Intent.createChooser(shareIntent, "Abrir o compartir $name").apply {
+                        if (activity == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                runCatching { ctx.startActivity(chooser) }
+                    .onFailure { scope.launch { snackbar.showSnackbar("Archivo descargado: $name") } }
+            }
+        }
+    }
+
     ChatContent(
         ui = ui.copy(readOnly = readOnly),
         text = text,
@@ -470,6 +501,7 @@ fun ChatScreen(
         onSwitchToNormal = vm::switchToNormal,
         onRetryUserMessage = vm::retryUserMessage,
         onOpenDiff = vm::openDiffSheet,
+        onDownloadFile = handleDownloadFile,
         onSendTerminalCommand = vm::sendTerminalCommand,
         onSwitchAgent = onSwitchAgent,
         onOpenPrompt = onOpenPrompt,
@@ -500,6 +532,8 @@ fun ChatScreen(
                 vm.setDraft(quickText)
                 vm.closeDiffSheet()
             },
+            onDownloadFile = handleDownloadFile,
+            downloadingFile = ui.downloadingFile,
         )
     }
 }

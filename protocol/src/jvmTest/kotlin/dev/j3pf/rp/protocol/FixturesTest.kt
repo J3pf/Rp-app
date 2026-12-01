@@ -127,6 +127,10 @@ class FixturesTest {
                         RpJson.encodeToJsonElement(GitDiscardRequest.serializer(), env.body<GitDiscardRequest>())
                     }
 
+                    MsgType.HOST_FILE_EXPORT -> {
+                        RpJson.encodeToJsonElement(HostFileExport.serializer(), env.body<HostFileExport>())
+                    }
+
                     MsgType.USER_MESSAGE -> {
                         RpJson.encodeToJsonElement(UserMessage.serializer(), env.body<UserMessage>())
                     }
@@ -208,6 +212,23 @@ class FixturesTest {
         assertEquals("# SQLite\nsimple", qs[0].options[0].preview)
         assertTrue(p.source!!.subagent)
         assertEquals(1760349999000, p.expiresAt)
+    }
+
+    @Test
+    fun `host file export result fixture decodes cleanly`() {
+        val raw =
+            FixturesTest::class.java
+                .getResourceAsStream("/fixtures/relay/appDown__host.file_export.result__basico.valid.json")
+                ?.bufferedReader()
+                ?.readText()
+                ?: error("Missing host.file_export.result fixture")
+        val env = Envelope.parse(raw)
+        assertEquals(MsgType.HOST_FILE_EXPORT_RESULT, env.t)
+        val result = env.body<HostFileExportResult>()
+        assertEquals("01JA00000000000000000000B1", result.blobId)
+        assertEquals("report.pdf", result.name)
+        assertEquals("application/pdf", result.mime)
+        assertEquals(4096L, result.size)
     }
 
     @Test

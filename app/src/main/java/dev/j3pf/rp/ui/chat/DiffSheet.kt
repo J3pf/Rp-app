@@ -16,6 +16,8 @@ fun DiffSheet(
     onRequestAdjustment: (String) -> Unit,
     onDismiss: () -> Unit,
     onQuickPrompt: ((String) -> Unit)? = null,
+    onDownloadFile: ((String) -> Unit)? = null,
+    downloadingFile: String? = null,
 ) {
     SharedDiffSheet(
         diff = diff,
@@ -29,5 +31,7 @@ fun DiffSheet(
         discardLabel = stringResource(R.string.diff_discard),
         requestAdjustmentLabel = "Pedir ajuste",
         onQuickPrompt = onQuickPrompt,
+        onDownloadFile = onDownloadFile,
+        downloadingFile = downloadingFile,
     )
 }
