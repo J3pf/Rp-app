@@ -86,4 +86,21 @@ class RpRootParityTest {
         rule.onNodeWithText("Nuevo agente").performClick()
         assertTrue(clicked)
     }
+
+    @Test
+    fun `master detail transition preserves active split chat when folding to compact`() {
+        val transition =
+            resolveMasterDetailTransition(
+                wasExpanded = true,
+                isExpanded = false,
+                isOnAgentsRoute = true,
+                chatRoute = null,
+                selectedSplitAgentId = "m1:agent-split",
+                selectedSplitReadOnly = true,
+            )
+        assertEquals(
+            MasterDetailTransition.ExitSplitToChat(agentId = "m1:agent-split", readOnly = true),
+            transition,
+        )
+    }
 }

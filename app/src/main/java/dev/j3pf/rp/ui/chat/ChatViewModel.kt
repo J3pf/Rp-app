@@ -145,13 +145,14 @@ class ChatViewModel
             openPrompts = flowOf(emptyList()),
         )
 
-        val agentId: String = savedStateHandle.toRoute<ChatRoute>().agentId
+        private val route: ChatRoute = savedStateHandle.toRoute<ChatRoute>()
+        val agentId: String = route.agentId
         private val session = chats.open(agentId)
 
         private val local = java.util.concurrent.ConcurrentHashMap<String, LocalAttachment>()
         private val attachmentJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
         private val removedAttachments = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-        private val extra = MutableStateFlow(ChatUiState())
+        private val extra = MutableStateFlow(ChatUiState(readOnly = route.readOnly))
         private var forgetOnDone: ((CloseOutcome) -> Unit)? = null
 
         private val otherActiveAgentsFlow: StateFlow<List<AgentSummary>> =
@@ -208,7 +209,7 @@ class ChatViewModel
                     multitaskGrouping = st.multitaskGrouping,
                     requireUnlockToApprove = st.requireUnlockToApprove,
                 )
-            }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ChatUiState())
+            }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ChatUiState(readOnly = route.readOnly))
 
         fun getDraft(): String = drafts[agentId].orEmpty()
 
@@ -308,7 +309,15 @@ class ChatViewModel
                         is HostResult.Failed -> extra.update { it.copy(message = exported.message) }
                         is HostResult.Ok -> {
                             val meta = exported.value
-                            when (val dl = attachmentsRepo.downloadExportedBlob(meta.blobId, meta.name)) {
+                            when (
+                                val dl =
+                                    attachmentsRepo.downloadExportedBlob(
+                                        blobId = meta.blobId,
+                                        fileName = meta.name,
+                                        expectedSize = meta.size,
+                                        expectedSha256 = meta.sha256,
+                                    )
+                            ) {
                                 is ApiResult.Ok -> {
                                     val uri = attachmentsRepo.contentUriForExport(dl.value)
                                     onReady(uri, meta.mime, meta.name)

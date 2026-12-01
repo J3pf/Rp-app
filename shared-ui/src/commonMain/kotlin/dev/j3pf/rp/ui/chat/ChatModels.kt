@@ -40,8 +40,12 @@ val TERMINAL_QUICK_ACTIONS: List<TerminalQuickAction> =
         TerminalQuickAction(label = "n ⏎", command = "/term n"),
     )
 
-fun supportsQuickTerminalBar(agent: AgentSummary?): Boolean =
-    agent != null && agent.online && (agent.herdr != null || agent.launcher != "pi")
+fun supportsQuickTerminalBar(agent: AgentSummary?): Boolean {
+    if (agent == null || !agent.online || agent.redacted) return false
+    val isBridged = agent.agentId.contains(":herdr:") || agent.agentId.contains(":rex:")
+    val isNativePiLauncher = agent.launcher == "pi" || agent.launcher == "gentle-shell"
+    return isBridged || !isNativePiLauncher
+}
 
 fun formatDevPortChipLabel(devPort: DevPort): String {
     val cleanLabel = devPort.label?.trim().orEmpty()

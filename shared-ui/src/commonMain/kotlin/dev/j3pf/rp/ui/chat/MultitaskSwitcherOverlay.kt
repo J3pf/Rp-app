@@ -80,18 +80,29 @@ fun MultitaskSwitcherOverlay(
 ) {
     val currentAgent = remember(agents, currentAgentId) { agents.firstOrNull { it.agentId == currentAgentId } }
     val machineOptions = remember(agents) { buildMultitaskMachineOptions(agents) }
-    var selectedMachineId by remember(machineOptions) {
+    val machineIds = remember(machineOptions) { machineOptions.map { it.machineId } }
+    var selectedMachineId by remember {
         mutableStateOf(
             if (machineOptions.size == 1) machineOptions.first().machineId else null,
         )
     }
+    val effectiveSelectedMachineId =
+        remember(selectedMachineId, machineOptions) {
+            reconcileSelectedMachineId(selectedMachineId, machineOptions)
+        }
+    LaunchedEffect(machineIds) {
+        val reconciled = reconcileSelectedMachineId(selectedMachineId, machineOptions)
+        if (reconciled != selectedMachineId) {
+            selectedMachineId = reconciled
+        }
+    }
     var machineMenuExpanded by remember { mutableStateOf(false) }
 
     val pages =
-        remember(agents, selectedMachineId, groupingMode) {
+        remember(agents, effectiveSelectedMachineId, groupingMode) {
             buildMultitaskPages(
                 agents = agents,
-                selectedMachineId = selectedMachineId,
+                selectedMachineId = effectiveSelectedMachineId,
                 mode = groupingMode,
                 pageSize = 4,
             )
@@ -101,7 +112,7 @@ fun MultitaskSwitcherOverlay(
             pages.indexOfFirst { p -> p.agents.any { it.agentId == currentAgentId } }.coerceAtLeast(0)
         }
     val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { pages.size.coerceAtLeast(1) })
-    LaunchedEffect(selectedMachineId, groupingMode, pages.size) {
+    LaunchedEffect(effectiveSelectedMachineId, groupingMode, pages.size) {
         val target = pages.indexOfFirst { p -> p.agents.any { it.agentId == currentAgentId } }.coerceAtLeast(0)
         if (target < pagerState.pageCount && pagerState.currentPage != target) {
             pagerState.scrollToPage(target)
@@ -308,7 +319,7 @@ fun MultitaskSwitcherOverlay(
 
                 // Floating bottom host pill + current page title + pagination dots (Rex style)
                 val activeMachineOption =
-                    machineOptions.firstOrNull { it.machineId == selectedMachineId }
+                    machineOptions.firstOrNull { it.machineId == effectiveSelectedMachineId }
                         ?: machineOptions.firstOrNull()
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
@@ -358,7 +369,12 @@ fun MultitaskSwitcherOverlay(
                                         text = {
                                             Text(
                                                 text = "${opt.label} (${opt.agentCount})",
-                                                fontWeight = if (opt.machineId == selectedMachineId) FontWeight.Bold else FontWeight.Normal,
+                                                fontWeight =
+                                                    if (opt.machineId == effectiveSelectedMachineId) {
+                                                        FontWeight.Bold
+                                                    } else {
+                                                        FontWeight.Normal
+                                                    },
                                             )
                                         },
                                         onClick = {

@@ -17,8 +17,10 @@ import dev.j3pf.rp.data.repo.HostRepository
 import dev.j3pf.rp.data.repo.PromptsRepository
 import dev.j3pf.rp.data.repo.SettingsRepository
 import dev.j3pf.rp.data.repo.UploadState
+import dev.j3pf.rp.domain.model.toEntity
 import dev.j3pf.rp.inMemoryDb
 import dev.j3pf.rp.platform.BiometricAuthorizerAndroid
+import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.push.NotificationChannels
 import dev.j3pf.rp.push.NotificationDeduper
 import dev.j3pf.rp.push.NotificationFactory
@@ -65,6 +67,11 @@ class ChatViewModelCropTest {
     private lateinit var db: dev.j3pf.rp.data.db.RpDatabase
     private lateinit var scope: CoroutineScope
     private lateinit var vm: ChatViewModel
+    private lateinit var chats: ChatRepository
+    private lateinit var agentsRepo: AgentsRepository
+    private lateinit var attachmentsRepo: AttachmentsRepository
+    private lateinit var settingsRepo: SettingsRepository
+    private lateinit var hostRepo: HostRepository
 
     private val uploadAttempts = AtomicInteger(0)
     private var uploadBlockLatch: CountDownLatch? = null
@@ -101,10 +108,10 @@ class ChatViewModelCropTest {
         val api = RelayApi(client, secrets)
         val bus = MessageBus()
         connection = RelayConnection(secrets, bus, client, scope)
-        val settingsRepo = SettingsRepository(app)
+        settingsRepo = SettingsRepository(app)
         val factory = NotificationFactory(app, NotificationChannels(app), settingsRepo, NotificationDeduper(db.dedup()))
         val prompts = PromptsRepository(app, db.prompts(), secrets, bus, connection, api, factory, scope)
-        val chats =
+        chats =
             ChatRepository(
                 context = app,
                 chatDao = db.chat(),
@@ -117,9 +124,9 @@ class ChatViewModelCropTest {
                 scope = scope,
                 agentDao = db.agents(),
             )
-        val agentsRepo = AgentsRepository(db.agents(), secrets, bus, connection, settingsRepo, scope)
-        val attachmentsRepo = AttachmentsRepository(app, api)
-        val hostRepo = HostRepository(connection, bus, scope)
+        agentsRepo = AgentsRepository(db.agents(), secrets, bus, connection, settingsRepo, scope)
+        attachmentsRepo = AttachmentsRepository(app, api)
+        hostRepo = HostRepository(connection, bus, scope)
 
         vm =
             ChatViewModel(
@@ -232,5 +239,43 @@ class ChatViewModelCropTest {
             assertEquals(2, uploadAttempts.get())
             val remainingStaged = File(app.cacheDir, "attachments").listFiles().orEmpty()
             assertEquals(1, remainingStaged.size)
+        }
+
+    @Test
+    fun readOnlyRoutePopulatesStateReadOnlyAndBlocksHostFileDownload() =
+        runBlocking {
+            db.agents().upsert(
+                listOf(
+                    AgentSummary(
+                        agentId = "m1:ro",
+                        machineId = "m1",
+                        cwd = "/repo",
+                        online = true,
+                        redacted = false,
+                    ).toEntity("r1"),
+                ),
+            )
+            val roVm =
+                ChatViewModel(
+                    savedStateHandle = SavedStateHandle(mapOf("agentId" to "m1:ro", "readOnly" to true)),
+                    chats = chats,
+                    agentsRepo = agentsRepo,
+                    connection = connection,
+                    attachmentsRepo = attachmentsRepo,
+                    settingsRepo = settingsRepo,
+                    hostRepo = hostRepo,
+                    gate = BiometricAuthorizerAndroid(BiometricGate(), app),
+                )
+            try {
+                assertTrue(roVm.state.value.readOnly)
+                val loaded = withTimeout(5_000) { roVm.state.first { it.agent?.agentId == "m1:ro" } }
+                assertTrue(loaded.readOnly)
+                var readyCalled = false
+                roVm.downloadHostFile("report.txt") { _, _, _ -> readyCalled = true }
+                assertEquals(null, roVm.state.value.downloadingFile)
+                assertEquals(false, readyCalled)
+            } finally {
+                roVm.viewModelScope.cancel()
+            }
         }
 }

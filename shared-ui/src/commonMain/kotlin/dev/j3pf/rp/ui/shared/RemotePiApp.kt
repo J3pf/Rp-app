@@ -75,6 +75,7 @@ import dev.j3pf.rp.ui.diff.DiffSheet
 import dev.j3pf.rp.ui.mesh.MeshScreenContent
 import dev.j3pf.rp.ui.nav.AboutRoute
 import dev.j3pf.rp.ui.nav.AddMachineRoute
+import dev.j3pf.rp.ui.nav.AgentsRoute
 import dev.j3pf.rp.ui.nav.AppBottomBar
 import dev.j3pf.rp.ui.nav.AppNavigationRail
 import dev.j3pf.rp.ui.nav.AppTab
@@ -86,6 +87,7 @@ import dev.j3pf.rp.ui.nav.LockScreen
 import dev.j3pf.rp.ui.nav.MASTER_LIST_WIDTH_DP
 import dev.j3pf.rp.ui.nav.MachinesRoute
 import dev.j3pf.rp.ui.nav.MasterDetailEmptyPane
+import dev.j3pf.rp.ui.nav.MasterDetailTransition
 import dev.j3pf.rp.ui.nav.MeshRoute
 import dev.j3pf.rp.ui.nav.NewAgentRoute
 import dev.j3pf.rp.ui.nav.NotificationSettingsRoute
@@ -96,6 +98,7 @@ import dev.j3pf.rp.ui.nav.ScanRoute
 import dev.j3pf.rp.ui.nav.SecuritySettingsRoute
 import dev.j3pf.rp.ui.nav.SettingsRoute
 import dev.j3pf.rp.ui.nav.isMasterDetailWidth
+import dev.j3pf.rp.ui.nav.resolveMasterDetailTransition
 import dev.j3pf.rp.ui.newagent.HerdrPlacementSection
 import dev.j3pf.rp.ui.newagent.NewAgentContent
 import dev.j3pf.rp.ui.newagent.NewAgentUi
@@ -195,14 +198,43 @@ fun RemotePiApp(controller: SharedAppController? = null) {
                             .statusBarsPadding(),
                 ) {
                     val isExpanded = isMasterDetailWidth(maxWidth.value)
+                    var wasExpanded by rememberSaveable { mutableStateOf(isExpanded) }
                     var selectedSplitAgentId by rememberSaveable { mutableStateOf<String?>(null) }
                     var selectedSplitReadOnly by rememberSaveable { mutableStateOf(false) }
 
-                    LaunchedEffect(route) {
+                    LaunchedEffect(route, isExpanded) {
                         val currentRoute = route
-                        if (currentRoute is ChatRoute) {
-                            selectedSplitAgentId = currentRoute.agentId
-                            selectedSplitReadOnly = currentRoute.readOnly
+                        if (currentRoute is OnboardingRoute) {
+                            selectedSplitAgentId = null
+                            selectedSplitReadOnly = false
+                        }
+                        val transition =
+                            resolveMasterDetailTransition(
+                                wasExpanded = wasExpanded,
+                                isExpanded = isExpanded,
+                                isOnAgentsRoute = currentRoute is AgentsRoute,
+                                chatRoute = currentRoute as? ChatRoute,
+                                selectedSplitAgentId = selectedSplitAgentId,
+                                selectedSplitReadOnly = selectedSplitReadOnly,
+                            )
+                        wasExpanded = isExpanded
+                        when (transition) {
+                            is MasterDetailTransition.EnterSplit -> {
+                                selectedSplitAgentId = transition.agentId
+                                selectedSplitReadOnly = transition.readOnly
+                                appController.selectTab(AppTab.AGENTS)
+                            }
+
+                            is MasterDetailTransition.ExitSplitToChat -> {
+                                appController.navigateTo(ChatRoute(transition.agentId, readOnly = transition.readOnly))
+                            }
+
+                            MasterDetailTransition.None -> {
+                                if (currentRoute is ChatRoute) {
+                                    selectedSplitAgentId = currentRoute.agentId
+                                    selectedSplitReadOnly = currentRoute.readOnly
+                                }
+                            }
                         }
                     }
 
@@ -465,7 +497,15 @@ fun RemotePiApp(controller: SharedAppController? = null) {
                             }
                         }
 
-                        ForgetAgentDialogHost(appController = appController)
+                        ForgetAgentDialogHost(
+                            appController = appController,
+                            onAgentForgotten = { forgottenId ->
+                                if (selectedSplitAgentId == forgottenId) {
+                                    selectedSplitAgentId = null
+                                    selectedSplitReadOnly = false
+                                }
+                            },
+                        )
                         PromptSheetHost(appController = appController)
                     }
                 }
@@ -659,13 +699,18 @@ private fun AgentsQuotaIslandBar(appController: SharedAppController) {
 }
 
 @Composable
-private fun ForgetAgentDialogHost(appController: SharedAppController) {
+private fun ForgetAgentDialogHost(
+    appController: SharedAppController,
+    onAgentForgotten: (String) -> Unit = {},
+) {
     val pendingForgetAgentId by appController.pendingForgetAgentId.collectAsState()
-    if (pendingForgetAgentId != null) {
+    val targetAgentId = pendingForgetAgentId
+    if (targetAgentId != null) {
         SharedAgentCloseConfirmationDialog(
             onConfirm = {
-                val closingChatAgent = (appController.currentRoute.value as? ChatRoute)?.agentId == pendingForgetAgentId
+                val closingChatAgent = (appController.currentRoute.value as? ChatRoute)?.agentId == targetAgentId
                 appController.confirmForgetAgent {
+                    onAgentForgotten(targetAgentId)
                     if (closingChatAgent) {
                         appController.navigateBack()
                     }

@@ -16,6 +16,7 @@ import dev.j3pf.rp.protocol.AgentRef
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.AgentsUpdate
 import dev.j3pf.rp.protocol.ArchivedAgentSummary
+import dev.j3pf.rp.protocol.DevPort
 import dev.j3pf.rp.protocol.Envelope
 import dev.j3pf.rp.protocol.ErrorBody
 import dev.j3pf.rp.protocol.ErrorCodes
@@ -299,5 +300,35 @@ class AgentsRepositoryCloseTest {
             val request = awaitRequest(MsgType.AGENT_ARCHIVED)
             assertEquals("machine", request.body<dev.j3pf.rp.protocol.AgentArchivedRequest>().machineId)
             assertEquals(100L, request.body<dev.j3pf.rp.protocol.AgentArchivedRequest>().before)
+        }
+
+    @Test
+    fun `close forget and clear prune liveDevPorts so stale ports never resurrect`() =
+        runBlocking {
+            val port = DevPort(port = 5173, label = "vite")
+            val withPorts = agent.copy(online = true, devPorts = listOf(port))
+
+            // Populate liveDevPorts via applyAgentsUpdate and verify close() prunes it
+            repository.applyAgentsUpdate(AgentsUpdate(upsert = listOf(withPorts)))
+            assertEquals(listOf(port), repository.observe(agent.agentId).first { it?.devPorts?.isNotEmpty() == true }?.devPorts)
+
+            responder = { ack(it) }
+            assertIs<CloseOutcome.Closed>(repository.close(agent.agentId))
+            db.agents().upsert(listOf(agent.copy(online = true).toEntity("r1")))
+            assertEquals(emptyList(), repository.observe(agent.agentId).first { it != null }?.devPorts)
+
+            // Populate again and verify forget() prunes it
+            repository.applyAgentsUpdate(AgentsUpdate(upsert = listOf(withPorts)))
+            assertEquals(listOf(port), repository.observe(agent.agentId).first { it?.devPorts?.isNotEmpty() == true }?.devPorts)
+            assertTrue(repository.forget(agent.agentId))
+            db.agents().upsert(listOf(agent.copy(online = true).toEntity("r1")))
+            assertEquals(emptyList(), repository.observe(agent.agentId).first { it != null }?.devPorts)
+
+            // Populate again and verify clear() resets the map completely
+            repository.applyAgentsUpdate(AgentsUpdate(upsert = listOf(withPorts)))
+            assertEquals(listOf(port), repository.observe(agent.agentId).first { it?.devPorts?.isNotEmpty() == true }?.devPorts)
+            repository.clear()
+            db.agents().upsert(listOf(agent.copy(online = true).toEntity("r1")))
+            assertEquals(emptyList(), repository.observe(agent.agentId).first { it != null }?.devPorts)
         }
 }

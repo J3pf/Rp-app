@@ -242,6 +242,7 @@ class AgentsRepository
             if (sharedActivePane) {
                 return when (connection.request(Envelope.of(MsgType.AGENT_FORGET, ref, id = Ulid.new()))) {
                     is WsReply.Ok -> {
+                        liveDevPorts.update { it - agentId }
                         dao.delete(relayId, listOf(agentId))
                         CloseOutcome.Archived
                     }
@@ -250,6 +251,7 @@ class AgentsRepository
             }
             return when (val reply = connection.request(Envelope.of(MsgType.AGENT_CLOSE, ref, id = Ulid.new()))) {
                 is WsReply.Ok -> {
+                    liveDevPorts.update { it - agentId }
                     dao.delete(relayId, listOf(agentId))
                     CloseOutcome.Closed
                 }
@@ -257,6 +259,7 @@ class AgentsRepository
                     // El pane ya no existía: el plugin responde con un fallo tipado y el agente se ha ido
                     // igual. No es un error que merezca banner, es el mismo resultado que cerrarlo.
                     if (reply.code == ErrorCodes.NOT_FOUND) {
+                        liveDevPorts.update { it - agentId }
                         dao.delete(relayId, listOf(agentId))
                         CloseOutcome.Closed
                     } else if (reply.code != ErrorCodes.AGENT_CLOSE_UNSUPPORTED) {
@@ -267,6 +270,7 @@ class AgentsRepository
                     } else {
                         when (connection.request(Envelope.of(MsgType.AGENT_FORGET, ref, id = Ulid.new()))) {
                             is WsReply.Ok -> {
+                                liveDevPorts.update { it - agentId }
                                 dao.delete(relayId, listOf(agentId))
                                 CloseOutcome.Archived
                             }
@@ -320,6 +324,7 @@ class AgentsRepository
             val relayId = secrets.current()?.relayId ?: return false
             val reply = connection.request(Envelope.of(MsgType.AGENT_FORGET, AgentRef(agentId), id = Ulid.new()))
             if (reply is dev.j3pf.rp.data.net.WsReply.Ok) {
+                liveDevPorts.update { it - agentId }
                 dao.delete(relayId, listOf(agentId))
                 return true
             }
@@ -327,6 +332,7 @@ class AgentsRepository
         }
 
         override suspend fun clear() {
+            liveDevPorts.value = emptyMap()
             secrets.current()?.relayId?.let { dao.clear(it) }
         }
 

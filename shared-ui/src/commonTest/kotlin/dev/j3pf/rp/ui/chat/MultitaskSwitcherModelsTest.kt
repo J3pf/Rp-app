@@ -84,4 +84,40 @@ class MultitaskSwitcherModelsTest {
         assertTrue(MultitaskGroupingMode.fromId("unknown") == MultitaskGroupingMode.STATUS)
         assertEquals(MultitaskGroupingMode.FOLDER, MultitaskGroupingMode.STATUS.toggled())
     }
+
+    @Test
+    fun reconcileSelectedMachineIdPreservesSelectionAcrossAgentCountChanges() {
+        val initial =
+            buildMultitaskMachineOptions(
+                listOf(
+                    sampleAgent("a1", machineId = "m1", machineName = "Studio"),
+                    sampleAgent("a2", machineId = "m2", machineName = "Laptop"),
+                ),
+            )
+        val afterSpawn =
+            buildMultitaskMachineOptions(
+                listOf(
+                    sampleAgent("a1", machineId = "m1", machineName = "Studio"),
+                    sampleAgent("a3", machineId = "m1", machineName = "Studio"),
+                    sampleAgent("a2", machineId = "m2", machineName = "Laptop"),
+                ),
+            )
+        assertEquals("m2", reconcileSelectedMachineId("m2", initial))
+        assertEquals("m2", reconcileSelectedMachineId("m2", afterSpawn))
+        assertEquals(null, reconcileSelectedMachineId(null, afterSpawn))
+
+        // Only resets when the selected machine disappears
+        val withoutM2 =
+            buildMultitaskMachineOptions(
+                listOf(
+                    sampleAgent("a1", machineId = "m1", machineName = "Studio"),
+                    sampleAgent("a4", machineId = "m3", machineName = "Workstation"),
+                ),
+            )
+        assertEquals(null, reconcileSelectedMachineId("m2", withoutM2))
+
+        // Collapsing to a single remaining host auto-selects it
+        val onlyM1 = buildMultitaskMachineOptions(listOf(sampleAgent("a1", machineId = "m1", machineName = "Studio")))
+        assertEquals("m1", reconcileSelectedMachineId("m2", onlyM1))
+    }
 }

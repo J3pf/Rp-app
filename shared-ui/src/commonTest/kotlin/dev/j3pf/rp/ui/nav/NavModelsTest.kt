@@ -80,6 +80,72 @@ class NavModelsTest {
         assertEquals(true, isMasterDetailWidth(1024f))
     }
 
+    @Test
+    fun `resolveMasterDetailTransition preserves active chat in both directions`() {
+        // Compact ChatRoute -> Expanded enters split preserving agentId & readOnly
+        assertEquals(
+            MasterDetailTransition.EnterSplit(agentId = "m1:a1", readOnly = true),
+            resolveMasterDetailTransition(
+                wasExpanded = false,
+                isExpanded = true,
+                isOnAgentsRoute = false,
+                chatRoute = ChatRoute(agentId = "m1:a1", readOnly = true),
+                selectedSplitAgentId = null,
+                selectedSplitReadOnly = false,
+            ),
+        )
+
+        // Expanded AgentsRoute with active split chat -> Compact navigates to ChatRoute
+        assertEquals(
+            MasterDetailTransition.ExitSplitToChat(agentId = "m1:a2", readOnly = true),
+            resolveMasterDetailTransition(
+                wasExpanded = true,
+                isExpanded = false,
+                isOnAgentsRoute = true,
+                chatRoute = null,
+                selectedSplitAgentId = "m1:a2",
+                selectedSplitReadOnly = true,
+            ),
+        )
+
+        // Staying compact on AgentsRoute (e.g., pressing back from ChatRoute) must not re-open chat
+        assertEquals(
+            MasterDetailTransition.None,
+            resolveMasterDetailTransition(
+                wasExpanded = false,
+                isExpanded = false,
+                isOnAgentsRoute = true,
+                chatRoute = null,
+                selectedSplitAgentId = "m1:a2",
+                selectedSplitReadOnly = false,
+            ),
+        )
+
+        // Folding while on Settings (not AgentsRoute) or with no selected split agent stays put
+        assertEquals(
+            MasterDetailTransition.None,
+            resolveMasterDetailTransition(
+                wasExpanded = true,
+                isExpanded = false,
+                isOnAgentsRoute = false,
+                chatRoute = null,
+                selectedSplitAgentId = "m1:a2",
+                selectedSplitReadOnly = false,
+            ),
+        )
+        assertEquals(
+            MasterDetailTransition.None,
+            resolveMasterDetailTransition(
+                wasExpanded = true,
+                isExpanded = false,
+                isOnAgentsRoute = true,
+                chatRoute = null,
+                selectedSplitAgentId = null,
+                selectedSplitReadOnly = false,
+            ),
+        )
+    }
+
     private inline fun <reified T> assertRouteRoundTrip(route: T) {
         assertEquals(route, Json.decodeFromString<T>(Json.encodeToString(route)))
     }

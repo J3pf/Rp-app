@@ -90,6 +90,16 @@ fun buildMultitaskMachineOptions(agents: List<AgentSummary>): List<MultitaskMach
     }
 }
 
+fun reconcileSelectedMachineId(
+    currentSelectedMachineId: String?,
+    machineOptions: List<MultitaskMachineOption>,
+): String? {
+    if (machineOptions.isEmpty()) return null
+    if (machineOptions.size == 1) return machineOptions.first().machineId
+    val availableIds = machineOptions.mapNotNull { it.machineId }.toSet()
+    return currentSelectedMachineId?.takeIf { it in availableIds }
+}
+
 fun buildMultitaskPages(
     agents: List<AgentSummary>,
     selectedMachineId: String?,

@@ -111,14 +111,21 @@ fun RpRoot(
             else -> AgentsRoute
         }
 
-    // Si se pierde la sesión (cerrar sesión / revocación) volvemos al onboarding.
+    var selectedSplitAgentId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedSplitReadOnly by rememberSaveable { mutableStateOf(false) }
+
+    // Si se pierde la sesión (cerrar sesión / revocación) volvemos al onboarding y limpiamos el panel split.
     var hadSession by remember { mutableStateOf(session != null) }
     LaunchedEffect(session == null) {
         if (session != null) {
             hadSession = true
-        } else if (hadSession) {
-            hadSession = false
-            nav.navigate(OnboardingRoute) { popUpTo(nav.graph.findStartDestination().id) { inclusive = true } }
+        } else {
+            selectedSplitAgentId = null
+            selectedSplitReadOnly = false
+            if (hadSession) {
+                hadSession = false
+                nav.navigate(OnboardingRoute) { popUpTo(nav.graph.findStartDestination().id) { inclusive = true } }
+            }
         }
     }
 
@@ -131,8 +138,6 @@ fun RpRoot(
             dest?.hasRoute<SettingsRoute>() == true
 
     val reducedMotion = rememberIsReducedMotion()
-    var selectedSplitAgentId by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedSplitReadOnly by rememberSaveable { mutableStateOf(false) }
 
     fun isBottomTab(d: androidx.navigation.NavDestination?): Boolean =
         d?.hasRoute<AgentsRoute>() == true ||
@@ -142,19 +147,43 @@ fun RpRoot(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isExpanded = isMasterDetailWidth(maxWidth.value)
+        var wasExpanded by rememberSaveable { mutableStateOf(isExpanded) }
 
-        // Si el usuario estaba en un chat en vertical y rota a tablet/landscape (>= 840dp), pasar al split sin perder el chat.
+        // Migrar el chat activo entre compacto (< 840dp) y split (>= 840dp) al rotar o plegar la pantalla.
         LaunchedEffect(isExpanded, backStack) {
-            if (isExpanded && backStack?.destination?.hasRoute<ChatRoute>() == true) {
-                val route = runCatching { backStack?.toRoute<ChatRoute>() }.getOrNull()
-                if (route != null) {
-                    selectedSplitAgentId = route.agentId
-                    selectedSplitReadOnly = route.readOnly
+            val entry = backStack ?: return@LaunchedEffect
+            val transition =
+                resolveMasterDetailTransition(
+                    wasExpanded = wasExpanded,
+                    isExpanded = isExpanded,
+                    isOnAgentsRoute = entry.destination.hasRoute<AgentsRoute>(),
+                    chatRoute =
+                        if (entry.destination.hasRoute<ChatRoute>()) {
+                            runCatching { entry.toRoute<ChatRoute>() }.getOrNull()
+                        } else {
+                            null
+                        },
+                    selectedSplitAgentId = selectedSplitAgentId,
+                    selectedSplitReadOnly = selectedSplitReadOnly,
+                )
+            wasExpanded = isExpanded
+            when (transition) {
+                is MasterDetailTransition.EnterSplit -> {
+                    selectedSplitAgentId = transition.agentId
+                    selectedSplitReadOnly = transition.readOnly
                     nav.navigate(AgentsRoute) {
                         popUpTo<ChatRoute> { inclusive = true }
                         launchSingleTop = true
                     }
                 }
+
+                is MasterDetailTransition.ExitSplitToChat -> {
+                    nav.navigate(ChatRoute(transition.agentId, readOnly = transition.readOnly)) {
+                        launchSingleTop = true
+                    }
+                }
+
+                MasterDetailTransition.None -> Unit
             }
         }
 

@@ -49,6 +49,44 @@ val MASTER_LIST_WIDTH_DP: Dp = 360.dp
 
 fun isMasterDetailWidth(widthDp: Float): Boolean = widthDp >= MASTER_DETAIL_BREAKPOINT_DP.value
 
+sealed interface MasterDetailTransition {
+    data object None : MasterDetailTransition
+
+    data class EnterSplit(
+        val agentId: String,
+        val readOnly: Boolean,
+    ) : MasterDetailTransition
+
+    data class ExitSplitToChat(
+        val agentId: String,
+        val readOnly: Boolean,
+    ) : MasterDetailTransition
+}
+
+fun resolveMasterDetailTransition(
+    wasExpanded: Boolean,
+    isExpanded: Boolean,
+    isOnAgentsRoute: Boolean,
+    chatRoute: ChatRoute?,
+    selectedSplitAgentId: String?,
+    selectedSplitReadOnly: Boolean,
+): MasterDetailTransition =
+    when {
+        isExpanded && chatRoute != null ->
+            MasterDetailTransition.EnterSplit(
+                agentId = chatRoute.agentId,
+                readOnly = chatRoute.readOnly,
+            )
+
+        wasExpanded && !isExpanded && isOnAgentsRoute && selectedSplitAgentId != null ->
+            MasterDetailTransition.ExitSplitToChat(
+                agentId = selectedSplitAgentId,
+                readOnly = selectedSplitReadOnly,
+            )
+
+        else -> MasterDetailTransition.None
+    }
+
 enum class AppTab(
     val route: Any,
     val label: String,

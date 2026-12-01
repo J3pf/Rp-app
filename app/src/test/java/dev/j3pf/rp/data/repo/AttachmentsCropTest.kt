@@ -19,6 +19,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.security.MessageDigest
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -197,8 +198,19 @@ class AttachmentsCropTest {
 
                 // Happy path with traversal-like filename is sanitized inside cacheDir/attachments
                 val payload = "hello exported world".toByteArray()
+                val expectedSha =
+                    MessageDigest
+                        .getInstance("SHA-256")
+                        .digest(payload)
+                        .joinToString("") { "%02x".format(it) }
                 server.enqueue(MockResponse().setResponseCode(200).setBody(Buffer().write(payload)))
-                val ok = repo.downloadExportedBlob("01JEXPORTBLOB0001", "../../nested/report.txt")
+                val ok =
+                    repo.downloadExportedBlob(
+                        blobId = "01JEXPORTBLOB0001",
+                        fileName = "../../nested/report.txt",
+                        expectedSize = payload.size.toLong(),
+                        expectedSha256 = expectedSha,
+                    )
                 assertTrue(ok is dev.j3pf.rp.data.net.ApiResult.Ok)
                 val file = (ok as dev.j3pf.rp.data.net.ApiResult.Ok).value
                 assertTrue(file.exists())
@@ -207,6 +219,32 @@ class AttachmentsCropTest {
                 assertFalse(file.name.contains(".."))
                 val req = server.takeRequest()
                 assertEquals("/v1/blobs/01JEXPORTBLOB0001", req.path)
+
+                // SHA-256 mismatch must delete the cached file and return an HTTP 422 integrity error
+                server.enqueue(MockResponse().setResponseCode(200).setBody(Buffer().write(payload)))
+                val badSha =
+                    repo.downloadExportedBlob(
+                        blobId = "01JEXPORTBADSHA01",
+                        fileName = "tampered.txt",
+                        expectedSize = payload.size.toLong(),
+                        expectedSha256 = "0".repeat(64),
+                    )
+                assertTrue(badSha is dev.j3pf.rp.data.net.ApiResult.Http && badSha.code == 422)
+                val tamperedFile = File(File(context.cacheDir, "attachments"), "export-BADSHA01-tampered.txt")
+                assertFalse(tamperedFile.exists())
+
+                // Size mismatch must also delete the cached file and return an HTTP 422 integrity error
+                server.enqueue(MockResponse().setResponseCode(200).setBody(Buffer().write(payload)))
+                val badSize =
+                    repo.downloadExportedBlob(
+                        blobId = "01JEXPORTBADSIZ01",
+                        fileName = "truncated.txt",
+                        expectedSize = payload.size.toLong() + 10L,
+                        expectedSha256 = expectedSha,
+                    )
+                assertTrue(badSize is dev.j3pf.rp.data.net.ApiResult.Http && badSize.code == 422)
+                val truncatedFile = File(File(context.cacheDir, "attachments"), "export-BADSIZ01-truncated.txt")
+                assertFalse(truncatedFile.exists())
             } finally {
                 server.shutdown()
                 AttachmentsRepository.clearCache(context)

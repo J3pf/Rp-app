@@ -53,6 +53,7 @@ import dev.j3pf.rp.ui.nav.AgentsRoute
 import dev.j3pf.rp.ui.nav.AppTab
 import dev.j3pf.rp.ui.nav.MeshRoute
 import dev.j3pf.rp.ui.nav.PairRoute
+import dev.j3pf.rp.ui.util.sha256Hex
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -875,7 +876,7 @@ class SharedAppControllerHardeningTest {
                                         name = "report.pdf",
                                         mime = "application/pdf",
                                         size = fileBytes.size.toLong(),
-                                        sha256 = "a".repeat(64),
+                                        sha256 = sha256Hex(fileBytes),
                                     ),
                                     re = env.id,
                                 ).encode(),
@@ -908,6 +909,87 @@ class SharedAppControllerHardeningTest {
         assertEquals(1, delivered.size)
         assertTrue(delivered.single().second.contentEquals(fileBytes))
         assertTrue(callbackBytes?.contentEquals(fileBytes) == true)
+        assertNull(controller.downloadingFile.value)
+    }
+
+    @Test
+    fun exportFileRejectsSha256OrSizeMismatchAndSha256MatchesFipsVectors() {
+        assertEquals(
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            sha256Hex(ByteArray(0)),
+        )
+        assertEquals(
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            sha256Hex("abc".encodeToByteArray()),
+        )
+        assertEquals(
+            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+            sha256Hex("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq".encodeToByteArray()),
+        )
+
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val secrets = EncryptedKeyValueSecretStore(InMemorySecretKeyValueBacking()).apply { save(sampleSession()) }
+        val fileBytes = "trusted-payload".encodeToByteArray()
+        val delivered = mutableListOf<Pair<HostFileExportResult, ByteArray>>()
+        var advertisedSize = fileBytes.size.toLong()
+        var advertisedSha = "0".repeat(64)
+        lateinit var controller: SharedAppController
+        val transport =
+            object : RelayHttpTransport {
+                override suspend fun execute(request: RelayHttpRequest): ApiResult<RelayHttpResponse> =
+                    ApiResult.Ok(RelayHttpResponse(200, "{}"))
+
+                override suspend fun executeBinary(
+                    request: RelayHttpRequest,
+                    maxBytes: Long,
+                ): ApiResult<RelayHttpBinaryResponse> =
+                    ApiResult.Ok(RelayHttpBinaryResponse(200, fileBytes, "text/plain"))
+            }
+        controller =
+            SharedAppController(
+                scope = scope,
+                secrets = secrets,
+                httpTransport = transport,
+                isSocketConnected = { true },
+                sendSocketText = { raw ->
+                    val env = Envelope.parse(raw)
+                    if (env.t == MsgType.HOST_FILE_EXPORT) {
+                        controller.wsClient.onText(
+                            Envelope
+                                .of(
+                                    MsgType.HOST_FILE_EXPORT_RESULT,
+                                    HostFileExportResult(
+                                        blobId = "01JEXPORTMISMATCH",
+                                        name = "report.txt",
+                                        mime = "text/plain",
+                                        size = advertisedSize,
+                                        sha256 = advertisedSha,
+                                    ),
+                                    re = env.id,
+                                ).encode(),
+                        )
+                    }
+                    true
+                },
+                onFileDownloaded = { meta, bytes -> delivered += meta to bytes },
+            )
+
+        val onlineAgent = AgentSummary(agentId = "m1:a3", machineId = "m1", cwd = "/repo", online = true, redacted = false)
+        var callbackInvoked = false
+        controller.exportFile(onlineAgent, "report.txt") { _, _ -> callbackInvoked = true }
+        assertTrue(delivered.isEmpty())
+        assertFalse(callbackInvoked)
+        assertEquals("Error de integridad al descargar report.txt", controller.actionMessage.value)
+        assertNull(controller.downloadingFile.value)
+
+        // Size mismatch must also reject even when SHA matches
+        controller.consumeActionMessage()
+        advertisedSize = fileBytes.size.toLong() + 1L
+        advertisedSha = sha256Hex(fileBytes)
+        controller.exportFile(onlineAgent, "report.txt") { _, _ -> callbackInvoked = true }
+        assertTrue(delivered.isEmpty())
+        assertFalse(callbackInvoked)
+        assertEquals("Error de integridad al descargar report.txt", controller.actionMessage.value)
         assertNull(controller.downloadingFile.value)
     }
 }

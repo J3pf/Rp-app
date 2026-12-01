@@ -135,6 +135,7 @@ import dev.j3pf.rp.ui.settings.HealthState
 import dev.j3pf.rp.ui.settings.SettingsDest
 import dev.j3pf.rp.ui.settings.SettingsUiState
 import dev.j3pf.rp.ui.util.currentTimeMillis
+import dev.j3pf.rp.ui.util.sha256Hex
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -1623,9 +1624,19 @@ class SharedAppController(
                         } else {
                             when (val dl = httpClient.downloadBlob(res.blobId)) {
                                 is ApiResult.Ok -> {
-                                    onExported?.invoke(res, dl.value)
-                                    onFileDownloaded?.invoke(res, dl.value)
-                                    _actionMessage.value = "Archivo descargado: ${res.name} (${dl.value.size} bytes)"
+                                    val bytes = dl.value
+                                    val expectedSha = res.sha256.trim()
+                                    val integrityOk =
+                                        bytes.size.toLong() == res.size &&
+                                            expectedSha.isNotEmpty() &&
+                                            sha256Hex(bytes).equals(expectedSha, ignoreCase = true)
+                                    if (!integrityOk) {
+                                        _actionMessage.value = "Error de integridad al descargar ${res.name}"
+                                    } else {
+                                        onExported?.invoke(res, bytes)
+                                        onFileDownloaded?.invoke(res, bytes)
+                                        _actionMessage.value = "Archivo descargado: ${res.name} (${bytes.size} bytes)"
+                                    }
                                 }
 
                                 is ApiResult.Http -> {

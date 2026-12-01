@@ -32,6 +32,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.RequestBody.Companion.asRequestBody
 import java.io.File
+import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.max
@@ -254,10 +255,12 @@ class AttachmentsRepository
                 }
             }
 
-        /** Downloads an exported host file blob into `cacheDir/attachments/` (exposed via FileProvider). */
+        /** Downloads an exported host file blob into `cacheDir/attachments/` (exposed via FileProvider) and verifies size + SHA-256. */
         suspend fun downloadExportedBlob(
             blobId: String,
             fileName: String,
+            expectedSize: Long? = null,
+            expectedSha256: String? = null,
         ): ApiResult<File> =
             withContext(Dispatchers.IO) {
                 if (!SAFE_BLOB_ID_RE.matches(blobId)) return@withContext ApiResult.Http(400, "blobId inválido")
@@ -267,8 +270,37 @@ class AttachmentsRepository
                 if (target.canonicalFile.parentFile != dir.canonicalFile) {
                     return@withContext ApiResult.Http(400, "nombre de archivo inválido")
                 }
-                api.downloadBlob(blobId, target, MAX_ATTACHMENT_BYTES)
+                when (val dl = api.downloadBlob(blobId, target, MAX_ATTACHMENT_BYTES)) {
+                    is ApiResult.Ok -> {
+                        val file = dl.value
+                        val sizeMismatch = expectedSize != null && file.length() != expectedSize
+                        val shaMismatch =
+                            expectedSha256 != null &&
+                                !sha256Hex(file).equals(expectedSha256.trim(), ignoreCase = true)
+                        if (sizeMismatch || shaMismatch) {
+                            runCatching { file.delete() }
+                            ApiResult.Http(422, "integridad del archivo inválida")
+                        } else {
+                            dl
+                        }
+                    }
+
+                    else -> dl
+                }
             }
+
+        private fun sha256Hex(file: File): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buf = ByteArray(DEFAULT_BUFFER_SIZE)
+                while (true) {
+                    val read = input.read(buf)
+                    if (read < 0) break
+                    digest.update(buf, 0, read)
+                }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
 
         fun contentUriForExport(file: File): Uri =
             FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)

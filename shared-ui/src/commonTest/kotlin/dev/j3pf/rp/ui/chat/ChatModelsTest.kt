@@ -74,6 +74,14 @@ class ChatModelsTest {
                 launcher = "pi",
                 herdr = HerdrInfo(workspaceId = "w1", tabId = "t1", paneId = "p1"),
             )
+        val onlineRex =
+            AgentSummary(
+                agentId = "m1:rex:pane-block:b1",
+                machineId = "m1",
+                online = true,
+                launcher = "claude",
+                herdr = HerdrInfo(workspaceId = "session:s1", tabId = "window:w1", paneId = "block:b1"),
+            )
         val onlineExternal =
             AgentSummary(
                 agentId = "m1:claude:1",
@@ -82,6 +90,8 @@ class ChatModelsTest {
                 launcher = "claude",
             )
         val offlineHerdr = onlineHerdr.copy(online = false)
+        val redactedHerdr = onlineHerdr.copy(redacted = true)
+        val redactedExternal = onlineExternal.copy(redacted = true)
         val nativePi =
             AgentSummary(
                 agentId = "m1:pi:1",
@@ -89,11 +99,32 @@ class ChatModelsTest {
                 online = true,
                 launcher = "pi",
             )
+        val nativePiInsideHerdr =
+            AgentSummary(
+                agentId = "m1:pi:2",
+                machineId = "m1",
+                online = true,
+                launcher = "pi",
+                herdr = HerdrInfo(workspaceId = "w1", tabId = "t1", paneId = "p2"),
+            )
+        val gentleShellInsideHerdr =
+            AgentSummary(
+                agentId = "m1:gs:1",
+                machineId = "m1",
+                online = true,
+                launcher = "gentle-shell",
+                herdr = HerdrInfo(workspaceId = "w1", tabId = "t1", paneId = "p3"),
+            )
 
         assertTrue(supportsQuickTerminalBar(onlineHerdr))
+        assertTrue(supportsQuickTerminalBar(onlineRex))
         assertTrue(supportsQuickTerminalBar(onlineExternal))
         assertEquals(false, supportsQuickTerminalBar(offlineHerdr))
+        assertEquals(false, supportsQuickTerminalBar(redactedHerdr))
+        assertEquals(false, supportsQuickTerminalBar(redactedExternal))
         assertEquals(false, supportsQuickTerminalBar(nativePi))
+        assertEquals(false, supportsQuickTerminalBar(nativePiInsideHerdr))
+        assertEquals(false, supportsQuickTerminalBar(gentleShellInsideHerdr))
         assertEquals(false, supportsQuickTerminalBar(null))
     }
 
