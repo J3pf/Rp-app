@@ -17,6 +17,7 @@ import dev.j3pf.rp.data.secure.Session
 import dev.j3pf.rp.data.settings.SettingsKeys
 import dev.j3pf.rp.protocol.AgentArchivedList
 import dev.j3pf.rp.protocol.AgentHistory
+import dev.j3pf.rp.protocol.AgentRef
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.Answer
 import dev.j3pf.rp.protocol.AppWelcome
@@ -25,6 +26,7 @@ import dev.j3pf.rp.protocol.Danger
 import dev.j3pf.rp.protocol.Delivery
 import dev.j3pf.rp.protocol.Envelope
 import dev.j3pf.rp.protocol.ErrorBody
+import dev.j3pf.rp.protocol.HerdrInfo
 import dev.j3pf.rp.protocol.MachineSummary
 import dev.j3pf.rp.protocol.MeshNode
 import dev.j3pf.rp.protocol.MeshSnapshot
@@ -722,5 +724,111 @@ class SharedAppControllerHardeningTest {
         val uncapped = capDiffLines(smallLines)
         assertEquals(10, uncapped.visible.size)
         assertEquals(0, uncapped.omittedCount)
+    }
+
+    @Test
+    fun appWelcomePrunesStaleAgentsIndependentlyPerMultiplexer() {
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val secrets = EncryptedKeyValueSecretStore(InMemorySecretKeyValueBacking()).apply { save(sampleSession()) }
+        val sentEnvelopes = mutableListOf<Envelope>()
+        lateinit var controller: SharedAppController
+        controller =
+            SharedAppController(
+                scope = scope,
+                secrets = secrets,
+                isSocketConnected = { true },
+                sendSocketText = { raw ->
+                    val env = Envelope.parse(raw)
+                    sentEnvelopes += env
+                    if (env.t == MsgType.AGENT_FORGET) {
+                        controller.wsClient.onText(
+                            Envelope.of(MsgType.ACK, env.body<AgentRef>(), re = env.id).encode(),
+                        )
+                    }
+                    true
+                },
+                connState = MutableStateFlow(ConnState.Connected),
+            )
+
+        controller.wsClient.onText(
+            Envelope
+                .of(
+                    MsgType.APP_WELCOME,
+                    AppWelcome(
+                        agents =
+                            listOf(
+                                // m1: Rex is online -> stale Rex pruned, offline Herdr preserved
+                                AgentSummary(
+                                    agentId = "m1:rex:pane-block:b1",
+                                    machineId = "m1",
+                                    online = true,
+                                    herdr = HerdrInfo(paneId = "block:b1"),
+                                ),
+                                AgentSummary(
+                                    agentId = "m1:rex:pane-block:b2",
+                                    machineId = "m1",
+                                    online = false,
+                                    herdr = HerdrInfo(paneId = "block:b2"),
+                                ),
+                                AgentSummary(
+                                    agentId = "m1:herdr:pane-p1",
+                                    machineId = "m1",
+                                    online = false,
+                                    herdr = HerdrInfo(paneId = "p1"),
+                                ),
+                                // m2: Herdr is online -> stale Herdr pruned, offline Rex preserved
+                                AgentSummary(
+                                    agentId = "m2:herdr:pane-p2",
+                                    machineId = "m2",
+                                    online = true,
+                                    herdr = HerdrInfo(paneId = "p2"),
+                                ),
+                                AgentSummary(
+                                    agentId = "m2:herdr:pane-p3",
+                                    machineId = "m2",
+                                    online = false,
+                                    herdr = HerdrInfo(paneId = "p3"),
+                                ),
+                                AgentSummary(
+                                    agentId = "m2:rex:pane-block:b3",
+                                    machineId = "m2",
+                                    online = false,
+                                    herdr = HerdrInfo(paneId = "block:b3"),
+                                ),
+                                AgentSummary(
+                                    agentId = "m2:custom:block-b4",
+                                    machineId = "m2",
+                                    online = false,
+                                    herdr = HerdrInfo(paneId = "block:b4"),
+                                ),
+                            ),
+                    ),
+                ).encode(),
+        )
+
+        val liveIds =
+            controller.agents.value
+                .map { it.agentId }
+                .toSet()
+        assertEquals(
+            setOf(
+                "m1:rex:pane-block:b1",
+                "m1:herdr:pane-p1",
+                "m2:herdr:pane-p2",
+                "m2:rex:pane-block:b3",
+                "m2:custom:block-b4",
+            ),
+            liveIds,
+        )
+
+        val forgottenIds =
+            sentEnvelopes
+                .filter { it.t == MsgType.AGENT_FORGET }
+                .map { it.body<AgentRef>().agentId }
+                .toSet()
+        assertEquals(
+            setOf("m1:rex:pane-block:b2", "m2:herdr:pane-p3"),
+            forgottenIds,
+        )
     }
 }

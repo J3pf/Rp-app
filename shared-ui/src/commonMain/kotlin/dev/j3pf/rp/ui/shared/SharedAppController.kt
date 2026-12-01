@@ -716,16 +716,29 @@ class SharedAppController(
                 _machines.value = welcome.machines
                 _openPrompts.value = welcome.openPrompts
                 val counts = welcome.openPrompts.groupingBy { it.agentId }.eachCount()
+                val isRexAgent: (AgentSummary) -> Boolean = {
+                    it.agentId.contains(":rex:") || it.herdr?.paneId?.startsWith("block:") == true
+                }
+                val isHerdrAgent: (AgentSummary) -> Boolean = {
+                    !isRexAgent(it) && (it.herdr != null || it.agentId.contains(":herdr:"))
+                }
+                val onlineRexMachines =
+                    welcome.agents
+                        .filter { it.online && isRexAgent(it) }
+                        .map { it.machineId }
+                        .toSet()
                 val onlineHerdrMachines =
                     welcome.agents
-                        .filter { it.online && (it.herdr != null || it.agentId.contains(":herdr:") || it.agentId.contains(":rex:")) }
+                        .filter { it.online && isHerdrAgent(it) }
                         .map { it.machineId }
                         .toSet()
                 val (staleHerdr, liveAgents) =
                     welcome.agents.partition {
                         !it.online &&
-                            it.machineId in onlineHerdrMachines &&
-                            (it.herdr != null || it.agentId.contains(":herdr:") || it.agentId.contains(":rex:"))
+                            (
+                                (isRexAgent(it) && it.machineId in onlineRexMachines) ||
+                                    (isHerdrAgent(it) && it.machineId in onlineHerdrMachines)
+                            )
                     }
                 val prevById = _agents.value.associateBy { it.agentId }
                 _agents.value =
