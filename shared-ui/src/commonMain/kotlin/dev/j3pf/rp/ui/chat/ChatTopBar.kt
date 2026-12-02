@@ -22,6 +22,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AssistChip
@@ -109,6 +111,8 @@ data class ChatTopBarState(
     val muted: Boolean,
     val readOnly: Boolean,
     val searchQuery: String = "",
+    val searchMatchCount: Int = 0,
+    val activeSearchMatchIndex: Int = 0,
     val hideToolCalls: Boolean = false,
     val otherActiveAgents: List<AgentSummary> = emptyList(),
     val showQuickShortcuts: Boolean = false,
@@ -126,6 +130,8 @@ data class ChatTopBarActions(
     val onQuit: () -> Unit,
     val onForget: () -> Unit,
     val onSearchQueryChange: (String) -> Unit = {},
+    val onPrevSearchMatch: (() -> Unit)? = null,
+    val onNextSearchMatch: (() -> Unit)? = null,
     val onToggleHideToolCalls: () -> Unit = {},
     val onSendTerminalCommand: ((String) -> Unit)? = null,
     val onSwitchAgent: (String) -> Unit = {},
@@ -863,8 +869,54 @@ fun ChatTopBar(
                             shape = RoundedCornerShape(999.dp),
                             trailingIcon = {
                                 if (searchQuery.isNotEmpty()) {
-                                    IconButton(onClick = { onSearchQueryChange("") }) {
-                                        Icon(Icons.Filled.Close, "Limpiar búsqueda", modifier = Modifier.size(18.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (actions.onPrevSearchMatch != null && actions.onNextSearchMatch != null) {
+                                            val countText =
+                                                if (state.searchMatchCount == 0) {
+                                                    "0/0"
+                                                } else {
+                                                    "${state.activeSearchMatchIndex + 1}/${state.searchMatchCount}"
+                                                }
+                                            Text(
+                                                text = countText,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color =
+                                                    if (state.searchMatchCount == 0) {
+                                                        MaterialTheme.colorScheme.error
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    },
+                                                modifier = Modifier.padding(end = 2.dp),
+                                            )
+                                            IconButton(
+                                                onClick = actions.onPrevSearchMatch,
+                                                enabled = state.searchMatchCount > 0,
+                                                modifier = Modifier.size(30.dp),
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.KeyboardArrowUp,
+                                                    contentDescription = "Coincidencia anterior",
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = actions.onNextSearchMatch,
+                                                enabled = state.searchMatchCount > 0,
+                                                modifier = Modifier.size(30.dp),
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.KeyboardArrowDown,
+                                                    contentDescription = "Siguiente coincidencia",
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = { onSearchQueryChange("") },
+                                            modifier = Modifier.size(30.dp),
+                                        ) {
+                                            Icon(Icons.Filled.Close, "Limpiar búsqueda", modifier = Modifier.size(16.dp))
+                                        }
                                     }
                                 }
                             },

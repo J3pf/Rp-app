@@ -91,6 +91,8 @@ import dev.j3pf.rp.ui.theme.RpShapes
 import dev.j3pf.rp.ui.theme.rememberIsAppForeground
 import dev.j3pf.rp.ui.theme.rpSemantic
 import dev.j3pf.rp.ui.theme.rpSurfaces
+import dev.j3pf.rp.ui.util.LocalSearchHighlight
+import dev.j3pf.rp.ui.util.SearchHighlightState
 import dev.j3pf.rp.ui.util.parseColor
 import kotlinx.coroutines.delay
 
@@ -737,7 +739,11 @@ fun AgentsContent(
                                 cardClockMs.longValue += stepMs
                             }
                         }
-                        CompositionLocalProvider(LocalCardAnimationClockMs provides cardClockMs) {
+                        val searchHighlightState = remember(searchQuery) { SearchHighlightState(query = searchQuery.trim()) }
+                        CompositionLocalProvider(
+                            LocalCardAnimationClockMs provides cardClockMs,
+                            LocalSearchHighlight provides searchHighlightState,
+                        ) {
                             AnimatedContent(
                                 targetState = state.viewMode == AppSettings.AGENTS_VIEW_GALLERY,
                                 transitionSpec = {

@@ -89,6 +89,8 @@ import dev.j3pf.rp.ui.components.TagChip
 import dev.j3pf.rp.ui.theme.LocalReducedMotion
 import dev.j3pf.rp.ui.theme.RpColors
 import dev.j3pf.rp.ui.theme.RpShapes
+import dev.j3pf.rp.ui.util.LocalSearchHighlight
+import dev.j3pf.rp.ui.util.SearchHighlightState
 import dev.j3pf.rp.ui.util.humanSize
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
@@ -477,6 +479,8 @@ fun MessageList(
     unreadCount: Int = 0,
     busyPromptId: String? = null,
     searchQuery: String = "",
+    activeSearchMatchIndex: Int = 0,
+    onSearchMatchCountChanged: ((Int) -> Unit)? = null,
     hideToolCalls: Boolean = false,
     onAnswerPrompt: (Prompt, Answer) -> Unit = { _, _ -> },
     onRetryUserMessage: (UserMsg) -> Unit = {},
@@ -486,17 +490,36 @@ fun MessageList(
     resolveAttachmentThumbnail: (String) -> ImageBitmap? = { null },
     onOpenAttachmentImage: ((AttachmentRef) -> Unit)? = null,
 ) {
-    val searchToolsKey = if (searchQuery.isNotBlank()) tools else null
-    val committedItems =
-        remember(displayItems, searchToolsKey, searchQuery, hideToolCalls) {
-            filterChatItems(displayItems, tools, searchQuery, hideToolCalls)
+    val trimmedQuery = searchQuery.trim()
+    val searchToolsKey = if (trimmedQuery.isNotEmpty()) tools else null
+    val baseCommittedItems =
+        remember(displayItems, hideToolCalls) {
+            filterChatItems(displayItems, emptyMap(), "", hideToolCalls)
         }
-    val filteredStreaming =
-        remember(streaming, searchToolsKey, searchQuery, hideToolCalls) {
+    val baseStreaming =
+        remember(streaming, hideToolCalls) {
             streaming?.let { streamItem ->
-                filterChatItems(listOf(streamItem), tools, searchQuery, hideToolCalls).firstOrNull() as? AssistantMsg
+                filterChatItems(listOf(streamItem), emptyMap(), "", hideToolCalls).firstOrNull() as? AssistantMsg
             }
         }
+    val matchingKeys =
+        remember(baseCommittedItems, baseStreaming, searchToolsKey, trimmedQuery, hideToolCalls) {
+            if (trimmedQuery.isEmpty()) {
+                emptySet()
+            } else {
+                buildSet {
+                    filterChatItems(baseCommittedItems, tools, trimmedQuery, hideToolCalls).forEach { add(it.key) }
+                    if (baseStreaming != null &&
+                        filterChatItems(listOf(baseStreaming), tools, trimmedQuery, hideToolCalls).isNotEmpty()
+                    ) {
+                        add(baseStreaming.key)
+                    }
+                }
+            }
+        }
+    val hasNoSearchMatches = trimmedQuery.isNotEmpty() && matchingKeys.isEmpty()
+    val committedItems = if (hasNoSearchMatches) emptyList() else baseCommittedItems
+    val filteredStreaming = if (hasNoSearchMatches) null else baseStreaming
     val streamingToolCallIds =
         remember(filteredStreaming) {
             filteredStreaming
@@ -569,6 +592,48 @@ fun MessageList(
     }
 
     val reversedItems = remember(items) { items.asReversed() }
+    val matchedItemKeys =
+        remember(trimmedQuery, matchingKeys, filteredStreaming, reversedItems) {
+            if (trimmedQuery.isEmpty() || matchingKeys.isEmpty()) {
+                emptyList()
+            } else {
+                buildList {
+                    if (filteredStreaming != null && filteredStreaming.key in matchingKeys) {
+                        add(filteredStreaming.key)
+                    }
+                    reversedItems.forEach { item ->
+                        if (item.key in matchingKeys) add(item.key)
+                    }
+                }
+            }
+        }
+    LaunchedEffect(matchedItemKeys.size) {
+        onSearchMatchCountChanged?.invoke(matchedItemKeys.size)
+    }
+    val activeMatchKey =
+        if (matchedItemKeys.isEmpty()) {
+            null
+        } else {
+            matchedItemKeys[activeSearchMatchIndex.coerceIn(0, matchedItemKeys.lastIndex)]
+        }
+    LaunchedEffect(activeMatchKey, trimmedQuery) {
+        if (activeMatchKey == null || trimmedQuery.isEmpty()) return@LaunchedEffect
+        val workingOffset = if (isWorking) 1 else 0
+        val targetIndex =
+            if (filteredStreaming != null && activeMatchKey == filteredStreaming.key) {
+                workingOffset
+            } else {
+                val idx = reversedItems.indexOfFirst { it.key == activeMatchKey }
+                if (idx >= 0) {
+                    workingOffset + (if (filteredStreaming != null) 1 else 0) + idx
+                } else {
+                    -1
+                }
+            }
+        if (targetIndex >= 0) {
+            runCatching { listState.animateScrollToItem(targetIndex) }
+        }
+    }
     val currentIsWorking by rememberUpdatedState(isWorking)
     val currentToolsState = rememberUpdatedState(tools)
     val toolLookup: (String) -> ToolRun? = remember(currentToolsState) { { id -> currentToolsState.value[id] } }
@@ -804,15 +869,22 @@ fun MessageList(
                     }
                     if (filteredStreaming != null) {
                         item(key = filteredStreaming.key, contentType = "AssistantMsg") {
-                            Box {
-                                ChatItemView(
-                                    item = filteredStreaming,
-                                    toolLookup = toolLookup,
-                                    busyPromptId = busyPromptId,
-                                    onAnswerPrompt = onAnswerPrompt,
-                                    spacingMode = chatMessageSpacing,
-                                    onRetryUserMessage = onRetryUserMessage,
+                            val highlight =
+                                SearchHighlightState(
+                                    query = trimmedQuery,
+                                    isActiveItem = filteredStreaming.key == activeMatchKey,
                                 )
+                            CompositionLocalProvider(LocalSearchHighlight provides highlight) {
+                                Box {
+                                    ChatItemView(
+                                        item = filteredStreaming,
+                                        toolLookup = toolLookup,
+                                        busyPromptId = busyPromptId,
+                                        onAnswerPrompt = onAnswerPrompt,
+                                        spacingMode = chatMessageSpacing,
+                                        onRetryUserMessage = onRetryUserMessage,
+                                    )
+                                }
                             }
                         }
                     }
@@ -832,17 +904,24 @@ fun MessageList(
                                     fadeOutSpec = null,
                                 )
                             }
-                        Box(modifier = itemModifier) {
-                            ChatItemView(
-                                item = item,
-                                toolLookup = toolLookup,
-                                busyPromptId = busyPromptId,
-                                onAnswerPrompt = onAnswerPrompt,
-                                spacingMode = chatMessageSpacing,
-                                onRetryUserMessage = onRetryUserMessage,
-                                resolveAttachmentThumbnail = resolveAttachmentThumbnail,
-                                onOpenAttachmentImage = onOpenAttachmentImage,
+                        val highlight =
+                            SearchHighlightState(
+                                query = trimmedQuery,
+                                isActiveItem = item.key == activeMatchKey,
                             )
+                        CompositionLocalProvider(LocalSearchHighlight provides highlight) {
+                            Box(modifier = itemModifier) {
+                                ChatItemView(
+                                    item = item,
+                                    toolLookup = toolLookup,
+                                    busyPromptId = busyPromptId,
+                                    onAnswerPrompt = onAnswerPrompt,
+                                    spacingMode = chatMessageSpacing,
+                                    onRetryUserMessage = onRetryUserMessage,
+                                    resolveAttachmentThumbnail = resolveAttachmentThumbnail,
+                                    onOpenAttachmentImage = onOpenAttachmentImage,
+                                )
+                            }
                         }
                     }
                 }

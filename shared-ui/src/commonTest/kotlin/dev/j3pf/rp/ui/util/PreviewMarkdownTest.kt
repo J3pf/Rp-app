@@ -23,4 +23,17 @@ class PreviewMarkdownTest {
         val formatted = formatInlinePreviewMarkdown(raw)
         assertEquals(raw, formatted.text)
     }
+
+    @Test
+    fun highlightsAllCaseInsensitiveOccurrencesWhilePreservingMarkdownSpans() {
+        val md = formatInlinePreviewMarkdown("Revisé **CliniFlow** y el flujo de cliniflow")
+        val highlighted = highlightSearchQuery(md, "CLINIFLOW", isActiveItem = true)
+        assertEquals("Revisé CliniFlow y el flujo de cliniflow", highlighted.text)
+        val bgSpans = highlighted.spanStyles.filter { it.item.background.alpha > 0f }
+        assertEquals(2, bgSpans.size)
+        assertEquals(7, bgSpans[0].start)
+        assertEquals(16, bgSpans[0].end)
+        assertEquals(31, bgSpans[1].start)
+        assertEquals(40, bgSpans[1].end)
+    }
 }

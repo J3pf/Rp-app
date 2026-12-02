@@ -964,6 +964,8 @@ private fun SharedChatScreen(
     var showInfo by remember { mutableStateOf(false) }
     var showMultitaskSwitcher by remember(agentId) { mutableStateOf(false) }
     var searchQuery by rememberSaveable(agentId) { mutableStateOf("") }
+    var searchMatchCount by remember(agentId) { mutableStateOf(0) }
+    var activeSearchMatchIndex by remember(agentId) { mutableStateOf(0) }
     var hideToolCalls by rememberSaveable(agentId) { mutableStateOf(false) }
     var showQuickShortcuts by remember(agentId) { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
@@ -1018,6 +1020,8 @@ private fun SharedChatScreen(
                             muted = muted,
                             readOnly = effectiveReadOnly,
                             searchQuery = searchQuery,
+                            searchMatchCount = searchMatchCount,
+                            activeSearchMatchIndex = activeSearchMatchIndex,
                             hideToolCalls = hideToolCalls,
                             otherActiveAgents = otherActiveAgents,
                             showQuickShortcuts = showQuickShortcuts,
@@ -1033,7 +1037,20 @@ private fun SharedChatScreen(
                             onToggleMute = { appController.setAgentMuted(agentId, !muted) },
                             onQuit = { appController.quitAgent(chatSession) },
                             onForget = { appController.requestForgetAgent(agentId) },
-                            onSearchQueryChange = { searchQuery = it },
+                            onSearchQueryChange = {
+                                searchQuery = it
+                                activeSearchMatchIndex = 0
+                            },
+                            onPrevSearchMatch = {
+                                if (searchMatchCount > 0) {
+                                    activeSearchMatchIndex = (activeSearchMatchIndex + 1) % searchMatchCount
+                                }
+                            },
+                            onNextSearchMatch = {
+                                if (searchMatchCount > 0) {
+                                    activeSearchMatchIndex = (activeSearchMatchIndex - 1 + searchMatchCount) % searchMatchCount
+                                }
+                            },
                             onToggleHideToolCalls = { hideToolCalls = !hideToolCalls },
                             onSendTerminalCommand = sendTerminalCommand,
                             onSwitchAgent = { targetId ->
@@ -1185,6 +1202,15 @@ private fun SharedChatScreen(
                     chatMessageSpacing = settings.chatMessageSpacing,
                     busyPromptId = busyPromptId,
                     searchQuery = searchQuery,
+                    activeSearchMatchIndex = activeSearchMatchIndex,
+                    onSearchMatchCountChanged = { count ->
+                        searchMatchCount = count
+                        if (count == 0) {
+                            activeSearchMatchIndex = 0
+                        } else if (activeSearchMatchIndex >= count) {
+                            activeSearchMatchIndex = count - 1
+                        }
+                    },
                     hideToolCalls = hideToolCalls,
                     onAnswerPrompt = { prompt, answer -> appController.answerPrompt(prompt.promptId, answer) },
                     onRetryUserMessage = { userMsg ->

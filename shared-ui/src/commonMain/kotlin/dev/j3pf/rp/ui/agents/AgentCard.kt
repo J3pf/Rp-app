@@ -64,8 +64,10 @@ import dev.j3pf.rp.ui.theme.LocalReducedMotion
 import dev.j3pf.rp.ui.theme.RpShapes
 import dev.j3pf.rp.ui.theme.rpSemantic
 import dev.j3pf.rp.ui.theme.rpSurfaces
+import dev.j3pf.rp.ui.util.LocalSearchHighlight
 import dev.j3pf.rp.ui.util.agentTitle
 import dev.j3pf.rp.ui.util.formatInlinePreviewMarkdown
+import dev.j3pf.rp.ui.util.highlightSearchQuery
 import dev.j3pf.rp.ui.util.lastSegment
 import dev.j3pf.rp.ui.util.relativeTime
 import kotlin.math.PI
@@ -433,10 +435,12 @@ fun AgentCard(
                     }
                 }
 
+                val searchQuery = LocalSearchHighlight.current.query
                 val projectContext = displayMetadata.projectContext
+                val projectContextText = projectContext.ifEmpty { "Sesión" }
 
                 Text(
-                    text = projectContext.ifEmpty { "Sesión" },
+                    text = remember(projectContextText, searchQuery) { highlightSearchQuery(projectContextText, searchQuery) },
                     modifier = Modifier.weight(1f),
                     style =
                         MaterialTheme.typography.labelSmall.copy(
@@ -590,8 +594,9 @@ fun AgentCard(
             }
 
             // Fila 2: Título / tema de la conversación
+            val titleSearchQuery = LocalSearchHighlight.current.query
             Text(
-                text = displayTopic,
+                text = remember(displayTopic, titleSearchQuery) { highlightSearchQuery(displayTopic, titleSearchQuery) },
                 modifier = Modifier.fillMaxWidth(),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
@@ -759,16 +764,21 @@ fun AgentCard(
                         val onSurfaceColor = MaterialTheme.colorScheme.onSurface
                         val primaryColor = MaterialTheme.colorScheme.primary
                         val codeBg = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                        val previewSearchQuery = LocalSearchHighlight.current.query
                         val formattedPreview =
-                            remember(preview, a.redacted, onSurfaceColor, primaryColor, codeBg) {
+                            remember(preview, a.redacted, onSurfaceColor, primaryColor, codeBg, previewSearchQuery) {
                                 if (a.redacted) {
                                     AnnotatedString(preview)
                                 } else {
-                                    formatInlinePreviewMarkdown(
-                                        raw = preview,
-                                        boldColor = onSurfaceColor,
-                                        codeColor = primaryColor,
-                                        codeBgColor = codeBg,
+                                    highlightSearchQuery(
+                                        annotated =
+                                            formatInlinePreviewMarkdown(
+                                                raw = preview,
+                                                boldColor = onSurfaceColor,
+                                                codeColor = primaryColor,
+                                                codeBgColor = codeBg,
+                                            ),
+                                        query = previewSearchQuery,
                                     )
                                 }
                             }

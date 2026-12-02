@@ -1,5 +1,7 @@
 package dev.j3pf.rp.ui.util
 
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -7,6 +9,57 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+
+@Immutable
+data class SearchHighlightState(
+    val query: String = "",
+    val isActiveItem: Boolean = false,
+)
+
+val LocalSearchHighlight = compositionLocalOf { SearchHighlightState() }
+
+private val SearchHighlightPassiveBg = Color(0xFFFACC15).copy(alpha = 0.38f)
+private val SearchHighlightActiveBg = Color(0xFFF59E0B)
+private val SearchHighlightActiveFg = Color(0xFF0B0F17)
+
+/** Overlays case-insensitive search match highlights onto an existing [AnnotatedString]. */
+fun highlightSearchQuery(
+    annotated: AnnotatedString,
+    query: String,
+    isActiveItem: Boolean = false,
+): AnnotatedString {
+    val needle = query.trim()
+    if (needle.isEmpty() || annotated.text.isEmpty()) return annotated
+    val text = annotated.text
+    var idx = text.indexOf(needle, startIndex = 0, ignoreCase = true)
+    if (idx < 0) return annotated
+    val style =
+        if (isActiveItem) {
+            SpanStyle(
+                background = SearchHighlightActiveBg,
+                color = SearchHighlightActiveFg,
+                fontWeight = FontWeight.Bold,
+            )
+        } else {
+            SpanStyle(
+                background = SearchHighlightPassiveBg,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    return buildAnnotatedString {
+        append(annotated)
+        while (idx >= 0) {
+            addStyle(style, idx, idx + needle.length)
+            idx = text.indexOf(needle, startIndex = idx + needle.length, ignoreCase = true)
+        }
+    }
+}
+
+fun highlightSearchQuery(
+    text: String,
+    query: String,
+    isActiveItem: Boolean = false,
+): AnnotatedString = highlightSearchQuery(AnnotatedString(text), query, isActiveItem)
 
 /**
  * Lightweight inline Markdown formatter for compact card/gallery previews.

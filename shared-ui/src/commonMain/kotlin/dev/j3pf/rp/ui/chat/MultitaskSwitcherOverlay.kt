@@ -71,7 +71,9 @@ import dev.j3pf.rp.ui.agents.resolveAgentCardDisplayMetadata
 import dev.j3pf.rp.ui.theme.LocalReducedMotion
 import dev.j3pf.rp.ui.theme.rememberIsAppForeground
 import dev.j3pf.rp.ui.theme.rpSemantic
+import dev.j3pf.rp.ui.util.LocalSearchHighlight
 import dev.j3pf.rp.ui.util.formatInlinePreviewMarkdown
+import dev.j3pf.rp.ui.util.highlightSearchQuery
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
@@ -703,8 +705,9 @@ fun AgentGalleryTile(
                             isDone -> "listo"
                             else -> "idle"
                         }
+                    val galleryQuery = LocalSearchHighlight.current.query
                     Text(
-                        text = headerText,
+                        text = remember(headerText, galleryQuery) { highlightSearchQuery(headerText, galleryQuery) },
                         fontFamily = FontFamily.Monospace,
                         fontSize = 9.sp,
                         color = GalleryTerminalMuted,
@@ -821,16 +824,21 @@ fun AgentGalleryTile(
                             isWorking -> "Procesando..."
                             else -> "Listo para instrucciones"
                         }
+                    val previewQuery = LocalSearchHighlight.current.query
                     val formattedPreview =
-                        remember(previewText, agent.redacted) {
+                        remember(previewText, agent.redacted, previewQuery) {
                             if (agent.redacted || agent.lastMessagePreview.isNullOrBlank()) {
                                 AnnotatedString(previewText)
                             } else {
-                                formatInlinePreviewMarkdown(
-                                    raw = previewText,
-                                    boldColor = Color.White,
-                                    codeColor = GalleryTerminalCode,
-                                    codeBgColor = GalleryTerminalCodeBg,
+                                highlightSearchQuery(
+                                    annotated =
+                                        formatInlinePreviewMarkdown(
+                                            raw = previewText,
+                                            boldColor = Color.White,
+                                            codeColor = GalleryTerminalCode,
+                                            codeBgColor = GalleryTerminalCodeBg,
+                                        ),
+                                    query = previewQuery,
                                 )
                             }
                         }
@@ -891,16 +899,17 @@ fun AgentGalleryTile(
                     maxLines = 1,
                 )
             }
+            val footerQuery = LocalSearchHighlight.current.query
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = projectTitle,
+                    text = remember(projectTitle, footerQuery) { highlightSearchQuery(projectTitle, footerQuery) },
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = secondarySubtitle,
+                    text = remember(secondarySubtitle, footerQuery) { highlightSearchQuery(secondarySubtitle, footerQuery) },
                     fontSize = 10.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

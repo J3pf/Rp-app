@@ -62,7 +62,10 @@ import com.mikepenz.markdown.model.MarkdownPadding
 import com.mikepenz.markdown.model.MarkdownTypography
 import com.mikepenz.markdown.model.markdownPadding
 import com.mikepenz.markdown.model.rememberMarkdownState
+import dev.j3pf.rp.ui.util.LocalSearchHighlight
 import dev.j3pf.rp.ui.util.currentTimeMillis
+import dev.j3pf.rp.ui.util.formatInlinePreviewMarkdown
+import dev.j3pf.rp.ui.util.highlightSearchQuery
 import dev.snipme.highlights.Highlights
 import dev.snipme.highlights.model.BoldHighlight
 import dev.snipme.highlights.model.ColorHighlight
@@ -535,6 +538,30 @@ fun RpMarkdown(
             }
         }
     val components = rememberRpMarkdownComponents(isStreaming = isStreaming)
+
+    val searchHighlight = LocalSearchHighlight.current
+    if (searchHighlight.query.isNotBlank() && effectiveText.contains(searchHighlight.query, ignoreCase = true)) {
+        val highlighted =
+            remember(effectiveText, searchHighlight, resolvedTextColor, inlineCodeColor, inlineCodeBg) {
+                highlightSearchQuery(
+                    annotated =
+                        formatInlinePreviewMarkdown(
+                            raw = effectiveText,
+                            boldColor = resolvedTextColor,
+                            codeColor = inlineCodeColor,
+                            codeBgColor = inlineCodeBg,
+                        ),
+                    query = searchHighlight.query,
+                    isActiveItem = searchHighlight.isActiveItem,
+                )
+            }
+        Text(
+            text = highlighted,
+            style = baseBody.copy(color = resolvedTextColor),
+            modifier = modifier,
+        )
+        return
+    }
 
     val delegateUriHandler = LocalUriHandler.current
     val safeUriHandler =

@@ -81,6 +81,8 @@ import dev.j3pf.rp.ui.promptsheet.PromptContent
 import dev.j3pf.rp.ui.theme.LocalReducedMotion
 import dev.j3pf.rp.ui.theme.RpColors
 import dev.j3pf.rp.ui.theme.RpShapes
+import dev.j3pf.rp.ui.util.LocalSearchHighlight
+import dev.j3pf.rp.ui.util.highlightSearchQuery
 
 @Composable
 fun ChatItemView(
@@ -248,8 +250,13 @@ private fun UserBubble(
                     )
                 }
                 if (m.text.isNotBlank()) {
+                    val searchHighlight = LocalSearchHighlight.current
+                    val renderedText =
+                        remember(m.text, searchHighlight) {
+                            highlightSearchQuery(m.text, searchHighlight.query, searchHighlight.isActiveItem)
+                        }
                     Text(
-                        text = m.text,
+                        text = renderedText,
                         style = MaterialTheme.typography.bodyMedium.copy(lineHeight = textLineHeight),
                     )
                 }

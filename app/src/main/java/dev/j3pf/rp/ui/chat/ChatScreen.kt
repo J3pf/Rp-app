@@ -120,6 +120,8 @@ fun ChatContent(
     var showInfo by remember { mutableStateOf(false) }
     var showMultitaskSwitcher by remember(agent?.agentId) { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var searchMatchCount by remember { mutableStateOf(0) }
+    var activeSearchMatchIndex by remember { mutableStateOf(0) }
     var hideToolCalls by rememberSaveable { mutableStateOf(false) }
     var showQuickShortcuts by rememberSaveable { mutableStateOf(false) }
     var viewingSentBlob by remember { mutableStateOf<AttachmentRef?>(null) }
@@ -169,6 +171,8 @@ fun ChatContent(
                         muted = ui.muted,
                         readOnly = ui.readOnly,
                         searchQuery = searchQuery,
+                        searchMatchCount = searchMatchCount,
+                        activeSearchMatchIndex = activeSearchMatchIndex,
                         hideToolCalls = hideToolCalls,
                         otherActiveAgents = ui.otherActiveAgents,
                         showQuickShortcuts = showQuickShortcuts,
@@ -184,7 +188,20 @@ fun ChatContent(
                         onToggleMute = onToggleMute,
                         onQuit = onQuit,
                         onForget = onForget,
-                        onSearchQueryChange = { searchQuery = it },
+                        onSearchQueryChange = {
+                            searchQuery = it
+                            activeSearchMatchIndex = 0
+                        },
+                        onPrevSearchMatch = {
+                            if (searchMatchCount > 0) {
+                                activeSearchMatchIndex = (activeSearchMatchIndex + 1) % searchMatchCount
+                            }
+                        },
+                        onNextSearchMatch = {
+                            if (searchMatchCount > 0) {
+                                activeSearchMatchIndex = (activeSearchMatchIndex - 1 + searchMatchCount) % searchMatchCount
+                            }
+                        },
                         onToggleHideToolCalls = { hideToolCalls = !hideToolCalls },
                         onSendTerminalCommand = onSendTerminalCommand,
                         onSwitchAgent = onSwitchAgent,
@@ -238,6 +255,15 @@ fun ChatContent(
                     modifier = Modifier.fillMaxSize(),
                     busyPromptId = busyPromptId,
                     searchQuery = searchQuery,
+                    activeSearchMatchIndex = activeSearchMatchIndex,
+                    onSearchMatchCountChanged = { count ->
+                        searchMatchCount = count
+                        if (count == 0) {
+                            activeSearchMatchIndex = 0
+                        } else if (activeSearchMatchIndex >= count) {
+                            activeSearchMatchIndex = count - 1
+                        }
+                    },
                     hideToolCalls = hideToolCalls,
                     onAnswerPrompt = onAnswerPrompt,
                     onRetryUserMessage = onRetryUserMessage,
@@ -572,6 +598,8 @@ internal fun MessageList(
     modifier: Modifier,
     busyPromptId: String?,
     searchQuery: String = "",
+    activeSearchMatchIndex: Int = 0,
+    onSearchMatchCountChanged: ((Int) -> Unit)? = null,
     hideToolCalls: Boolean = false,
     onAnswerPrompt: (dev.j3pf.rp.protocol.Prompt, dev.j3pf.rp.protocol.Answer) -> Unit,
     onRetryUserMessage: (UserMsg) -> Unit = {},
@@ -601,6 +629,8 @@ internal fun MessageList(
         unreadCount = ui.unreadCount,
         busyPromptId = busyPromptId,
         searchQuery = searchQuery,
+        activeSearchMatchIndex = activeSearchMatchIndex,
+        onSearchMatchCountChanged = onSearchMatchCountChanged,
         hideToolCalls = hideToolCalls,
         onAnswerPrompt = onAnswerPrompt,
         onRetryUserMessage = onRetryUserMessage,
