@@ -391,6 +391,12 @@ fun RpRoot(
                                     onOpenChat = { nav.navigate(ChatRoute(it)) },
                                     onNewAgent = { nav.navigate(NewAgentRoute) },
                                     onOpenArchived = { nav.navigate(ArchivedAgentsRoute) },
+                                    onAgentForgotten = { forgottenId ->
+                                        if (selectedSplitAgentId == forgottenId) {
+                                            selectedSplitAgentId = null
+                                            selectedSplitReadOnly = false
+                                        }
+                                    },
                                     mainVm = mainVm,
                                 )
                             }
