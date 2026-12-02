@@ -585,4 +585,156 @@ class ChatRepositoryTest {
 
             session.stop()
         }
+
+    @Test
+    fun `pagination cursors survive Room reopen and truncated gap resume clears stale pre-gap records (Blocker 2 regression)`() =
+        runBlocking {
+            acceptSocket(sendHistory = false)
+            connect()
+
+            val agentId = "m1:s-paginated-room"
+            val session = repository.open(agentId)
+            withTimeout(5_000) {
+                while (true) {
+                    val sent = outgoing.poll(50, java.util.concurrent.TimeUnit.MILLISECONDS) ?: continue
+                    if (runCatching { Envelope.parse(sent).t }.getOrNull() == MsgType.AGENT_SUBSCRIBE) break
+                }
+            }
+
+            val tailEntry =
+                dev.j3pf.rp.protocol.Entry(
+                    eid = "e-150",
+                    kind = dev.j3pf.rp.protocol.EntryKind.USER,
+                    at = 1_700_000_000_000L,
+                    msg =
+                        kotlinx.serialization.json.buildJsonObject {
+                            put("role", kotlinx.serialization.json.JsonPrimitive("user"))
+                            put("timestamp", kotlinx.serialization.json.JsonPrimitive(1_700_000_000_000L))
+                            put(
+                                "content",
+                                kotlinx.serialization.json.buildJsonArray {
+                                    add(
+                                        kotlinx.serialization.json.buildJsonObject {
+                                            put("type", kotlinx.serialization.json.JsonPrimitive("text"))
+                                            put("text", kotlinx.serialization.json.JsonPrimitive("tail-entry-150"))
+                                        },
+                                    )
+                                },
+                            )
+                        },
+                )
+            // 1) Initial paginated snapshot tail -> Room persists pagination metadata
+            bus.publish(
+                Envelope.of(
+                    MsgType.AGENT_HISTORY,
+                    AgentHistory(
+                        agentId = agentId,
+                        epoch = "E-PAG",
+                        entries = listOf(tailEntry),
+                        events = emptyList(),
+                        liveFromSeq = 2L,
+                        hasMoreOlder = true,
+                        oldestSeq = null,
+                        oldestEntryIndex = 150,
+                    ),
+                ),
+            )
+            withTimeout(5_000) {
+                while (db.chat().paginationMeta("r1", agentId) == null) {
+                    kotlinx.coroutines.delay(20)
+                }
+            }
+
+            // Reopen from Room -> pagination cursors must survive!
+            val reloaded1 = repository.loadInitialStateDirect(agentId)!!
+            assertTrue(reloaded1.hasMoreOlder)
+            assertEquals(null, reloaded1.oldestSeq)
+            assertEquals(150, reloaded1.oldestEntryIndex)
+
+            // 2) Incremental empty resume must keep persisted pagination metadata intact
+            bus.publish(
+                Envelope.of(
+                    MsgType.AGENT_HISTORY,
+                    AgentHistory(
+                        agentId = agentId,
+                        epoch = "E-PAG",
+                        entries = emptyList(),
+                        events = emptyList(),
+                        liveFromSeq = 2L,
+                        hasMoreOlder = false,
+                    ),
+                ),
+            )
+            kotlinx.coroutines.delay(150)
+            val reloaded2 = repository.loadInitialStateDirect(agentId)!!
+            assertTrue(reloaded2.hasMoreOlder)
+            assertEquals(150, reloaded2.oldestEntryIndex)
+
+            // 3) Truncated resume with a seq gap (liveFromSeq jumped from 2 to 15, returning only 14..15)
+            // must clear stale pre-gap Room rows and update pagination metadata to oldestSeq=14
+            fun msgEnd(
+                seq: Long,
+                text: String,
+            ) = dev.j3pf.rp.protocol.AgentEvent(
+                agentId = agentId,
+                epoch = "E-PAG",
+                seq = seq,
+                ts = 1_700_000_010_000L + seq * 1000L,
+                e =
+                    kotlinx.serialization.json.buildJsonObject {
+                        put("type", kotlinx.serialization.json.JsonPrimitive("message_end"))
+                        put(
+                            "message",
+                            kotlinx.serialization.json.buildJsonObject {
+                                put("role", kotlinx.serialization.json.JsonPrimitive("assistant"))
+                                put("timestamp", kotlinx.serialization.json.JsonPrimitive(1_700_000_010_000L + seq * 1000L))
+                                put(
+                                    "content",
+                                    kotlinx.serialization.json.buildJsonArray {
+                                        add(
+                                            kotlinx.serialization.json.buildJsonObject {
+                                                put("type", kotlinx.serialization.json.JsonPrimitive("text"))
+                                                put("text", kotlinx.serialization.json.JsonPrimitive(text))
+                                            },
+                                        )
+                                    },
+                                )
+                            },
+                        )
+                    },
+            )
+            bus.publish(
+                Envelope.of(
+                    MsgType.AGENT_HISTORY,
+                    AgentHistory(
+                        agentId = agentId,
+                        epoch = "E-PAG",
+                        entries = emptyList(),
+                        events = listOf(msgEnd(14L, "msg-14"), msgEnd(15L, "msg-15")),
+                        liveFromSeq = 15L,
+                        truncated = true,
+                        hasMoreOlder = true,
+                        oldestSeq = 14L,
+                        oldestEntryIndex = null,
+                    ),
+                ),
+            )
+            withTimeout(5_000) {
+                while (db.chat().records("r1", agentId).none { it.seq == 15L }) {
+                    kotlinx.coroutines.delay(20)
+                }
+            }
+
+            val stored = db.chat().records("r1", agentId)
+            assertTrue(stored.none { it.kind == dev.j3pf.rp.data.db.RecordKind.ENTRY }, "Stale pre-gap entry must be cleared")
+            assertEquals(listOf(14L, 15L), stored.filter { it.kind == dev.j3pf.rp.data.db.RecordKind.EVENT }.map { it.seq })
+
+            val reloaded3 = repository.loadInitialStateDirect(agentId)!!
+            assertTrue(reloaded3.hasMoreOlder)
+            assertEquals(14L, reloaded3.oldestSeq)
+            assertEquals(null, reloaded3.oldestEntryIndex)
+            assertEquals(15L, reloaded3.lastSeq)
+
+            session.stop()
+        }
 }

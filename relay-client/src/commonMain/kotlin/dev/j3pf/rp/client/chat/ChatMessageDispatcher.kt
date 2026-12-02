@@ -107,15 +107,22 @@ class ChatMessageDispatcher(
                 if (env.d.obj()?.str("agentId") != agentId) return
                 val h = runCatching { env.body<AgentHistory>() }.getOrNull() ?: return
                 val currentNow = now()
-                val epochChanged =
+                val replaceWindow =
                     batchLock.withLock {
                         flushPendingLocked()
-                        val changed = h.epoch != null && h.epoch != getState().epoch
+                        val prev = getState()
+                        val epochChanged = h.epoch != null && h.epoch != prev.epoch
+                        val earliestEventSeq = h.events.minOfOrNull { it.seq }
+                        val hasGapOnTruncatedResume =
+                            h.truncated &&
+                                earliestEventSeq != null &&
+                                prev.lastSeq > 0L &&
+                                earliestEventSeq > prev.lastSeq + 1L
                         updateState { ChatReducer.applyHistory(it, h, currentNow) }
-                        changed
+                        epochChanged || hasGapOnTruncatedResume
                     }
                 onHistoryApplied()
-                onHistory(h, epochChanged)
+                onHistory(h, replaceWindow)
             }
 
             MsgType.AGENT_EVENT -> {

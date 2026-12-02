@@ -235,7 +235,7 @@ interface PromptDao {
 
 @Dao
 interface ChatDao {
-    @Query("SELECT * FROM chat_records WHERE relayId = :relayId AND agentId = :agentId ORDER BY kind ASC, seq ASC, id ASC")
+    @Query("SELECT * FROM chat_records WHERE relayId = :relayId AND agentId = :agentId AND kind != 'pagination' ORDER BY kind ASC, seq ASC, id ASC")
     suspend fun records(
         relayId: String,
         agentId: String,
@@ -244,7 +244,7 @@ interface ChatDao {
     @Query(
         """SELECT * FROM (
                SELECT * FROM chat_records
-               WHERE relayId = :relayId AND agentId = :agentId
+               WHERE relayId = :relayId AND agentId = :agentId AND kind != 'pagination'
                ORDER BY id DESC
                LIMIT :limit
            ) ORDER BY id ASC""",
@@ -254,6 +254,14 @@ interface ChatDao {
         agentId: String,
         limit: Int,
     ): List<ChatRecordEntity>
+
+    @Query(
+        "SELECT * FROM chat_records WHERE relayId = :relayId AND agentId = :agentId AND kind = 'pagination' ORDER BY id DESC LIMIT 1",
+    )
+    suspend fun paginationMeta(
+        relayId: String,
+        agentId: String,
+    ): ChatRecordEntity?
 
     @Insert
     suspend fun insert(items: List<ChatRecordEntity>)
@@ -295,6 +303,7 @@ interface ChatDao {
         liveFromSeq: Long?,
         eventRows: List<ChatRecordEntity>,
         keep: Int = 1000,
+        paginationRow: ChatRecordEntity? = null,
     ) {
         if (epochChanged) clearAgent(relayId, agentId)
         if (entryRows.isNotEmpty()) {
@@ -312,6 +321,10 @@ interface ChatDao {
             insert(eventRows)
             trim(relayId, agentId, keep)
         }
+        if (paginationRow != null) {
+            deleteKind(relayId, agentId, RecordKind.PAGINATION)
+            insert(listOf(paginationRow))
+        }
     }
 
     @Query("DELETE FROM chat_records WHERE relayId = :relayId AND agentId = :agentId")
@@ -320,16 +333,16 @@ interface ChatDao {
         agentId: String,
     )
 
-    @Query("SELECT COUNT(*) FROM chat_records WHERE relayId = :relayId AND agentId = :agentId")
+    @Query("SELECT COUNT(*) FROM chat_records WHERE relayId = :relayId AND agentId = :agentId AND kind != 'pagination'")
     suspend fun count(
         relayId: String,
         agentId: String,
     ): Int
 
-    /** Conserva sólo los `keep` registros más recientes de un agente. */
+    /** Conserva sólo los `keep` registros más recientes de un agente (sin borrar metadatos de paginación). */
     @Query(
-        """DELETE FROM chat_records WHERE relayId = :relayId AND agentId = :agentId AND id NOT IN
-           (SELECT id FROM chat_records WHERE relayId = :relayId AND agentId = :agentId ORDER BY id DESC LIMIT :keep)""",
+        """DELETE FROM chat_records WHERE relayId = :relayId AND agentId = :agentId AND kind != 'pagination' AND id NOT IN
+           (SELECT id FROM chat_records WHERE relayId = :relayId AND agentId = :agentId AND kind != 'pagination' ORDER BY id DESC LIMIT :keep)""",
     )
     suspend fun trim(
         relayId: String,

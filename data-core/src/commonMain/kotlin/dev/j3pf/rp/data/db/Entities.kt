@@ -97,6 +97,7 @@ data class PromptEntity(
 object RecordKind {
     const val ENTRY = "entry"
     const val EVENT = "event"
+    const val PAGINATION = "pagination"
 }
 
 /** Historial del chat persistido: entradas normalizadas y eventos finales (message_end, tool_execution_*...). */

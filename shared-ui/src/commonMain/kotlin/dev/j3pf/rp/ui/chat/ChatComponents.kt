@@ -737,15 +737,23 @@ fun MessageList(
     }
 
     val currentOnLoadOlder by rememberUpdatedState(onLoadOlder)
-    LaunchedEffect(listState, hasMoreOlder, loadingOlder) {
-        if (!hasMoreOlder || loadingOlder) return@LaunchedEffect
+    val currentLoadingOlder = rememberUpdatedState(loadingOlder)
+    var autoLoadedForItemCount by remember(listState) { mutableIntStateOf(-1) }
+    LaunchedEffect(listState, hasMoreOlder) {
+        if (!hasMoreOlder) {
+            autoLoadedForItemCount = -1
+            return@LaunchedEffect
+        }
         snapshotFlow {
             val info = listState.layoutInfo
             val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
             val total = info.totalItemsCount
-            total > 0 && lastVisible >= total - 3
-        }.collect { nearTop ->
-            if (nearTop) {
+            Triple(total > 0 && lastVisible >= total - 3, total, currentLoadingOlder.value)
+        }.collect { (nearTop, total, isLoading) ->
+            if (!nearTop) {
+                autoLoadedForItemCount = -1
+            } else if (!isLoading && autoLoadedForItemCount != total) {
+                autoLoadedForItemCount = total
                 currentOnLoadOlder()
             }
         }

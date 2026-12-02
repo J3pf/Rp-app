@@ -58,6 +58,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.Serializable
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
@@ -182,10 +183,13 @@ class ChatRepository
                 override suspend fun loadInitialState(agentId: String): ChatState? {
                     val relayId = secrets.current()?.relayId ?: return null
                     flushPendingEvents()
-                    val records = chatDao.recent(relayId, agentId, INITIAL_ROOM_RECORDS)
-                    if (records.isEmpty()) return null
+                    val fetched = chatDao.recent(relayId, agentId, INITIAL_ROOM_RECORDS + 1)
+                    if (fetched.isEmpty()) return null
+                    val roomTruncated = fetched.size > INITIAL_ROOM_RECORDS
+                    val records = if (roomTruncated) fetched.takeLast(INITIAL_ROOM_RECORDS) else fetched
                     var s = ChatState()
                     val entryRecords = records.filter { it.kind == RecordKind.ENTRY }
+                    val eventRecords = records.filter { it.kind == RecordKind.EVENT }.sortedBy { it.seq }
                     val entries =
                         entryRecords
                             .mapNotNull { runCatching { RpJson.decodeFromString(Entry.serializer(), it.json) }.getOrNull() }
@@ -195,10 +199,44 @@ class ChatRepository
                         s = ChatReducer.applyEntries(s, entries, epoch)
                         if (maxEntrySeq > s.lastSeq) s = s.copy(lastSeq = maxEntrySeq)
                     }
-                    for (r in records.filter { it.kind == RecordKind.EVENT }.sortedBy { it.seq }) {
+                    for (r in eventRecords) {
                         val ev = runCatching { RpJson.decodeFromString(AgentEvent.serializer(), r.json) }.getOrNull() ?: continue
                         s = ChatReducer.reduce(s, ev)
                     }
+                    val metaRow = chatDao.paginationMeta(relayId, agentId)
+                    val meta =
+                        metaRow
+                            ?.takeIf { epoch == null || it.epoch == null || it.epoch == epoch }
+                            ?.let { runCatching { RpJson.decodeFromString(ChatPaginationMeta.serializer(), it.json) }.getOrNull() }
+                    val earliestEventSeq = eventRecords.firstOrNull()?.seq
+                    s =
+                        when {
+                            roomTruncated && earliestEventSeq != null -> {
+                                s.copy(
+                                    hasMoreOlder = true,
+                                    oldestSeq = earliestEventSeq,
+                                    oldestEntryIndex = null,
+                                )
+                            }
+
+                            meta != null -> {
+                                s.copy(
+                                    hasMoreOlder = meta.hasMoreOlder || roomTruncated,
+                                    oldestSeq = meta.oldestSeq,
+                                    oldestEntryIndex = meta.oldestEntryIndex,
+                                )
+                            }
+
+                            roomTruncated -> {
+                                s.copy(
+                                    hasMoreOlder = true,
+                                    oldestSeq = null,
+                                    oldestEntryIndex = (fetched.size - records.size).coerceAtLeast(1),
+                                )
+                            }
+
+                            else -> s
+                        }
                     return s
                 }
 
@@ -209,6 +247,7 @@ class ChatRepository
                 ) {
                     val relayId = secrets.current()?.relayId ?: return
                     flushPendingEvents()
+                    val existingCount = chatDao.count(relayId, agentId)
                     val earliestEventSeq = history.events.minOfOrNull { it.seq }
                     val snapshotSeq =
                         earliestEventSeq?.let { (it - 1L).coerceAtLeast(0L) }
@@ -238,6 +277,28 @@ class ChatRepository
                                     json = RpJson.encodeToString(AgentEvent.serializer(), normalized),
                                 )
                             }
+                    val updatePagination = epochChanged || entryRows.isNotEmpty() || existingCount == 0
+                    val paginationRow =
+                        if (updatePagination) {
+                            ChatRecordEntity(
+                                relayId = relayId,
+                                agentId = agentId,
+                                kind = RecordKind.PAGINATION,
+                                epoch = history.epoch,
+                                seq = snapshotSeq,
+                                json =
+                                    RpJson.encodeToString(
+                                        ChatPaginationMeta.serializer(),
+                                        ChatPaginationMeta(
+                                            hasMoreOlder = history.hasMoreOlder,
+                                            oldestSeq = history.oldestSeq,
+                                            oldestEntryIndex = history.oldestEntryIndex,
+                                        ),
+                                    ),
+                            )
+                        } else {
+                            null
+                        }
                     chatDao.replaceHistory(
                         relayId = relayId,
                         agentId = agentId,
@@ -247,6 +308,7 @@ class ChatRepository
                         liveFromSeq = history.liveFromSeq,
                         eventRows = eventRows,
                         keep = MAX_PERSISTED_RECORDS,
+                        paginationRow = paginationRow,
                     )
                 }
 
@@ -444,3 +506,10 @@ class ChatRepository
             }
         }
     }
+
+@Serializable
+private data class ChatPaginationMeta(
+    val hasMoreOlder: Boolean,
+    val oldestSeq: Long? = null,
+    val oldestEntryIndex: Int? = null,
+)
