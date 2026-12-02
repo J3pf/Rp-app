@@ -3,6 +3,16 @@
 All notable changes to **Rp-app** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.1] - 2026-12-02
+
+### Added
+- **Tail-First Chat History Pagination (`agent.subscribe.limit` + `agent.history.older`)**:
+  - Chats now subscribe with an initial tail window (`limit = 50`) and fast Room startup (`INITIAL_ROOM_RECORDS = 200`), dramatically reducing first-paint latency on long sessions.
+  - Scrolling near the top of a conversation displays `"Cargando mensajes antiguos…"` and fetches older pages on demand via `agent.history.older` (`ChatSession.loadOlder`, `ChatReducer.prependOlderHistory`), preserving scroll position in `reverseLayout`, keeping unread counters accurate, guarding against retry loops on transient errors, and degrading cleanly on older relays.
+  - Persists pagination cursors in Room (`RecordKind.PAGINATION`, zero SQL migration) across chat reopens/restarts and clears stale pre-gap Room records on truncated gap resumes.
+- **Live `"Sincronizando mensajes…"` Banner on Cached Chats**:
+  - Updated `ChatSyncPolicy.subscribe()` to mark `syncing = true` even when cached items are already visible and added a debounced floating `SyncingBanner` pill (`220ms` delay) to both Android `ChatScreen` and KMP `RemotePiApp`.
+
 ## [0.10.0] - 2026-12-02
 
 ### Added
