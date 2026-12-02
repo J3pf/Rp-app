@@ -61,10 +61,13 @@ data class AppSettings(
     val selectedMeshMachine: String? = null,
     val selectedMeshGroup: String? = null,
     val multitaskGrouping: String = MULTITASK_STATUS,
+    val agentsViewMode: String = AGENTS_VIEW_LIST,
 ) {
     companion object {
         const val ALL = "all"
         const val MULTITASK_STATUS = "status"
         const val MULTITASK_FOLDER = "folder"
+        const val AGENTS_VIEW_LIST = "list"
+        const val AGENTS_VIEW_GALLERY = "gallery"
     }
 }

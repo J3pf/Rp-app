@@ -10,10 +10,12 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,10 +25,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SmartToy
@@ -65,6 +69,7 @@ import dev.j3pf.rp.data.repo.AppSettings
 import dev.j3pf.rp.protocol.AgentStatus
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.MachineSummary
+import dev.j3pf.rp.ui.chat.AgentGalleryTile
 import dev.j3pf.rp.ui.components.ALL_MACHINES
 import dev.j3pf.rp.ui.components.AgentSkeletonList
 import dev.j3pf.rp.ui.components.AppHeader
@@ -96,6 +101,8 @@ fun SessionsSectionHeader(
     onToggleSearch: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     modifier: Modifier = Modifier,
+    viewMode: String = AppSettings.AGENTS_VIEW_LIST,
+    onToggleViewMode: (() -> Unit)? = null,
 ) {
     Column(
         modifier =
@@ -207,6 +214,26 @@ fun SessionsSectionHeader(
                             },
                         modifier = Modifier.size(18.dp),
                     )
+                }
+
+                if (onToggleViewMode != null) {
+                    val isGallery = viewMode == AppSettings.AGENTS_VIEW_GALLERY
+                    IconButton(
+                        onClick = onToggleViewMode,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (isGallery) Icons.AutoMirrored.Filled.ViewList else Icons.Filled.GridView,
+                            contentDescription = if (isGallery) "Vista lista" else "Vista galería 2×2",
+                            tint =
+                                if (isGallery) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
         }
@@ -449,6 +476,7 @@ fun AgentsContent(
     onOpenPrompt: ((String) -> Unit)? = null,
     onOpenArchived: (() -> Unit)? = null,
     selectedAgentId: String? = null,
+    onToggleViewMode: (() -> Unit)? = null,
     listState: LazyListState = rememberLazyListState(),
 ) {
     val isFabExpanded by remember {
@@ -582,6 +610,8 @@ fun AgentsContent(
                         if (!searchActive) searchQuery = ""
                     },
                     onSearchQueryChange = { searchQuery = it },
+                    viewMode = state.viewMode,
+                    onToggleViewMode = onToggleViewMode,
                 )
             }
 
@@ -702,10 +732,11 @@ fun AgentsContent(
                             }
                         }
                         CompositionLocalProvider(LocalCardAnimationClockMs provides cardClockMs) {
+                            val isGalleryMode = state.viewMode == AppSettings.AGENTS_VIEW_GALLERY
                             LazyColumn(
                                 state = listState,
                                 contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(if (isGalleryMode) 12.dp else 6.dp),
                             ) {
                                 filteredGroups.forEach { g ->
                                     if (showGroupHeaders) {
@@ -713,18 +744,54 @@ fun AgentsContent(
                                             MachineHeader(g.machine)
                                         }
                                     }
-                                    items(g.agents, key = { it.agentId }) { a ->
-                                        AgentCard(
-                                            a = a,
-                                            modifier = Modifier.animateItem(),
-                                            canResume = g.machine.hostOnline,
-                                            onClick = { onOpenChat(a.agentId) },
-                                            onResume = { onResume(a, g.machine.name) },
-                                            onForget = { onForget(a.agentId) },
-                                            openPrompt = state.openPromptsByAgent[a.agentId],
-                                            onOpenPrompt = onOpenPrompt,
-                                            selected = a.agentId == selectedAgentId,
-                                        )
+                                    if (isGalleryMode) {
+                                        val rows = g.agents.chunked(2)
+                                        items(
+                                            items = rows,
+                                            key = { row -> "g-${g.machine.machineId}-${row.first().agentId}" },
+                                        ) { rowAgents ->
+                                            Row(
+                                                modifier =
+                                                    Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 14.dp)
+                                                        .animateItem(),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                for (slot in 0 until 2) {
+                                                    val agent = rowAgents.getOrNull(slot)
+                                                    if (agent != null) {
+                                                        AgentGalleryTile(
+                                                            agent = agent,
+                                                            isCurrent = agent.agentId == selectedAgentId,
+                                                            openPrompt = state.openPromptsByAgent[agent.agentId],
+                                                            clockMs = cardClockMs.longValue,
+                                                            reducedMotion = reducedMotion,
+                                                            onClick = { onOpenChat(agent.agentId) },
+                                                            onOpenPrompt = onOpenPrompt,
+                                                            onLongClick = { onForget(agent.agentId) },
+                                                            modifier = Modifier.weight(1f).height(216.dp),
+                                                        )
+                                                    } else {
+                                                        Spacer(modifier = Modifier.weight(1f))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        items(g.agents, key = { it.agentId }) { a ->
+                                            AgentCard(
+                                                a = a,
+                                                modifier = Modifier.animateItem(),
+                                                canResume = g.machine.hostOnline,
+                                                onClick = { onOpenChat(a.agentId) },
+                                                onResume = { onResume(a, g.machine.name) },
+                                                onForget = { onForget(a.agentId) },
+                                                openPrompt = state.openPromptsByAgent[a.agentId],
+                                                onOpenPrompt = onOpenPrompt,
+                                                selected = a.agentId == selectedAgentId,
+                                            )
+                                        }
                                     }
                                 }
                             }

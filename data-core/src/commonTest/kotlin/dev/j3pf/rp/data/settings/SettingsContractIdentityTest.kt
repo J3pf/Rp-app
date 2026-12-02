@@ -27,20 +27,24 @@ class SettingsContractIdentityTest {
                 "selectedContext", "directPush", "requireUnlock", "criticalAlways", "appLock",
                 "flagSecure", "onboardingDone", "batteryAsked", "notifyPrefs", "mutedAgents",
                 "appTheme", "chatFontScale", "chatMessageSpacing", "mesh_selected_machine",
-                "mesh_selected_group", "multitask_grouping",
+                "mesh_selected_group", "multitask_grouping", "agents_view_mode",
             )
         assertEquals(expected, SettingsKeys.ALL_NAMES)
         // The counted list matches the PRIVATE to PUBLIC mapping of the store one-to-one:
         // every name is consumed by a Preferences.Key living in this object (rename of any
         // single string breaks the equality above — C1 mutation probe contract).
-        assertEquals(16, SettingsKeys.ALL_NAMES.size)
+        assertEquals(17, SettingsKeys.ALL_NAMES.size)
     }
 
     @Test
     fun preferenceKeysAreBuiltOnThePinnedNames() {
         // Reinforce the second half of the C1 pin: the Preferences.Key instances were built
         // from THE SAME names that this test asserts as literals (no accidental second copy).
-        assertTrue(SettingsKeys.ALL_NAMES.containsAll(listOf("selectedContext", "mesh_selected_machine", "multitask_grouping")))
-        assertEquals(16, SettingsKeys.ALL_NAMES.toSet().size)
+        assertTrue(
+            SettingsKeys.ALL_NAMES.containsAll(
+                listOf("selectedContext", "mesh_selected_machine", "multitask_grouping", "agents_view_mode"),
+            ),
+        )
+        assertEquals(17, SettingsKeys.ALL_NAMES.toSet().size)
     }
 }

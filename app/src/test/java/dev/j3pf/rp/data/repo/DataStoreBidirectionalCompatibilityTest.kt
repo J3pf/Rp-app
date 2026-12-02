@@ -173,10 +173,21 @@ class DataStoreBidirectionalCompatibilityTest {
         // And the file is the SAME PROTOCOL FORMAT (magic/marker check via size sanity only:
         // protobuf-preferences content is opaque, so this is the C3 no-format-change witness).
         assertTrue(file.length() > 0)
+        val legacyKeys =
+            listOf(
+                "selectedContext", "directPush", "requireUnlock", "criticalAlways", "appLock",
+                "flagSecure", "onboardingDone", "batteryAsked", "notifyPrefs", "mutedAgents",
+                "appTheme", "chatFontScale", "chatMessageSpacing", "mesh_selected_machine",
+                "mesh_selected_group",
+            )
         assertEquals(
-            "New store keys must be byte-identical old-layout keys",
-            listOf("selectedContext", "directPush", "requireUnlock", "criticalAlways", "appLock", "flagSecure", "onboardingDone", "batteryAsked", "notifyPrefs", "mutedAgents", "appTheme", "chatFontScale", "chatMessageSpacing", "mesh_selected_machine", "mesh_selected_group"),
-            SettingsKeys.ALL_NAMES,
+            "New store must preserve all 15 legacy old-layout keys verbatim",
+            legacyKeys,
+            SettingsKeys.ALL_NAMES.take(legacyKeys.size),
+        )
+        assertEquals(
+            listOf("multitask_grouping", "agents_view_mode"),
+            SettingsKeys.ALL_NAMES.drop(legacyKeys.size),
         )
     }
 }

@@ -50,6 +50,8 @@ interface SettingsStore {
 
     suspend fun setMultitaskGrouping(v: String) {}
 
+    suspend fun setAgentsViewMode(v: String) {}
+
     /** Clears EVERY key (logout path, SE-05). */
     suspend fun wipe()
 }

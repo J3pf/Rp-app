@@ -64,6 +64,7 @@ fun AgentsScreen(
         onOpenPrompt = mainVm::openPrompt,
         onOpenArchived = onOpenArchived,
         selectedAgentId = selectedAgentId,
+        onToggleViewMode = vm::toggleViewMode,
     )
 
     lifecycle.forgetAgentId?.let {

@@ -1,8 +1,10 @@
 package dev.j3pf.rp.ui.chat
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,10 +61,8 @@ import dev.j3pf.rp.protocol.Prompt
 import dev.j3pf.rp.ui.agents.inlinePromptBannerText
 import dev.j3pf.rp.ui.agents.resolveAgentCardDisplayMetadata
 import dev.j3pf.rp.ui.theme.LocalReducedMotion
-import dev.j3pf.rp.ui.theme.RpShapes
 import dev.j3pf.rp.ui.theme.rememberIsAppForeground
 import dev.j3pf.rp.ui.theme.rpSemantic
-import dev.j3pf.rp.ui.theme.rpSurfaces
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.sin
@@ -445,7 +445,7 @@ private fun MultitaskGridRow(
         for (slot in 0 until 2) {
             val agent = agents.getOrNull(slot)
             if (agent != null) {
-                MultitaskAgentTile(
+                AgentGalleryTile(
                     agent = agent,
                     isCurrent = agent.agentId == currentAgentId,
                     openPrompt = openPromptsByAgent[agent.agentId],
@@ -462,8 +462,25 @@ private fun MultitaskGridRow(
     }
 }
 
+private val GalleryTerminalBg = Color(0xFF0B0F17)
+private val GalleryTerminalHeaderBg = Color(0xFF111724)
+private val GalleryTerminalText = Color(0xFFD6DCE5)
+private val GalleryTerminalMuted = Color(0xFF7B879B)
+private val GalleryTerminalAccent = Color(0xFF60A5FA)
+
+private fun galleryLauncherAccent(launcher: String?): Color =
+    when (launcher?.lowercase()) {
+        "claude", "claude-code" -> Color(0xFFF97316)
+        "codex" -> Color(0xFFFACC15)
+        "agy" -> Color(0xFFA78BFA)
+        "gemini" -> Color(0xFF38BDF8)
+        "opencode" -> Color(0xFF34D399)
+        else -> Color(0xFF60A5FA)
+    }
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MultitaskAgentTile(
+fun AgentGalleryTile(
     agent: AgentSummary,
     isCurrent: Boolean,
     openPrompt: Prompt?,
@@ -472,26 +489,26 @@ private fun MultitaskAgentTile(
     onClick: () -> Unit,
     onOpenPrompt: ((String) -> Unit)?,
     modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val semantic = MaterialTheme.colorScheme.rpSemantic
-    val surfaces = MaterialTheme.colorScheme.rpSurfaces
     val isWorking = (agent.status == AgentStatus.WORKING || agent.status == AgentStatus.COMPACTING) && agent.online
     val isWaiting = (agent.openPromptCount > 0 || agent.status == AgentStatus.WAITING_INPUT) && agent.online
     val isDone = agent.status == AgentStatus.DONE && agent.online
 
     val statusColor =
         when {
-            !agent.online -> MaterialTheme.colorScheme.outline
+            !agent.online -> GalleryTerminalMuted
             isWaiting -> semantic.warning
             isWorking -> semantic.working
             agent.status == AgentStatus.ERROR -> semantic.danger
             isDone -> semantic.success
-            else -> MaterialTheme.colorScheme.outline
+            else -> GalleryTerminalMuted
         }
 
     val pulseAlpha =
         if (reducedMotion || (!isWorking && !isWaiting && !isDone)) {
-            if (isCurrent) 0.90f else 0.30f
+            if (isCurrent) 0.92f else 0.35f
         } else {
             val periodMs = if (isDone) 3600.0 else 1800.0
             val wave = (0.5 + 0.5 * sin(2.0 * PI * (clockMs % periodMs.toLong()) / periodMs)).toFloat()
@@ -500,32 +517,103 @@ private fun MultitaskAgentTile(
 
     val borderColor =
         when {
+            isCurrent -> Color.White.copy(alpha = 0.88f)
             isWaiting || isWorking || isDone -> statusColor.copy(alpha = pulseAlpha)
-            isCurrent -> MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
             else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
         }
     val borderWidth = if (isCurrent || isWaiting || isWorking) 1.5.dp else 1.dp
     val meta = remember(agent) { resolveAgentCardDisplayMetadata(agent) }
+    val launcherLabel = agent.launcher?.takeIf { it.isNotBlank() } ?: "pi"
+    val launcherAccent = galleryLauncherAccent(launcherLabel)
 
-    Surface(
-        onClick = onClick,
+    Column(
         modifier = modifier,
-        shape = RpShapes.large,
-        color = surfaces.elevatedDeck,
-        border = BorderStroke(borderWidth, borderColor),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Column(
-            modifier = Modifier.fillMaxSize().padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+        // Rex-inspired dark mini-terminal preview window
+        Surface(
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .combinedClickable(
+                        onClick = onClick,
+                        onLongClick = onLongClick,
+                    ),
+            shape = RoundedCornerShape(16.dp),
+            color = GalleryTerminalBg,
+            border = BorderStroke(borderWidth, borderColor),
         ) {
-            // Mini live preview surface
-            Surface(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                shape = RpShapes.small,
-                color = surfaces.insetBlock,
-            ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Mini terminal top bar: status dot + branch/status + port/context telemetry
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .background(GalleryTerminalHeaderBg)
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(statusColor),
+                    )
+                    val headerText =
+                        when {
+                            !agent.redacted && !agent.gitBranch.isNullOrBlank() -> agent.gitBranch!!
+                            !agent.online -> "offline"
+                            isWaiting -> "esperando"
+                            isWorking -> "working"
+                            isDone -> "listo"
+                            else -> "idle"
+                        }
+                    Text(
+                        text = headerText,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.sp,
+                        color = GalleryTerminalMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    val firstPort = if (!agent.redacted && agent.online) agent.devPorts.firstOrNull() else null
+                    val ctxPct = agent.contextPercent
+                    if (firstPort != null) {
+                        Text(
+                            text = ":${firstPort.port}",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = GalleryTerminalAccent,
+                            maxLines = 1,
+                        )
+                    } else if (ctxPct != null && ctxPct > 0) {
+                        Text(
+                            text = "$ctxPct%",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 9.sp,
+                            color = GalleryTerminalMuted,
+                            maxLines = 1,
+                        )
+                    }
+                }
+
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(Color.White.copy(alpha = 0.06f)),
+                )
+
+                // Mini terminal body
                 Column(
-                    modifier = Modifier.fillMaxSize().padding(8.dp),
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 7.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     if (openPrompt != null) {
@@ -537,7 +625,7 @@ private fun MultitaskAgentTile(
                             }
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = promptTint.copy(alpha = 0.16f),
+                            color = promptTint.copy(alpha = 0.18f),
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
@@ -563,14 +651,14 @@ private fun MultitaskAgentTile(
                             ) {
                                 Text(
                                     text = "⚠",
-                                    fontSize = 10.sp,
+                                    fontSize = 9.5.sp,
                                     color = promptTint,
                                     fontWeight = FontWeight.Bold,
                                 )
                                 Text(
                                     text = inlinePromptBannerText(openPrompt, agent.redacted),
-                                    fontSize = 10.sp,
-                                    lineHeight = 13.sp,
+                                    fontSize = 9.5.sp,
+                                    lineHeight = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = promptTint,
                                     maxLines = 2,
@@ -584,11 +672,12 @@ private fun MultitaskAgentTile(
                     if (!activeTask.isNullOrBlank()) {
                         Text(
                             text = "▶ $activeTask",
-                            fontSize = 10.sp,
-                            lineHeight = 13.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 9.5.sp,
+                            lineHeight = 12.5.sp,
                             fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
+                            color = GalleryTerminalAccent,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -604,91 +693,92 @@ private fun MultitaskAgentTile(
                     Text(
                         text = previewText,
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        lineHeight = 13.sp,
+                        fontSize = 9.5.sp,
+                        lineHeight = 12.5.sp,
                         color =
                             if (agent.redacted || agent.lastMessagePreview.isNullOrBlank()) {
-                                MaterialTheme.colorScheme.outline
+                                GalleryTerminalMuted
                             } else {
-                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f)
+                                GalleryTerminalText
                             },
-                        maxLines = if (openPrompt != null) 4 else 7,
+                        maxLines = if (openPrompt != null) 5 else 8,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
+        }
 
-            // Footer: status dot + title + folder/launcher
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+        // Compact footer below the dark preview window (Rex style)
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 2.dp)
+                    .clickable(onClick = onClick),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                modifier =
+                    Modifier
+                        .size(20.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(launcherAccent.copy(alpha = 0.2f)),
+                contentAlignment = Alignment.Center,
             ) {
+                Text(
+                    text = launcherLabel.take(2).uppercase(),
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = launcherAccent,
+                    maxLines = 1,
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = meta.displayTopic,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "~/${folderNameOf(agent)}",
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (isCurrent) {
                 Box(
                     modifier =
                         Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(statusColor),
-                )
-                Column(modifier = Modifier.weight(1f)) {
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
+                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                ) {
                     Text(
-                        text = meta.displayTopic,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        text = "Actual",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(
-                            text = agent.launcher ?: "pi",
-                            fontSize = 10.sp,
-                            color = statusColor,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                        )
-                        Text(
-                            text = "· ${folderNameOf(agent)}",
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
                 }
-                if (isCurrent) {
-                    Box(
-                        modifier =
-                            Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
-                                .padding(horizontal = 5.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            text = "Actual",
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                } else if (agent.openPromptCount > 0) {
-                    Box(
-                        modifier =
-                            Modifier
-                                .clip(CircleShape)
-                                .background(semantic.warning)
-                                .padding(horizontal = 5.dp, vertical = 1.dp),
-                    ) {
-                        Text(
-                            text = "${agent.openPromptCount}",
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.Black,
-                        )
-                    }
+            } else if (agent.openPromptCount > 0) {
+                Box(
+                    modifier =
+                        Modifier
+                            .clip(CircleShape)
+                            .background(semantic.warning)
+                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                ) {
+                    Text(
+                        text = "${agent.openPromptCount}",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.Black,
+                    )
                 }
             }
         }

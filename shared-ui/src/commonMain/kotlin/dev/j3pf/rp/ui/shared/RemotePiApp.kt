@@ -646,6 +646,7 @@ private fun SharedTabBody(
                 onOpenPrompt = appController::openPromptSheet,
                 onOpenArchived = { appController.navigateTo(ArchivedAgentsRoute) },
                 selectedAgentId = selectedAgentId,
+                onToggleViewMode = appController::toggleAgentsViewMode,
             )
         }
 

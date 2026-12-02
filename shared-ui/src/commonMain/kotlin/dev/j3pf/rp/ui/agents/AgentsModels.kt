@@ -80,6 +80,7 @@ data class AgentsUiState(
     val canSpawn: Boolean = false,
     val refreshing: Boolean = false,
     val openPromptsByAgent: Map<String, Prompt> = emptyMap(),
+    val viewMode: String = AppSettings.AGENTS_VIEW_LIST,
 )
 
 private fun promptUrgencyRank(p: Prompt): Int =

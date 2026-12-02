@@ -48,6 +48,7 @@ object SettingsKeys {
     const val K_MESH_SELECTED_MACHINE = "mesh_selected_machine"
     const val K_MESH_SELECTED_GROUP = "mesh_selected_group"
     const val K_MULTITASK_GROUPING = "multitask_grouping"
+    const val K_AGENTS_VIEW_MODE = "agents_view_mode"
 
     val ALL_NAMES =
         listOf(
@@ -67,6 +68,7 @@ object SettingsKeys {
             K_MESH_SELECTED_MACHINE,
             K_MESH_SELECTED_GROUP,
             K_MULTITASK_GROUPING,
+            K_AGENTS_VIEW_MODE,
         )
 
     val SELECTED = stringPreferencesKey(K_SELECTED_CONTEXT)
@@ -85,6 +87,7 @@ object SettingsKeys {
     val MESH_SELECTED_MACHINE = stringPreferencesKey(K_MESH_SELECTED_MACHINE)
     val MESH_SELECTED_GROUP = stringPreferencesKey(K_MESH_SELECTED_GROUP)
     val MULTITASK_GROUPING = stringPreferencesKey(K_MULTITASK_GROUPING)
+    val AGENTS_VIEW_MODE = stringPreferencesKey(K_AGENTS_VIEW_MODE)
 }
 
 class DataStoreSettingsStore(
@@ -115,6 +118,7 @@ class DataStoreSettingsStore(
                     selectedMeshMachine = p[SettingsKeys.MESH_SELECTED_MACHINE],
                     selectedMeshGroup = p[SettingsKeys.MESH_SELECTED_GROUP],
                     multitaskGrouping = p[SettingsKeys.MULTITASK_GROUPING] ?: AppSettings.MULTITASK_STATUS,
+                    agentsViewMode = p[SettingsKeys.AGENTS_VIEW_MODE] ?: AppSettings.AGENTS_VIEW_LIST,
                 )
             }
 
@@ -141,6 +145,8 @@ class DataStoreSettingsStore(
     override suspend fun setChatMessageSpacing(v: String) = edit { it[SettingsKeys.CHAT_MESSAGE_SPACING] = v }
 
     override suspend fun setMultitaskGrouping(v: String) = edit { it[SettingsKeys.MULTITASK_GROUPING] = v }
+
+    override suspend fun setAgentsViewMode(v: String) = edit { it[SettingsKeys.AGENTS_VIEW_MODE] = v }
 
     override suspend fun setMeshSelectedMachine(machineId: String?) =
         edit {

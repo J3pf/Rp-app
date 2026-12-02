@@ -579,7 +579,7 @@ class SharedAppController(
 
     val agentsUiState: Flow<AgentsUiState> =
         combine(_machines, _agents, _openPrompts, _settings, refreshingAgents) { machines, agents, prompts, cfg, refreshing ->
-            buildAgentsUiState(machines, agents, cfg.selectedContext, refreshing, prompts)
+            buildAgentsUiState(machines, agents, cfg.selectedContext, refreshing, prompts, cfg.agentsViewMode)
         }
 
     val pendingUiState: Flow<PendingUiState> =
@@ -2381,6 +2381,16 @@ class SharedAppController(
         scope.launch { settingsStore.setMultitaskGrouping(mode) }
     }
 
+    fun toggleAgentsViewMode() {
+        val next =
+            if (_settings.value.agentsViewMode == AppSettings.AGENTS_VIEW_GALLERY) {
+                AppSettings.AGENTS_VIEW_LIST
+            } else {
+                AppSettings.AGENTS_VIEW_GALLERY
+            }
+        scope.launch { settingsStore.setAgentsViewMode(next) }
+    }
+
     fun setRequireUnlock(enabled: Boolean) {
         scope.launch { settingsStore.setRequireUnlock(enabled) }
     }
@@ -2420,6 +2430,7 @@ class SharedAppController(
             selectedContext: String,
             refreshing: Boolean = false,
             openPrompts: List<Prompt> = emptyList(),
+            viewMode: String = AppSettings.AGENTS_VIEW_LIST,
         ): AgentsUiState {
             val visibleMachines =
                 if (selectedContext == AppSettings.ALL) {
@@ -2463,6 +2474,7 @@ class SharedAppController(
                 canSpawn = visibleMachines.any { it.hostOnline },
                 refreshing = refreshing,
                 openPromptsByAgent = indexOpenPromptsByAgent(openPrompts),
+                viewMode = viewMode,
             )
         }
 

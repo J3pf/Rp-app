@@ -116,6 +116,7 @@ class AgentsViewModel
                     canSpawn = visibleMachines.any { it.hostOnline },
                     refreshing = refreshing,
                     openPromptsByAgent = indexOpenPromptsByAgent(prompts),
+                    viewMode = st.agentsViewMode,
                 )
             }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AgentsUiState())
 
@@ -132,6 +133,16 @@ class AgentsViewModel
 
         fun select(ctx: String) {
             viewModelScope.launch { settings.setSelectedContext(ctx) }
+        }
+
+        fun toggleViewMode() {
+            val next =
+                if (state.value.viewMode == AppSettings.AGENTS_VIEW_GALLERY) {
+                    AppSettings.AGENTS_VIEW_LIST
+                } else {
+                    AppSettings.AGENTS_VIEW_GALLERY
+                }
+            viewModelScope.launch { settings.setAgentsViewMode(next) }
         }
 
         fun forget(agentId: String) {

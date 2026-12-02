@@ -82,6 +82,7 @@ class AgentsModelsTest {
         assertFalse(defaultState.isLoading)
         assertFalse(defaultState.canSpawn)
         assertFalse(defaultState.refreshing)
+        assertEquals("list", defaultState.viewMode)
     }
 
     @Test
