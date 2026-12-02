@@ -154,7 +154,7 @@ fun SettingsContent(
     onSelectFontScale: (Float) -> Unit = {},
     onSelectMessageSpacing: (String) -> Unit = {},
     onSelectMultitaskGrouping: (String) -> Unit = {},
-    versionName: String = "0.9.7",
+    versionName: String = "0.10.0",
 ) {
     var confirmLogout by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }

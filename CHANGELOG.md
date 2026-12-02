@@ -3,6 +3,23 @@
 All notable changes to **Rp-app** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0] - 2026-12-02
+
+### Added
+- **Superlogical Rex Backend Support**: Added `rex` backend protocol models, fixtures, selector chip in `NewAgentSheet`, neutral close copy, and per-multiplexer stale agent pruning on `welcome`.
+- **Persisted List ↔ Gallery 2×2 Agents View & Multitask Switcher**:
+  - Added a persisted `agents_view_mode` toggle between List and a 2×2 Rex-style dark mini-terminal Gallery (`AgentGalleryTile`) with inline Markdown preview formatting, project-first footers with launcher glyphs, slower silky neon orbits (`4.2s`), slimmer `AgentsControlDeck`, compact Gallery FAB, and collapsible `QuotaDynamicIsland`.
+  - Added an in-chat 2×2 `MultitaskSwitcherOverlay` with persisted grouping preference (`multitask_grouping`) and inline open prompt alerts on `AgentCard` that jump directly to `PromptSheet`.
+- **Chat & Agents Search Highlighting & Navigation**:
+  - Full-thread chat search now highlights matching text in amber/yellow (`LocalSearchHighlight`), displays a live `1/N` match counter, and provides `↑`/`↓` previous/next navigation with auto-scroll; Agents search highlights matches across both List and Gallery cards.
+- **Quick `/term` Key Bar**: Added a collapsible quick terminal key bar in `ChatComposer` for external terminal agents.
+- **Adaptive Tablet & Foldable Master-Detail Layout**: Added split-pane master-detail navigation and `NavigationRail` for wide viewports with synchronized selection cleanup on agent forget and session switches.
+- **Live Dev Server Ports (`devPorts`)**: Displays active dev server port chips in chat with quick copy and open actions.
+- **PC-to-Mobile File Export (`host.file_export`)**: Added file export and download actions in `DiffSheet` and `ChatTopBar`, KMP binary blob download (`RelayHttpClient.downloadBlob` via OkHttp and `NSURLSession`), off-main zero-copy SHA-256 integrity verification, and gating on redacted, offline, and read-only agents.
+
+### Fixed
+- **Split-Pane & Navigation Safety**: Cleared stale split-pane selections when forgetting agents from both split and compact `AgentsScreen`, when switching paired sessions, and guarded blank launchers on `supportsQuickTerminalBar`.
+
 ## [0.9.7] - 2026-11-26
 
 ### Fixed
