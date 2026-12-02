@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.preferredFrameRate
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,6 +65,7 @@ import dev.j3pf.rp.ui.theme.RpShapes
 import dev.j3pf.rp.ui.theme.rpSemantic
 import dev.j3pf.rp.ui.theme.rpSurfaces
 import dev.j3pf.rp.ui.util.agentTitle
+import dev.j3pf.rp.ui.util.formatInlinePreviewMarkdown
 import dev.j3pf.rp.ui.util.lastSegment
 import dev.j3pf.rp.ui.util.relativeTime
 import kotlin.math.PI
@@ -75,10 +77,10 @@ internal const val DONE_CARD_FRAME_MS = 66L
 internal const val ACTIVE_CARD_PREFERRED_FPS = 30f
 internal const val DONE_CARD_PREFERRED_FPS = 24f
 
-private const val WORKING_ORBIT_PERIOD_MS = 2_000L
-private const val WORKING_PULSE_PERIOD_MS = 1_800L
-private const val WAITING_PULSE_PERIOD_MS = 1_700L
-private const val DONE_BREATH_PERIOD_MS = 3_600L
+internal const val WORKING_ORBIT_PERIOD_MS = 4_200L
+internal const val WORKING_PULSE_PERIOD_MS = 3_400L
+internal const val WAITING_PULSE_PERIOD_MS = 2_400L
+internal const val DONE_BREATH_PERIOD_MS = 5_200L
 
 private val StaticZeroCardClock: State<Long> =
     object : State<Long> {
@@ -461,7 +463,7 @@ fun AgentCard(
                                     .background(statusColor),
                         )
                         Text(
-                            text = if (a.status == AgentStatus.COMPACTING) "compactando" else "⚡ activo ahora",
+                            text = if (a.status == AgentStatus.COMPACTING) "compactando" else "activo ahora",
                             style = MaterialTheme.typography.labelSmall,
                             color = statusColor,
                             fontWeight = FontWeight.Bold,
@@ -624,9 +626,9 @@ fun AgentCard(
                         }
                     val ctxLabel =
                         when {
-                            ctxPct != null && ctxTokens != null -> "🧠 $ctxPct% · ${formatCompactTokens(ctxTokens)}"
-                            ctxPct != null -> "🧠 $ctxPct%"
-                            else -> "🧠 ${formatCompactTokens(ctxTokens!!)}"
+                            ctxPct != null && ctxTokens != null -> "$ctxPct% · ${formatCompactTokens(ctxTokens)}"
+                            ctxPct != null -> "$ctxPct%"
+                            else -> formatCompactTokens(ctxTokens!!)
                         }
                     TagChip(
                         text = ctxLabel,
@@ -754,13 +756,29 @@ fun AgentCard(
                                     )
                                 },
                     ) {
+                        val onSurfaceColor = MaterialTheme.colorScheme.onSurface
+                        val primaryColor = MaterialTheme.colorScheme.primary
+                        val codeBg = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                        val formattedPreview =
+                            remember(preview, a.redacted, onSurfaceColor, primaryColor, codeBg) {
+                                if (a.redacted) {
+                                    AnnotatedString(preview)
+                                } else {
+                                    formatInlinePreviewMarkdown(
+                                        raw = preview,
+                                        boldColor = onSurfaceColor,
+                                        codeColor = primaryColor,
+                                        codeBgColor = codeBg,
+                                    )
+                                }
+                            }
                         Text(
-                            text = preview,
+                            text = formattedPreview,
                             modifier = Modifier.padding(PaddingValues(start = 13.dp, end = 12.dp, top = 6.dp, bottom = 6.dp)),
                             style = MaterialTheme.typography.bodySmall,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            color = if (a.redacted) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface,
+                            color = if (a.redacted) MaterialTheme.colorScheme.outline else onSurfaceColor.copy(alpha = 0.90f),
                         )
                     }
                 }

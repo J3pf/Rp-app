@@ -45,9 +45,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,13 +64,17 @@ import androidx.compose.ui.window.DialogProperties
 import dev.j3pf.rp.protocol.AgentStatus
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.Prompt
+import dev.j3pf.rp.ui.agents.WORKING_ORBIT_PERIOD_MS
+import dev.j3pf.rp.ui.agents.cardOrbitPhase
 import dev.j3pf.rp.ui.agents.inlinePromptBannerText
 import dev.j3pf.rp.ui.agents.resolveAgentCardDisplayMetadata
 import dev.j3pf.rp.ui.theme.LocalReducedMotion
 import dev.j3pf.rp.ui.theme.rememberIsAppForeground
 import dev.j3pf.rp.ui.theme.rpSemantic
+import dev.j3pf.rp.ui.util.formatInlinePreviewMarkdown
 import kotlinx.coroutines.delay
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.sin
 
 @Composable
@@ -467,6 +477,8 @@ private val GalleryTerminalHeaderBg = Color(0xFF111724)
 private val GalleryTerminalText = Color(0xFFD6DCE5)
 private val GalleryTerminalMuted = Color(0xFF7B879B)
 private val GalleryTerminalAccent = Color(0xFF60A5FA)
+private val GalleryTerminalCode = Color(0xFF93C5FD)
+private val GalleryTerminalCodeBg = Color(0xFF1E293B)
 
 private fun galleryLauncherAccent(launcher: String?): Color =
     when (launcher?.lowercase()) {
@@ -477,6 +489,31 @@ private fun galleryLauncherAccent(launcher: String?): Color =
         "opencode" -> Color(0xFF34D399)
         else -> Color(0xFF60A5FA)
     }
+
+internal fun galleryLauncherGlyph(launcher: String?): String =
+    when (launcher?.lowercase()) {
+        "agy" -> "✦"
+        "pi", "gentle-shell" -> "π"
+        "claude", "claude-code" -> "✳"
+        "codex" -> "⌘"
+        "gemini" -> "✧"
+        "opencode" -> ">_"
+        else -> launcher?.take(2)?.uppercase()?.ifBlank { "π" } ?: "π"
+    }
+
+internal fun stripRedundantLauncherSuffix(
+    topic: String,
+    launcher: String?,
+): String {
+    val cleanLauncher = launcher?.trim().orEmpty()
+    if (cleanLauncher.isEmpty()) return topic
+    val suffix = " ($cleanLauncher)"
+    return if (topic.endsWith(suffix, ignoreCase = true) && topic.length > suffix.length) {
+        topic.dropLast(suffix.length).trim()
+    } else {
+        topic
+    }
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -510,11 +547,17 @@ fun AgentGalleryTile(
         if (reducedMotion || (!isWorking && !isWaiting && !isDone)) {
             if (isCurrent) 0.92f else 0.35f
         } else {
-            val periodMs = if (isDone) 3600.0 else 1800.0
+            val periodMs =
+                when {
+                    isDone -> 5200.0
+                    isWaiting -> 2400.0
+                    else -> 3400.0
+                }
             val wave = (0.5 + 0.5 * sin(2.0 * PI * (clockMs % periodMs.toLong()) / periodMs)).toFloat()
             0.35f + 0.55f * wave
         }
 
+    val useNeonOrbit = isWorking && !reducedMotion && !isCurrent
     val borderColor =
         when {
             isCurrent -> Color.White.copy(alpha = 0.88f)
@@ -522,9 +565,96 @@ fun AgentGalleryTile(
             else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
         }
     val borderWidth = if (isCurrent || isWaiting || isWorking) 1.5.dp else 1.dp
+    val neonOrbitModifier =
+        if (useNeonOrbit) {
+            Modifier.drawWithCache {
+                val radius = maxOf(size.width, size.height) * 0.62f
+                val corner = CornerRadius(16.dp.toPx(), 16.dp.toPx())
+                val glowStroke = Stroke(width = 3.5.dp.toPx())
+                val coreStroke = Stroke(width = 1.6.dp.toPx())
+                val glowBrush =
+                    Brush.radialGradient(
+                        colors =
+                            listOf(
+                                Color(0xFF00E5FF).copy(alpha = 0.40f),
+                                Color(0xFF7C4DFF).copy(alpha = 0.22f),
+                                Color.Transparent,
+                            ),
+                        center = Offset.Zero,
+                        radius = radius * 1.1f,
+                    )
+                val coreBrush =
+                    Brush.radialGradient(
+                        colors =
+                            listOf(
+                                Color(0xFFFFFFFF),
+                                Color(0xFF00E5FF),
+                                Color(0xFF818CF8),
+                                Color(0xFF00B0FF).copy(alpha = 0.18f),
+                            ),
+                        center = Offset.Zero,
+                        radius = radius,
+                    )
+                onDrawWithContent {
+                    drawContent()
+                    val orbit = cardOrbitPhase(clockMs, WORKING_ORBIT_PERIOD_MS)
+                    val angle = orbit * 2.0 * PI
+                    val cx = size.width * 0.5f + cos(angle).toFloat() * size.width * 0.55f
+                    val cy = size.height * 0.5f + sin(angle).toFloat() * size.height * 0.55f
+                    drawRoundRect(
+                        color = statusColor.copy(alpha = 0.26f),
+                        cornerRadius = corner,
+                        style = Stroke(width = 1.dp.toPx()),
+                    )
+                    translate(left = cx, top = cy) {
+                        drawRoundRect(
+                            brush = glowBrush,
+                            topLeft = Offset(-cx, -cy),
+                            size = size,
+                            cornerRadius = corner,
+                            style = glowStroke,
+                        )
+                        drawRoundRect(
+                            brush = coreBrush,
+                            topLeft = Offset(-cx, -cy),
+                            size = size,
+                            cornerRadius = corner,
+                            style = coreStroke,
+                        )
+                    }
+                }
+            }
+        } else {
+            Modifier
+        }
+
     val meta = remember(agent) { resolveAgentCardDisplayMetadata(agent) }
     val launcherLabel = agent.launcher?.takeIf { it.isNotBlank() } ?: "pi"
     val launcherAccent = galleryLauncherAccent(launcherLabel)
+    val launcherGlyph = galleryLauncherGlyph(launcherLabel)
+    val projectTitle =
+        if (agent.redacted) {
+            "Sesión oculta"
+        } else {
+            meta.folder?.takeIf { it.isNotBlank() } ?: stripRedundantLauncherSuffix(meta.displayTopic, agent.launcher)
+        }
+    val cleanTopic = stripRedundantLauncherSuffix(meta.displayTopic, agent.launcher)
+    val secondarySubtitle =
+        when {
+            agent.redacted -> "contenido oculto"
+            !cleanTopic.equals(projectTitle, ignoreCase = true) -> cleanTopic
+            !agent.gitBranch.isNullOrBlank() -> "⎇ ${agent.gitBranch}"
+            !agent.online -> "desconectado"
+            else -> launcherLabel
+        }
+    val modelShort =
+        if (agent.redacted) {
+            null
+        } else {
+            agent.model?.label?.takeIf {
+                it.isNotBlank() && it != "default" && it != "antigravity" && it != agent.launcher
+            }
+        }
 
     Column(
         modifier = modifier,
@@ -537,13 +667,14 @@ fun AgentGalleryTile(
                     .weight(1f)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
+                    .then(neonOrbitModifier)
                     .combinedClickable(
                         onClick = onClick,
                         onLongClick = onLongClick,
                     ),
             shape = RoundedCornerShape(16.dp),
             color = GalleryTerminalBg,
-            border = BorderStroke(borderWidth, borderColor),
+            border = if (useNeonOrbit) null else BorderStroke(borderWidth, borderColor),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 // Mini terminal top bar: status dot + branch/status + port/context telemetry
@@ -613,8 +744,8 @@ fun AgentGalleryTile(
 
                 // Mini terminal body
                 Column(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 7.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     if (openPrompt != null) {
                         val promptTint =
@@ -690,8 +821,21 @@ fun AgentGalleryTile(
                             isWorking -> "Procesando..."
                             else -> "Listo para instrucciones"
                         }
+                    val formattedPreview =
+                        remember(previewText, agent.redacted) {
+                            if (agent.redacted || agent.lastMessagePreview.isNullOrBlank()) {
+                                AnnotatedString(previewText)
+                            } else {
+                                formatInlinePreviewMarkdown(
+                                    raw = previewText,
+                                    boldColor = Color.White,
+                                    codeColor = GalleryTerminalCode,
+                                    codeBgColor = GalleryTerminalCodeBg,
+                                )
+                            }
+                        }
                     Text(
-                        text = previewText,
+                        text = formattedPreview,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 9.5.sp,
                         lineHeight = 12.5.sp,
@@ -701,14 +845,27 @@ fun AgentGalleryTile(
                             } else {
                                 GalleryTerminalText
                             },
-                        maxLines = if (openPrompt != null) 5 else 8,
+                        maxLines = if (openPrompt != null) 4 else 6,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
+
+                if (!modelShort.isNullOrBlank()) {
+                    Text(
+                        text = modelShort,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 8.5.sp,
+                        color = GalleryTerminalMuted.copy(alpha = 0.72f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 5.dp),
                     )
                 }
             }
         }
 
-        // Compact footer below the dark preview window (Rex style)
+        // Compact footer below the dark preview window (Rex style: project-first)
         Row(
             modifier =
                 Modifier
@@ -721,14 +878,14 @@ fun AgentGalleryTile(
             Box(
                 modifier =
                     Modifier
-                        .size(20.dp)
+                        .size(22.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(launcherAccent.copy(alpha = 0.2f)),
+                        .background(launcherAccent.copy(alpha = 0.20f)),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = launcherLabel.take(2).uppercase(),
-                    fontSize = 8.sp,
+                    text = launcherGlyph,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = launcherAccent,
                     maxLines = 1,
@@ -736,14 +893,14 @@ fun AgentGalleryTile(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = meta.displayTopic,
+                    text = projectTitle,
                     style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "~/${folderNameOf(agent)}",
+                    text = secondarySubtitle,
                     fontSize = 10.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

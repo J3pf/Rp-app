@@ -1,5 +1,10 @@
 package dev.j3pf.rp.ui.agents
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -344,7 +349,7 @@ private fun AgentsControlDeck(
         }
     val surfaces = MaterialTheme.colorScheme.rpSurfaces
 
-    Box(modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+    Box(modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)) {
         SurfaceCard(
             onClick = { expanded = true },
             modifier = Modifier.fillMaxWidth(),
@@ -354,31 +359,31 @@ private fun AgentsControlDeck(
             border = BorderStroke(1.dp, heroState.selectedColor.copy(alpha = 0.36f)),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
             ) {
                 Surface(
                     shape = RpShapes.small,
                     color = heroState.selectedColor.copy(alpha = 0.16f),
                     border = BorderStroke(1.dp, heroState.selectedColor.copy(alpha = 0.35f)),
-                    modifier = Modifier.size(34.dp),
+                    modifier = Modifier.size(28.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Filled.Computer,
                             contentDescription = null,
                             tint = heroState.selectedColor,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                 }
 
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             text = heroState.selectedTitle,
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -393,14 +398,14 @@ private fun AgentsControlDeck(
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
                                 )
                             }
                         }
                     }
                     Text(
                         text = heroState.selectedSubtitle,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -413,7 +418,7 @@ private fun AgentsControlDeck(
                     border = BorderStroke(1.dp, surfaces.hairline),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
@@ -429,7 +434,7 @@ private fun AgentsControlDeck(
                             imageVector = Icons.Filled.ArrowDropDown,
                             contentDescription = "Desplegar máquinas",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                 }
@@ -439,7 +444,7 @@ private fun AgentsControlDeck(
 
             AgentsHeroStatsRow(
                 agents = agents,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
             )
         }
 
@@ -529,9 +534,10 @@ fun AgentsContent(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         floatingActionButton = {
             if (state.groups.isNotEmpty() || !state.canSpawn) {
+                val isGalleryMode = state.viewMode == AppSettings.AGENTS_VIEW_GALLERY
                 ExtendedFloatingActionButton(
                     onClick = onNewAgent,
-                    expanded = isFabExpanded,
+                    expanded = isFabExpanded && !isGalleryMode,
                     shape = RpShapes.pill,
                     icon = { Icon(Icons.Filled.Add, contentDescription = "Nuevo agente") },
                     text = { Text("Nuevo agente", fontWeight = FontWeight.Bold) },
@@ -552,7 +558,7 @@ fun AgentsContent(
             ConnectionBanner(conn)
 
             AppHeader(
-                greeting = "¿Qué está ejecutando Pi?",
+                greeting = "",
                 title = "Tus Agentes",
                 trailing =
                     if (onOpenArchived != null) {
@@ -732,65 +738,72 @@ fun AgentsContent(
                             }
                         }
                         CompositionLocalProvider(LocalCardAnimationClockMs provides cardClockMs) {
-                            val isGalleryMode = state.viewMode == AppSettings.AGENTS_VIEW_GALLERY
-                            LazyColumn(
-                                state = listState,
-                                contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp),
-                                verticalArrangement = Arrangement.spacedBy(if (isGalleryMode) 12.dp else 6.dp),
-                            ) {
-                                filteredGroups.forEach { g ->
-                                    if (showGroupHeaders) {
-                                        stickyHeader(key = "h-${g.machine.machineId}") {
-                                            MachineHeader(g.machine)
+                            AnimatedContent(
+                                targetState = state.viewMode == AppSettings.AGENTS_VIEW_GALLERY,
+                                transitionSpec = {
+                                    fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(140))
+                                },
+                                label = "agentsViewModeTransition",
+                            ) { isGalleryMode ->
+                                LazyColumn(
+                                    state = listState,
+                                    contentPadding = PaddingValues(top = 4.dp, bottom = 104.dp),
+                                    verticalArrangement = Arrangement.spacedBy(if (isGalleryMode) 12.dp else 6.dp),
+                                ) {
+                                    filteredGroups.forEach { g ->
+                                        if (showGroupHeaders) {
+                                            stickyHeader(key = "h-${g.machine.machineId}") {
+                                                MachineHeader(g.machine)
+                                            }
                                         }
-                                    }
-                                    if (isGalleryMode) {
-                                        val rows = g.agents.chunked(2)
-                                        items(
-                                            items = rows,
-                                            key = { row -> "g-${g.machine.machineId}-${row.first().agentId}" },
-                                        ) { rowAgents ->
-                                            Row(
-                                                modifier =
-                                                    Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(horizontal = 14.dp)
-                                                        .animateItem(),
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                            ) {
-                                                for (slot in 0 until 2) {
-                                                    val agent = rowAgents.getOrNull(slot)
-                                                    if (agent != null) {
-                                                        AgentGalleryTile(
-                                                            agent = agent,
-                                                            isCurrent = agent.agentId == selectedAgentId,
-                                                            openPrompt = state.openPromptsByAgent[agent.agentId],
-                                                            clockMs = cardClockMs.longValue,
-                                                            reducedMotion = reducedMotion,
-                                                            onClick = { onOpenChat(agent.agentId) },
-                                                            onOpenPrompt = onOpenPrompt,
-                                                            onLongClick = { onForget(agent.agentId) },
-                                                            modifier = Modifier.weight(1f).height(216.dp),
-                                                        )
-                                                    } else {
-                                                        Spacer(modifier = Modifier.weight(1f))
+                                        if (isGalleryMode) {
+                                            val rows = g.agents.chunked(2)
+                                            items(
+                                                items = rows,
+                                                key = { row -> "g-${g.machine.machineId}-${row.first().agentId}" },
+                                            ) { rowAgents ->
+                                                Row(
+                                                    modifier =
+                                                        Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(horizontal = 14.dp)
+                                                            .animateItem(),
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                ) {
+                                                    for (slot in 0 until 2) {
+                                                        val agent = rowAgents.getOrNull(slot)
+                                                        if (agent != null) {
+                                                            AgentGalleryTile(
+                                                                agent = agent,
+                                                                isCurrent = agent.agentId == selectedAgentId,
+                                                                openPrompt = state.openPromptsByAgent[agent.agentId],
+                                                                clockMs = cardClockMs.longValue,
+                                                                reducedMotion = reducedMotion,
+                                                                onClick = { onOpenChat(agent.agentId) },
+                                                                onOpenPrompt = onOpenPrompt,
+                                                                onLongClick = { onForget(agent.agentId) },
+                                                                modifier = Modifier.weight(1f).height(186.dp),
+                                                            )
+                                                        } else {
+                                                            Spacer(modifier = Modifier.weight(1f))
+                                                        }
                                                     }
                                                 }
                                             }
-                                        }
-                                    } else {
-                                        items(g.agents, key = { it.agentId }) { a ->
-                                            AgentCard(
-                                                a = a,
-                                                modifier = Modifier.animateItem(),
-                                                canResume = g.machine.hostOnline,
-                                                onClick = { onOpenChat(a.agentId) },
-                                                onResume = { onResume(a, g.machine.name) },
-                                                onForget = { onForget(a.agentId) },
-                                                openPrompt = state.openPromptsByAgent[a.agentId],
-                                                onOpenPrompt = onOpenPrompt,
-                                                selected = a.agentId == selectedAgentId,
-                                            )
+                                        } else {
+                                            items(g.agents, key = { it.agentId }) { a ->
+                                                AgentCard(
+                                                    a = a,
+                                                    modifier = Modifier.animateItem(),
+                                                    canResume = g.machine.hostOnline,
+                                                    onClick = { onOpenChat(a.agentId) },
+                                                    onResume = { onResume(a, g.machine.name) },
+                                                    onForget = { onForget(a.agentId) },
+                                                    openPrompt = state.openPromptsByAgent[a.agentId],
+                                                    onOpenPrompt = onOpenPrompt,
+                                                    selected = a.agentId == selectedAgentId,
+                                                )
+                                            }
                                         }
                                     }
                                 }

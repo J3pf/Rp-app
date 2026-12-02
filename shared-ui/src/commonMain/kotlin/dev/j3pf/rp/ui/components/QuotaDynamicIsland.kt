@@ -35,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +77,7 @@ fun QuotaDynamicIsland(
     val selectedPage = machineIds.indexOf(selectedMachineId).takeIf { it >= 0 } ?: 0
     val pagerState = rememberPagerState(initialPage = selectedPage, pageCount = { machinesWithQuotas.size })
     var selectedQuota by remember { mutableStateOf<SelectedQuota?>(null) }
+    var collapsed by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(machineIds, selectedMachineId) {
         val targetPage = machineIds.indexOf(selectedMachineId)
@@ -85,43 +87,69 @@ fun QuotaDynamicIsland(
     }
 
     Column(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
+        modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        HorizontalPager(
-            state = pagerState,
-            modifier = Modifier.fillMaxWidth(),
-            key = { page -> machineIds[page] },
-            pageSpacing = 8.dp,
-        ) { page ->
-            val (machine, quotas) = machinesWithQuotas[page]
-            QuotaMachinePill(
-                machine = machine,
-                quotas = quotas,
-                modifier = Modifier.fillMaxWidth(),
-                onQuotaClick = { quota -> selectedQuota = SelectedQuota(machine, quota) },
-            )
-        }
-
-        if (machinesWithQuotas.size > 1) {
-            Row(
-                modifier = Modifier.padding(top = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalAlignment = Alignment.CenterVertically,
+        if (collapsed) {
+            val (machine, quotas) = machinesWithQuotas[pagerState.currentPage.coerceIn(0, machinesWithQuotas.lastIndex)]
+            val accentColor = parseColor(machine.color)
+            Surface(
+                onClick = { collapsed = false },
+                shape = RpShapes.pill,
+                color = MaterialTheme.colorScheme.rpSurfaces.elevatedDeck,
+                border = BorderStroke(1.dp, accentColor.copy(alpha = 0.28f)),
             ) {
-                machinesWithQuotas.indices.forEach { page ->
-                    Box(
-                        Modifier
-                            .size(if (pagerState.currentPage == page) 6.dp else 5.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (pagerState.currentPage == page) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant
-                                },
-                            ),
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    ColorDot(accentColor, size = 6)
+                    Text(
+                        text = "Cuotas (${quotas.size}) ▴",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+        } else {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxWidth(),
+                key = { page -> machineIds[page] },
+                pageSpacing = 8.dp,
+            ) { page ->
+                val (machine, quotas) = machinesWithQuotas[page]
+                QuotaMachinePill(
+                    machine = machine,
+                    quotas = quotas,
+                    modifier = Modifier.fillMaxWidth(),
+                    onMachineClick = { collapsed = true },
+                    onQuotaClick = { quota -> selectedQuota = SelectedQuota(machine, quota) },
+                )
+            }
+
+            if (machinesWithQuotas.size > 1) {
+                Row(
+                    modifier = Modifier.padding(top = 3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    machinesWithQuotas.indices.forEach { page ->
+                        Box(
+                            Modifier
+                                .size(if (pagerState.currentPage == page) 6.dp else 5.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (pagerState.currentPage == page) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    },
+                                ),
+                        )
+                    }
                 }
             }
         }
@@ -141,6 +169,7 @@ private fun QuotaMachinePill(
     machine: MachineSummary,
     quotas: List<MachineQuota>,
     modifier: Modifier = Modifier,
+    onMachineClick: () -> Unit = {},
     onQuotaClick: (MachineQuota) -> Unit,
 ) {
     val accentColor = parseColor(machine.color)
@@ -161,11 +190,12 @@ private fun QuotaMachinePill(
                     .fillMaxWidth()
                     .horizontalEdgeFade(scrollState = scrollState, edgeColor = islandSurface, length = 14.dp)
                     .horizontalScroll(scrollState)
-                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Surface(
+                onClick = onMachineClick,
                 shape = RpShapes.pill,
                 color = accentColor.copy(alpha = 0.14f),
                 border = BorderStroke(1.dp, accentColor.copy(alpha = 0.30f)),
