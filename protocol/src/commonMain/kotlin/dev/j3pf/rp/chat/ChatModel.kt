@@ -136,6 +136,10 @@ data class ChatState(
     val contextTokens: Int? = null,
     val contextWindow: Int? = null,
     val contextPercent: Int? = null,
+    /** Paginación de historial hacia atrás (tail-first). */
+    val hasMoreOlder: Boolean = false,
+    val oldestSeq: Long? = null,
+    val oldestEntryIndex: Int? = null,
 ) {
     /** Items + mensaje en streaming, listos para pintar. */
     val display: List<ChatItem> get() = if (streaming != null) items + streaming else items

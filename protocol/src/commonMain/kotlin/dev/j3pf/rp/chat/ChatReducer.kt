@@ -2,6 +2,7 @@ package dev.j3pf.rp.chat
 
 import dev.j3pf.rp.protocol.AgentEvent
 import dev.j3pf.rp.protocol.AgentHistory
+import dev.j3pf.rp.protocol.AgentHistoryPage
 import dev.j3pf.rp.protocol.AttachmentRef
 import dev.j3pf.rp.protocol.Delivery
 import dev.j3pf.rp.protocol.DeliveryMethod
@@ -247,9 +248,26 @@ object ChatReducer {
     ): ChatState {
         var s = state
         val epochChanged = h.epoch != null && h.epoch != s.epoch
-        val fullReplay = h.entries.isNotEmpty() || epochChanged || (s.needsResync && h.events.isNotEmpty())
+        val earliestEventSeq = h.events.minOfOrNull { it.seq }
+        val hasGapOnTruncatedResume =
+            h.truncated &&
+                earliestEventSeq != null &&
+                s.lastSeq > 0L &&
+                earliestEventSeq > s.lastSeq + 1L
+        val fullReplay =
+            h.entries.isNotEmpty() ||
+                epochChanged ||
+                (s.needsResync && h.events.isNotEmpty()) ||
+                hasGapOnTruncatedResume
         if (epochChanged) {
-            s = s.copy(todos = emptyList(), subagents = emptyMap())
+            s =
+                s.copy(
+                    todos = emptyList(),
+                    subagents = emptyMap(),
+                    hasMoreOlder = false,
+                    oldestSeq = null,
+                    oldestEntryIndex = null,
+                )
         }
         if (fullReplay) {
             s = applyEntries(s, h.entries, h.epoch)
@@ -257,7 +275,59 @@ object ChatReducer {
         }
         for (ev in h.events.sortedBy { it.seq }) s = reduce(s, ev.copy(epoch = ev.epoch ?: h.epoch), now)
         h.liveFromSeq?.let { live -> if (live > s.lastSeq) s = s.copy(lastSeq = live) }
-        return s.copy(needsResync = false)
+        val updatePagination = fullReplay || state.items.isEmpty()
+        return s.copy(
+            needsResync = false,
+            hasMoreOlder = if (updatePagination) h.hasMoreOlder else s.hasMoreOlder,
+            oldestSeq = if (updatePagination) h.oldestSeq else s.oldestSeq,
+            oldestEntryIndex = if (updatePagination) h.oldestEntryIndex else s.oldestEntryIndex,
+        )
+    }
+
+    /** Anteponer una página previa de historial (`agent.history.page`) sin duplicar ni pisar eventos nuevos. */
+    fun prependOlderHistory(
+        state: ChatState,
+        page: AgentHistoryPage,
+        now: Long = 0L,
+    ): ChatState {
+        if (page.epoch != null && state.epoch != null && page.epoch != state.epoch) {
+            return state.copy(hasMoreOlder = false)
+        }
+        var older = ChatState(epoch = state.epoch ?: page.epoch)
+        if (page.entries.isNotEmpty()) {
+            older = applyEntries(older, page.entries, older.epoch)
+            older = older.copy(lastSeq = 0)
+        }
+        for (ev in page.events.sortedBy { it.seq }) {
+            older = reduce(older, ev.copy(epoch = ev.epoch ?: older.epoch), now)
+        }
+        val existingKeys = state.items.mapTo(HashSet(state.items.size)) { it.key }
+        val newOlderItems = older.items.filter { it.key !in existingKeys }
+        val mergedItems =
+            if (newOlderItems.isEmpty()) {
+                state.items
+            } else {
+                ArrayList<ChatItem>(newOlderItems.size + state.items.size).apply {
+                    addAll(newOlderItems)
+                    addAll(state.items)
+                }
+            }
+        val mergedTools =
+            if (older.tools.isEmpty()) {
+                state.tools
+            } else {
+                LinkedHashMap<String, ToolRun>(older.tools.size + state.tools.size).apply {
+                    putAll(older.tools)
+                    putAll(state.tools)
+                }
+            }
+        return state.copy(
+            items = mergedItems,
+            tools = mergedTools,
+            hasMoreOlder = page.hasMoreOlder,
+            oldestSeq = page.oldestSeq,
+            oldestEntryIndex = page.oldestEntryIndex,
+        )
     }
 
     fun applyPromptOpened(

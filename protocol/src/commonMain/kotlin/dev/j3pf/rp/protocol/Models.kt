@@ -22,6 +22,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -432,6 +433,33 @@ data class AgentHistory(
     @Serializable(with = LenientLongSerializer::class)
     val liveFromSeq: Long? = null,
     val truncated: Boolean = false,
+    val hasMoreOlder: Boolean = false,
+    @Serializable(with = LenientLongSerializer::class)
+    val oldestSeq: Long? = null,
+    val oldestEntryIndex: Int? = null,
+)
+
+@Serializable
+data class AgentHistoryOlder(
+    val agentId: String,
+    val epoch: String? = null,
+    val beforeSeq: Long? = null,
+    val beforeEntryIndex: Int? = null,
+    val limit: Int? = null,
+)
+
+@Serializable
+data class AgentHistoryPage(
+    val agentId: String,
+    val epoch: String? = null,
+    @Serializable(with = TolerantEntryListSerializer::class)
+    val entries: List<Entry> = emptyList(),
+    @Serializable(with = TolerantAgentEventListSerializer::class)
+    val events: List<AgentEvent> = emptyList(),
+    val hasMoreOlder: Boolean = false,
+    @Serializable(with = LenientLongSerializer::class)
+    val oldestSeq: Long? = null,
+    val oldestEntryIndex: Int? = null,
 )
 
 @Serializable
@@ -481,6 +509,7 @@ object AgentSubscribeSerializer : KSerializer<AgentSubscribe> {
             element<String>("agentId")
             element<Long?>("sinceSeq")
             element<String?>("epoch")
+            element<Int?>("limit", isOptional = true)
         }
 
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
@@ -494,6 +523,7 @@ object AgentSubscribeSerializer : KSerializer<AgentSubscribe> {
                     put("agentId", JsonPrimitive(value.agentId))
                     put("sinceSeq", value.sinceSeq?.let { JsonPrimitive(it) } ?: JsonNull)
                     put("epoch", value.epoch?.let { JsonPrimitive(it) } ?: JsonNull)
+                    value.limit?.let { put("limit", JsonPrimitive(it)) }
                 }
             encoder.encodeJsonElement(jsonObject)
         } else {
@@ -501,6 +531,9 @@ object AgentSubscribeSerializer : KSerializer<AgentSubscribe> {
             composite.encodeStringElement(descriptor, 0, value.agentId)
             composite.encodeNullableSerializableElement(descriptor, 1, Long.serializer().nullable, value.sinceSeq)
             composite.encodeNullableSerializableElement(descriptor, 2, String.serializer().nullable, value.epoch)
+            if (value.limit != null) {
+                composite.encodeNullableSerializableElement(descriptor, 3, Int.serializer().nullable, value.limit)
+            }
             composite.endStructure(descriptor)
         }
     }
@@ -512,22 +545,25 @@ object AgentSubscribeSerializer : KSerializer<AgentSubscribe> {
             val agentId = element["agentId"]?.jsonPrimitive?.content.orEmpty()
             val sinceSeq = element["sinceSeq"]?.takeIf { it !is JsonNull }?.jsonPrimitive?.longOrNull
             val epoch = element["epoch"]?.takeIf { it !is JsonNull }?.jsonPrimitive?.contentOrNull
-            AgentSubscribe(agentId, sinceSeq, epoch)
+            val limit = element["limit"]?.takeIf { it !is JsonNull }?.jsonPrimitive?.intOrNull
+            AgentSubscribe(agentId, sinceSeq, epoch, limit)
         } else {
             val composite = decoder.beginStructure(descriptor)
             var agentId = ""
             var sinceSeq: Long? = null
             var epoch: String? = null
+            var limit: Int? = null
             loop@ while (true) {
                 when (val index = composite.decodeElementIndex(descriptor)) {
                     CompositeDecoder.DECODE_DONE -> break@loop
                     0 -> agentId = composite.decodeStringElement(descriptor, 0)
                     1 -> sinceSeq = composite.decodeNullableSerializableElement(descriptor, 1, Long.serializer().nullable)
                     2 -> epoch = composite.decodeNullableSerializableElement(descriptor, 2, String.serializer().nullable)
+                    3 -> limit = composite.decodeNullableSerializableElement(descriptor, 3, Int.serializer().nullable)
                 }
             }
             composite.endStructure(descriptor)
-            AgentSubscribe(agentId, sinceSeq, epoch)
+            AgentSubscribe(agentId, sinceSeq, epoch, limit)
         }
 }
 
@@ -536,6 +572,7 @@ data class AgentSubscribe(
     val agentId: String,
     val sinceSeq: Long? = null,
     val epoch: String? = null,
+    val limit: Int? = null,
 )
 
 @Serializable

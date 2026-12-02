@@ -64,6 +64,7 @@ class FixturesTest {
                     MsgType.MACHINES_UPDATE -> env.body<MachinesUpdate>()
                     MsgType.AGENTS_UPDATE -> env.body<AgentsUpdate>()
                     MsgType.AGENT_HISTORY -> env.body<AgentHistory>()
+                    MsgType.AGENT_HISTORY_PAGE -> env.body<AgentHistoryPage>()
                     MsgType.AGENT_EVENT -> env.body<AgentEvent>()
                     MsgType.PROMPT_OPENED -> env.body<Prompt>()
                     MsgType.PROMPT_RESOLVED -> env.body<PromptResolved>()
@@ -110,6 +111,10 @@ class FixturesTest {
 
                     MsgType.AGENT_SUBSCRIBE -> {
                         RpJson.encodeToJsonElement(AgentSubscribe.serializer(), env.body<AgentSubscribe>())
+                    }
+
+                    MsgType.AGENT_HISTORY_OLDER -> {
+                        RpJson.encodeToJsonElement(AgentHistoryOlder.serializer(), env.body<AgentHistoryOlder>())
                     }
 
                     MsgType.AGENT_UNSUBSCRIBE, MsgType.AGENT_ABORT, MsgType.AGENT_FORGET, MsgType.AGENT_CLOSE, MsgType.AGENT_PURGE -> {

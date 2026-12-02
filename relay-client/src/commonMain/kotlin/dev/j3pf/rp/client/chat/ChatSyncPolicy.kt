@@ -21,6 +21,7 @@ class ChatSyncPolicy(
     private val isSyncing: () -> Boolean,
     private val setSyncing: (Boolean) -> Unit,
     private val delayMs: suspend (Long) -> Unit = { delay(it) },
+    private val initialHistoryLimit: Int = DEFAULT_INITIAL_HISTORY_LIMIT,
 ) {
     private val lock = RelayLock()
     private var syncTimeoutJob: Job? = null
@@ -35,7 +36,7 @@ class ChatSyncPolicy(
                 subscribeGeneration
             }
         val st = getState()
-        if (st.items.isEmpty()) setSyncing(true)
+        setSyncing(true)
         val sinceSeq =
             when {
                 st.needsResync -> null
@@ -46,7 +47,12 @@ class ChatSyncPolicy(
         val req =
             Envelope.of(
                 MsgType.AGENT_SUBSCRIBE,
-                AgentSubscribe(agentId, sinceSeq, if (st.needsResync) null else st.epoch),
+                AgentSubscribe(
+                    agentId = agentId,
+                    sinceSeq = sinceSeq,
+                    epoch = if (st.needsResync) null else st.epoch,
+                    limit = initialHistoryLimit,
+                ),
                 id = newId(),
             )
         var attempts = 0
@@ -115,5 +121,9 @@ class ChatSyncPolicy(
             syncTimeoutJob?.cancel()
             syncTimeoutJob = null
         }
+    }
+
+    companion object {
+        const val DEFAULT_INITIAL_HISTORY_LIMIT = 50
     }
 }

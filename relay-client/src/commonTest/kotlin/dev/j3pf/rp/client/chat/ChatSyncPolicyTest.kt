@@ -266,5 +266,45 @@ class ChatSyncPolicyTest {
             assertEquals("agent-1", sub.agentId)
             assertEquals(null, sub.sinceSeq, "Resync after a seq gap must request full history instead of post-gap lastSeq")
             assertEquals(null, sub.epoch, "Resync after a seq gap must clear epoch to force full snapshot+events replay")
+            assertEquals(ChatSyncPolicy.DEFAULT_INITIAL_HISTORY_LIMIT, sub.limit)
+        }
+
+    @Test
+    fun setsSyncingTrueEvenWhenCachedItemsExistAndSendsTailLimit() =
+        runTest {
+            val testDispatcher = StandardTestDispatcher(testScheduler)
+            val scope = TestScope(testDispatcher)
+            val requests = mutableListOf<Envelope>()
+            val cachedState =
+                ChatState(
+                    lastSeq = 10L,
+                    epoch = "ep-1",
+                    items = listOf(UserMsg(key = "u1", text = "cached message")),
+                )
+            val isSyncing = MutableStateFlow(false)
+
+            val policy =
+                ChatSyncPolicy(
+                    agentId = "agent-1",
+                    scope = scope,
+                    requestWs = { env ->
+                        requests.add(env)
+                        WsReply.Ok(Envelope(t = "ok", re = env.id))
+                    },
+                    newId = { "cached-sub-id" },
+                    getState = { cachedState },
+                    isSyncing = { isSyncing.value },
+                    setSyncing = { isSyncing.value = it },
+                )
+
+            scope.runTest {
+                policy.subscribe()
+                assertTrue(isSyncing.value, "Syncing must become true even when cached items exist so UI can show syncing status")
+                val sub = requests.single().body<AgentSubscribe>()
+                assertEquals(ChatSyncPolicy.DEFAULT_INITIAL_HISTORY_LIMIT, sub.limit)
+
+                policy.onHistoryReceived()
+                assertFalse(isSyncing.value)
+            }
         }
 }

@@ -81,6 +81,7 @@ object MsgType {
     const val APP_HELLO = "app.hello"
     const val APP_STATE = "app.state"
     const val AGENT_SUBSCRIBE = "agent.subscribe"
+    const val AGENT_HISTORY_OLDER = "agent.history.older"
     const val AGENT_UNSUBSCRIBE = "agent.unsubscribe"
     const val USER_MESSAGE = "user.message"
     const val AGENT_ABORT = "agent.abort"
@@ -105,6 +106,7 @@ object MsgType {
     // Relay → app
     const val APP_WELCOME = "app.welcome"
     const val AGENT_HISTORY = "agent.history"
+    const val AGENT_HISTORY_PAGE = "agent.history.page"
     const val AGENT_EVENT = "agent.event"
     const val MACHINES_UPDATE = "machines.update"
     const val AGENTS_UPDATE = "agents.update"

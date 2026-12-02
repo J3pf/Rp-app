@@ -489,6 +489,9 @@ fun MessageList(
     streaming: AssistantMsg? = null,
     resolveAttachmentThumbnail: (String) -> ImageBitmap? = { null },
     onOpenAttachmentImage: ((AttachmentRef) -> Unit)? = null,
+    hasMoreOlder: Boolean = false,
+    loadingOlder: Boolean = false,
+    onLoadOlder: () -> Unit = {},
 ) {
     val trimmedQuery = searchQuery.trim()
     val searchToolsKey = if (trimmedQuery.isNotEmpty()) tools else null
@@ -706,6 +709,9 @@ fun MessageList(
                     animate = isNewItem || workingChanged,
                     force = false,
                 )
+            } else if (!pinnedToBottom && lastItemKey == tracker.settledLastKey && totalFilteredCount > tracker.settledSize) {
+                // Older history page prepended at the top of the conversation: do not count as unread below.
+                itemsCountWhenScrolledUp.intValue += (totalFilteredCount - tracker.settledSize)
             }
             tracker.settledSize = totalFilteredCount
             tracker.settledLastKey = lastItemKey
@@ -726,6 +732,21 @@ fun MessageList(
                 if (!scrolling) {
                     itemsCountWhenScrolledUp.intValue = tracker.settledSize
                 }
+            }
+        }
+    }
+
+    val currentOnLoadOlder by rememberUpdatedState(onLoadOlder)
+    LaunchedEffect(listState, hasMoreOlder, loadingOlder) {
+        if (!hasMoreOlder || loadingOlder) return@LaunchedEffect
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            val total = info.totalItemsCount
+            total > 0 && lastVisible >= total - 3
+        }.collect { nearTop ->
+            if (nearTop) {
+                currentOnLoadOlder()
             }
         }
     }
@@ -921,6 +942,66 @@ fun MessageList(
                                     resolveAttachmentThumbnail = resolveAttachmentThumbnail,
                                     onOpenAttachmentImage = onOpenAttachmentImage,
                                 )
+                            }
+                        }
+                    }
+                    if (hasMoreOlder || loadingOlder) {
+                        item(key = "older-history-loader", contentType = "OlderHistoryLoader") {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (loadingOlder) {
+                                    Surface(
+                                        shape = RpShapes.pill,
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            val reducedMotion = LocalReducedMotion.current
+                                            if (reducedMotion) {
+                                                CircularProgressIndicator(
+                                                    progress = { 0.75f },
+                                                    modifier = Modifier.size(14.dp),
+                                                    strokeWidth = 1.8.dp,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                )
+                                            } else {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(14.dp),
+                                                    strokeWidth = 1.8.dp,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                )
+                                            }
+                                            Text(
+                                                text = "Cargando mensajes antiguos…",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Surface(
+                                        onClick = { currentOnLoadOlder() },
+                                        shape = RpShapes.pill,
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.75f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                                    ) {
+                                        Text(
+                                            text = "Cargar mensajes antiguos",
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

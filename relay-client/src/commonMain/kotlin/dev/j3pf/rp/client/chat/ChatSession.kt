@@ -1,8 +1,13 @@
 package dev.j3pf.rp.client.chat
 
+import dev.j3pf.rp.chat.ChatReducer
 import dev.j3pf.rp.chat.ChatState
+import dev.j3pf.rp.client.ws.RelayLock
 import dev.j3pf.rp.data.net.ConnState
+import dev.j3pf.rp.data.net.WsReply
 import dev.j3pf.rp.data.repo.SendResult
+import dev.j3pf.rp.protocol.AgentHistoryOlder
+import dev.j3pf.rp.protocol.AgentHistoryPage
 import dev.j3pf.rp.protocol.AgentRef
 import dev.j3pf.rp.protocol.AttachmentRef
 import dev.j3pf.rp.protocol.Delivery
@@ -29,13 +34,16 @@ class ChatSession(
     private val connection: ChatSocketConnection,
     private val deliveryPolicy: ChatDeliveryPolicy,
     private val promptFlow: (agentId: String) -> Flow<List<Prompt>> = { emptyFlow() },
-    newId: () -> String,
-    now: () -> Long,
+    private val newId: () -> String,
+    private val now: () -> Long,
 ) {
     private val _state = MutableStateFlow(ChatState())
     val state: StateFlow<ChatState> = _state.asStateFlow()
     private val _syncing = MutableStateFlow(true)
     val syncing: StateFlow<Boolean> = _syncing.asStateFlow()
+    private val _loadingOlder = MutableStateFlow(false)
+    val loadingOlder: StateFlow<Boolean> = _loadingOlder.asStateFlow()
+    private val olderLock = RelayLock()
 
     private var job: Job? = null
 
@@ -100,6 +108,66 @@ class ChatSession(
 
     fun refresh() {
         scope.launch { subscribe() }
+    }
+
+    fun requestLoadOlder() {
+        scope.launch { loadOlder() }
+    }
+
+    suspend fun loadOlder() {
+        val st = _state.value
+        val canPageEvents = st.oldestSeq != null
+        val canPageEntries = st.oldestSeq == null && (st.oldestEntryIndex ?: 0) > 0
+        if (!st.hasMoreOlder || !connection.isConnected || (!canPageEvents && !canPageEntries)) return
+        val acquired =
+            olderLock.withLock {
+                if (_loadingOlder.value) {
+                    false
+                } else {
+                    _loadingOlder.value = true
+                    true
+                }
+            }
+        if (!acquired) return
+        try {
+            val req =
+                Envelope.of(
+                    MsgType.AGENT_HISTORY_OLDER,
+                    AgentHistoryOlder(
+                        agentId = agentId,
+                        epoch = st.epoch,
+                        beforeSeq = st.oldestSeq,
+                        beforeEntryIndex = if (st.oldestSeq == null) st.oldestEntryIndex else null,
+                        limit = DEFAULT_OLDER_PAGE_LIMIT,
+                    ),
+                    id = newId(),
+                )
+            when (val reply = connection.request(req)) {
+                is WsReply.Ok -> {
+                    if (reply.envelope.t == MsgType.AGENT_HISTORY_PAGE) {
+                        val page = runCatching { reply.envelope.body<AgentHistoryPage>() }.getOrNull()
+                        if (page != null && page.agentId == agentId) {
+                            val ts = now()
+                            _state.update { current -> ChatReducer.prependOlderHistory(current, page, ts) }
+                        }
+                    }
+                }
+
+                is WsReply.Error -> {
+                    if (reply.code == "bad_request" || reply.code == "not_found") {
+                        _state.update { it.copy(hasMoreOlder = false) }
+                    }
+                }
+
+                else -> Unit
+            }
+        } finally {
+            olderLock.withLock { _loadingOlder.value = false }
+        }
+    }
+
+    companion object {
+        const val DEFAULT_OLDER_PAGE_LIMIT = 50
     }
 
     suspend fun onMessage(env: Envelope) {

@@ -58,8 +58,10 @@ import dev.j3pf.rp.platform.AndroidVoiceInputHost
 import dev.j3pf.rp.protocol.Answer
 import dev.j3pf.rp.protocol.AttachmentRef
 import dev.j3pf.rp.protocol.Prompt
+import dev.j3pf.rp.data.net.ConnState
 import dev.j3pf.rp.ui.agents.AgentCloseConfirmationDialog
 import dev.j3pf.rp.ui.components.ConnectionBanner
+import dev.j3pf.rp.ui.components.SyncingBanner
 import dev.j3pf.rp.ui.components.rememberActivity
 import dev.j3pf.rp.ui.promptsheet.AnswerUi
 import dev.j3pf.rp.ui.promptsheet.PromptSheetViewModel
@@ -90,6 +92,7 @@ fun ChatContent(
     newCameraTarget: () -> Uri = { Uri.EMPTY },
     onAbort: () -> Unit = {},
     onRefresh: () -> Unit = {},
+    onLoadOlder: () -> Unit = {},
     onAnswerPrompt: (Prompt, Answer) -> Unit = { _, _ -> },
     onToggleMute: () -> Unit = {},
     onFontScaleChange: (Float) -> Unit = {},
@@ -221,6 +224,9 @@ fun ChatContent(
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             ConnectionBanner(ui.conn)
+            SyncingBanner(
+                syncing = ui.conn == ConnState.Connected && ui.syncingHistory && ui.chat.items.isNotEmpty(),
+            )
             ui.chat.terminalWait?.let { w ->
                 Surface(color = MaterialTheme.colorScheme.tertiaryContainer, modifier = Modifier.fillMaxWidth()) {
                     Text(
@@ -270,6 +276,7 @@ fun ChatContent(
                     listState = listState,
                     resolveAttachmentThumbnail = { blobId -> sentThumbnailCache[blobId] },
                     onOpenAttachmentImage = { ref -> viewingSentBlob = ref },
+                    onLoadOlder = onLoadOlder,
                 )
             }
 
@@ -486,6 +493,7 @@ fun ChatScreen(
         newCameraTarget = vm::newCameraTarget,
         onAbort = vm::abort,
         onRefresh = vm::refresh,
+        onLoadOlder = vm::loadOlder,
         onAnswerPrompt = { p, answer ->
             scope.launch {
                 if (promptVm.requiresAuth(p)) {
@@ -608,6 +616,7 @@ internal fun MessageList(
             .rememberLazyListState(),
     resolveAttachmentThumbnail: (String) -> ImageBitmap? = { null },
     onOpenAttachmentImage: ((AttachmentRef) -> Unit)? = null,
+    onLoadOlder: () -> Unit = {},
 ) {
     dev.j3pf.rp.ui.chat.MessageList(
         displayItems = ui.chat.items,
@@ -639,6 +648,9 @@ internal fun MessageList(
         streaming = ui.chat.streaming,
         resolveAttachmentThumbnail = resolveAttachmentThumbnail,
         onOpenAttachmentImage = onOpenAttachmentImage,
+        hasMoreOlder = ui.chat.hasMoreOlder,
+        loadingOlder = ui.loadingOlder,
+        onLoadOlder = onLoadOlder,
     )
 }
 

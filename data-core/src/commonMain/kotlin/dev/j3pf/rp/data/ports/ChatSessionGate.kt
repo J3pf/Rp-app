@@ -5,7 +5,10 @@ import dev.j3pf.rp.data.repo.SendResult
 import dev.j3pf.rp.protocol.AttachmentRef
 import dev.j3pf.rp.protocol.Delivery
 import dev.j3pf.rp.protocol.DeliveryMethod
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+
+private val NO_LOADING_OLDER: StateFlow<Boolean> = MutableStateFlow(false)
 
 /**
  * Per-agent interactive chat session contract (Unit P1).
@@ -17,12 +20,15 @@ interface ChatSession {
     val agentId: String
     val state: StateFlow<ChatState>
     val syncing: StateFlow<Boolean>
+    val loadingOlder: StateFlow<Boolean> get() = NO_LOADING_OLDER
 
     fun start()
 
     fun stop()
 
     suspend fun subscribe()
+
+    suspend fun loadOlder() {}
 
     suspend fun send(
         text: String,

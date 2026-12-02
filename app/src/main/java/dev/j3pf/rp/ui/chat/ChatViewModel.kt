@@ -66,6 +66,7 @@ data class ChatUiState(
     val sending: Boolean = false,
     val refreshing: Boolean = false,
     val syncingHistory: Boolean = false,
+    val loadingOlder: Boolean = false,
     /** Notificaciones de este agente silenciadas (preferencia local). */
     val muted: Boolean = false,
     val chatFontScale: Float = 1.0f,
@@ -179,12 +180,12 @@ class ChatViewModel
 
         val state: StateFlow<ChatUiState> =
             combine(
-                combine(session.state, session.syncing, ::Pair),
+                combine(session.state, session.syncing, session.loadingOlder, ::Triple),
                 combine(agentsRepo.observe(agentId), agentsRepo.agents, otherActiveAgentsFlow, ::Triple),
                 combine(connection.state, openPromptsByAgentFlow, ::Pair),
                 extra,
                 settingsRepo.settings,
-            ) { (chat, syncing), (agent, allAgents, siblings), (conn, openPromptsByAgent), e, st ->
+            ) { (chat, syncing, loadingOlder), (agent, allAgents, siblings), (conn, openPromptsByAgent), e, st ->
                 val hasHistoryEpoch = chat.epoch != null
                 val enrichedAgent =
                     agent?.copy(
@@ -198,6 +199,7 @@ class ChatViewModel
                 e.copy(
                     chat = chat,
                     syncingHistory = syncing,
+                    loadingOlder = loadingOlder,
                     agent = enrichedAgent,
                     allAgents = allAgents,
                     otherActiveAgents = siblings,
@@ -236,6 +238,10 @@ class ChatViewModel
                 kotlinx.coroutines.delay(600)
                 extra.update { it.copy(refreshing = false) }
             }
+        }
+
+        fun loadOlder() {
+            viewModelScope.launch { session.loadOlder() }
         }
 
         fun toggleMute() {

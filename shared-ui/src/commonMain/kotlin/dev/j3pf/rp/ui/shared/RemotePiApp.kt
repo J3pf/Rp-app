@@ -71,6 +71,7 @@ import dev.j3pf.rp.ui.chat.MultitaskSwitcherOverlay
 import dev.j3pf.rp.ui.chat.TodoBanner
 import dev.j3pf.rp.ui.components.ConnectionBanner
 import dev.j3pf.rp.ui.components.QuotaDynamicIsland
+import dev.j3pf.rp.ui.components.SyncingBanner
 import dev.j3pf.rp.ui.diff.DiffSheet
 import dev.j3pf.rp.ui.mesh.MeshScreenContent
 import dev.j3pf.rp.ui.nav.AboutRoute
@@ -925,6 +926,7 @@ private fun SharedChatScreen(
 
     val chatState by chatSession.state.collectAsState()
     val syncing by chatSession.syncing.collectAsState()
+    val loadingOlder by chatSession.loadingOlder.collectAsState()
     val agents by appController.agents.collectAsState()
     val openPrompts by appController.openPrompts.collectAsState()
     val openPromptsByAgent = remember(openPrompts) { indexOpenPromptsByAgent(openPrompts) }
@@ -1146,6 +1148,9 @@ private fun SharedChatScreen(
                     .fillMaxSize(),
         ) {
             ConnectionBanner(conn)
+            SyncingBanner(
+                syncing = conn == ConnState.Connected && syncing && chatState.items.isNotEmpty(),
+            )
             chatState.terminalWait?.let { w ->
                 Surface(color = MaterialTheme.colorScheme.tertiaryContainer, modifier = Modifier.fillMaxWidth()) {
                     Text(
@@ -1219,6 +1224,9 @@ private fun SharedChatScreen(
                     },
                     modifier = Modifier.fillMaxSize(),
                     streaming = chatState.streaming,
+                    hasMoreOlder = chatState.hasMoreOlder,
+                    loadingOlder = loadingOlder,
+                    onLoadOlder = { chatSession.requestLoadOlder() },
                 )
             }
         }

@@ -182,7 +182,7 @@ class ChatRepository
                 override suspend fun loadInitialState(agentId: String): ChatState? {
                     val relayId = secrets.current()?.relayId ?: return null
                     flushPendingEvents()
-                    val records = chatDao.recent(relayId, agentId, MAX_PERSISTED_RECORDS)
+                    val records = chatDao.recent(relayId, agentId, INITIAL_ROOM_RECORDS)
                     if (records.isEmpty()) return null
                     var s = ChatState()
                     val entryRecords = records.filter { it.kind == RecordKind.ENTRY }
@@ -371,6 +371,7 @@ class ChatRepository
 
             override val state: StateFlow<ChatState> get() = core.state
             override val syncing: StateFlow<Boolean> get() = core.syncing
+            override val loadingOlder: StateFlow<Boolean> get() = core.loadingOlder
 
             override fun start() {
                 core.start()
@@ -396,6 +397,8 @@ class ChatRepository
             }
 
             override suspend fun subscribe() = core.subscribe()
+
+            override suspend fun loadOlder() = core.loadOlder()
 
             override suspend fun send(
                 text: String,
@@ -425,6 +428,7 @@ class ChatRepository
         companion object {
             internal const val EVENT_BATCH_MAX_SIZE = 32
             internal const val EVENT_FLUSH_DELAY_MS = 500L
+            internal const val INITIAL_ROOM_RECORDS = 200
             internal const val MAX_PERSISTED_RECORDS = 1000
             private const val TRIM_EVERY_N_EVENTS = 100
             private val IMMEDIATE_FLUSH_EVENTS = setOf("agent_settled", "agent_end", "message_end")
