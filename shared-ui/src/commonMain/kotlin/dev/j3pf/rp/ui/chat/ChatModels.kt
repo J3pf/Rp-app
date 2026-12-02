@@ -43,7 +43,8 @@ val TERMINAL_QUICK_ACTIONS: List<TerminalQuickAction> =
 fun supportsQuickTerminalBar(agent: AgentSummary?): Boolean {
     if (agent == null || !agent.online || agent.redacted) return false
     val isBridged = agent.agentId.contains(":herdr:") || agent.agentId.contains(":rex:")
-    val isNativePiLauncher = agent.launcher == "pi" || agent.launcher == "gentle-shell"
+    val launcher = agent.launcher?.trim().orEmpty()
+    val isNativePiLauncher = launcher.isEmpty() || launcher == "pi" || launcher == "gentle-shell"
     return isBridged || !isNativePiLauncher
 }
 

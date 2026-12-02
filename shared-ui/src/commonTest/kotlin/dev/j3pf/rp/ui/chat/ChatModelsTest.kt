@@ -115,16 +115,40 @@ class ChatModelsTest {
                 launcher = "gentle-shell",
                 herdr = HerdrInfo(workspaceId = "w1", tabId = "t1", paneId = "p3"),
             )
+        val nonBridgedNullLauncher =
+            AgentSummary(
+                agentId = "m1:pi:null",
+                machineId = "m1",
+                online = true,
+                launcher = null,
+            )
+        val nonBridgedBlankLauncher =
+            AgentSummary(
+                agentId = "m1:pi:blank",
+                machineId = "m1",
+                online = true,
+                launcher = "  ",
+            )
+        val bridgedHerdrNullLauncher = onlineHerdr.copy(launcher = null)
+        val bridgedHerdrBlankLauncher = onlineHerdr.copy(launcher = "  ")
+        val bridgedRexNullLauncher = onlineRex.copy(launcher = null)
+        val bridgedRexBlankLauncher = onlineRex.copy(launcher = "  ")
 
         assertTrue(supportsQuickTerminalBar(onlineHerdr))
         assertTrue(supportsQuickTerminalBar(onlineRex))
         assertTrue(supportsQuickTerminalBar(onlineExternal))
+        assertTrue(supportsQuickTerminalBar(bridgedHerdrNullLauncher))
+        assertTrue(supportsQuickTerminalBar(bridgedHerdrBlankLauncher))
+        assertTrue(supportsQuickTerminalBar(bridgedRexNullLauncher))
+        assertTrue(supportsQuickTerminalBar(bridgedRexBlankLauncher))
         assertEquals(false, supportsQuickTerminalBar(offlineHerdr))
         assertEquals(false, supportsQuickTerminalBar(redactedHerdr))
         assertEquals(false, supportsQuickTerminalBar(redactedExternal))
         assertEquals(false, supportsQuickTerminalBar(nativePi))
         assertEquals(false, supportsQuickTerminalBar(nativePiInsideHerdr))
         assertEquals(false, supportsQuickTerminalBar(gentleShellInsideHerdr))
+        assertEquals(false, supportsQuickTerminalBar(nonBridgedNullLauncher))
+        assertEquals(false, supportsQuickTerminalBar(nonBridgedBlankLauncher))
         assertEquals(false, supportsQuickTerminalBar(null))
     }
 

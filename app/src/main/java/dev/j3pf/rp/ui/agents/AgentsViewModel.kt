@@ -142,14 +142,16 @@ class AgentsViewModel
             _lifecycleState.update { it.copy(forgetAgentId = null) }
         }
 
-        fun confirmForget() {
+        fun confirmForget(onForgotten: ((String) -> Unit)? = null) {
             val agentId = _lifecycleState.value.forgetAgentId ?: return
             _lifecycleState.update { it.copy(forgetAgentId = null) }
             viewModelScope.launch {
                 when (val result = agentsRepo.close(agentId)) {
-                    CloseOutcome.Closed -> Unit
-                    CloseOutcome.Archived ->
+                    CloseOutcome.Closed -> onForgotten?.invoke(agentId)
+                    CloseOutcome.Archived -> {
                         _lifecycleState.update { it.copy(message = "No había un pane de Herdr vinculado; el historial quedó archivado.") }
+                        onForgotten?.invoke(agentId)
+                    }
                     is CloseOutcome.Failed -> _lifecycleState.update { it.copy(message = result.message) }
                 }
             }

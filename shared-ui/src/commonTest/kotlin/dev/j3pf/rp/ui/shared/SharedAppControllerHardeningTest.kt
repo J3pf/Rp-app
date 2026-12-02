@@ -55,9 +55,12 @@ import dev.j3pf.rp.ui.nav.MeshRoute
 import dev.j3pf.rp.ui.nav.PairRoute
 import dev.j3pf.rp.ui.util.sha256Hex
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlin.coroutines.CoroutineContext
 import kotlinx.serialization.encodeToString
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -857,6 +860,17 @@ class SharedAppControllerHardeningTest {
                     return ApiResult.Ok(RelayHttpBinaryResponse(200, fileBytes, "application/pdf"))
                 }
             }
+        var computeDispatches = 0
+        val recordingComputeDispatcher =
+            object : CoroutineDispatcher() {
+                override fun dispatch(
+                    context: CoroutineContext,
+                    block: Runnable,
+                ) {
+                    computeDispatches++
+                    block.run()
+                }
+            }
         controller =
             SharedAppController(
                 scope = scope,
@@ -885,6 +899,7 @@ class SharedAppControllerHardeningTest {
                     true
                 },
                 onFileDownloaded = { meta, bytes -> delivered += meta to bytes },
+                computeDispatcher = recordingComputeDispatcher,
             )
 
         // Redacted and offline agents must be refused without sending any WS frame
@@ -906,6 +921,7 @@ class SharedAppControllerHardeningTest {
         assertEquals(1, downloadedRequests.size)
         assertTrue(downloadedRequests.single().url.endsWith("/v1/blobs/01JEXPORTTEST0001"))
         assertEquals("Bearer ${sampleSession().deviceToken}", downloadedRequests.single().authorization)
+        assertEquals(1, computeDispatches)
         assertEquals(1, delivered.size)
         assertTrue(delivered.single().second.contentEquals(fileBytes))
         assertTrue(callbackBytes?.contentEquals(fileBytes) == true)
@@ -923,8 +939,35 @@ class SharedAppControllerHardeningTest {
             sha256Hex("abc".encodeToByteArray()),
         )
         assertEquals(
+            "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318",
+            sha256Hex("a".repeat(55).encodeToByteArray()),
+        )
+        assertEquals(
+            "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a",
+            sha256Hex("a".repeat(56).encodeToByteArray()),
+        )
+        assertEquals(
             "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
             sha256Hex("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq".encodeToByteArray()),
+        )
+        assertEquals(
+            "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb",
+            sha256Hex("a".repeat(64).encodeToByteArray()),
+        )
+        assertEquals(
+            "635361c48bb9eab14198e76ea8ab7f1a41685d6ad62aa9146d301d4f17eb0ae0",
+            sha256Hex("a".repeat(65).encodeToByteArray()),
+        )
+        assertEquals(
+            "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1",
+            sha256Hex(
+                "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"
+                    .encodeToByteArray(),
+            ),
+        )
+        assertEquals(
+            "1901da1c9f699b48f6b2636e65cbf73abf99d0441ef67f5c540a42f7051dec6f",
+            sha256Hex(ByteArray(200) { (it % 251).toByte() }),
         )
 
         val scope = CoroutineScope(Dispatchers.Unconfined)
@@ -972,6 +1015,7 @@ class SharedAppControllerHardeningTest {
                     true
                 },
                 onFileDownloaded = { meta, bytes -> delivered += meta to bytes },
+                computeDispatcher = Dispatchers.Unconfined,
             )
 
         val onlineAgent = AgentSummary(agentId = "m1:a3", machineId = "m1", cwd = "/repo", online = true, redacted = false)

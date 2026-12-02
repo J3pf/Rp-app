@@ -201,10 +201,21 @@ fun RemotePiApp(controller: SharedAppController? = null) {
                     var wasExpanded by rememberSaveable { mutableStateOf(isExpanded) }
                     var selectedSplitAgentId by rememberSaveable { mutableStateOf<String?>(null) }
                     var selectedSplitReadOnly by rememberSaveable { mutableStateOf(false) }
+                    val session by appController.secrets.session.collectAsState()
+                    val sessionKey = session?.let { "${it.relayId}:${it.deviceId}" }
+                    var lastSessionKey by rememberSaveable { mutableStateOf(sessionKey) }
+
+                    LaunchedEffect(sessionKey) {
+                        if (sessionKey == null || sessionKey != lastSessionKey) {
+                            selectedSplitAgentId = null
+                            selectedSplitReadOnly = false
+                        }
+                        lastSessionKey = sessionKey
+                    }
 
                     LaunchedEffect(route, isExpanded) {
                         val currentRoute = route
-                        if (currentRoute is OnboardingRoute) {
+                        if (currentRoute is OnboardingRoute || currentRoute is PairRoute) {
                             selectedSplitAgentId = null
                             selectedSplitReadOnly = false
                         }

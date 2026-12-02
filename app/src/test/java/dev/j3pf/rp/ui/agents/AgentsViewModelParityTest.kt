@@ -391,6 +391,45 @@ class AgentsViewModelParityTest {
             assertEquals("No se pudo eliminar definitivamente el historial", failure.message)
         }
 
+    @Test
+    fun `confirmForget invokes onForgotten callback on Closed and Archived but not Failed`() =
+        runBlocking {
+            buildHarness()
+            seedAgents(aIdleRecent, bWorkingNoPrompts)
+
+            val forgotten = kotlinx.coroutines.flow.MutableStateFlow<List<String>>(emptyList())
+
+            // Closed outcome invokes callback
+            responder = { request -> Envelope(t = "ack", re = request.id) }
+            viewModel.forget(aIdleRecent.agentId)
+            viewModel.confirmForget(onForgotten = { id -> forgotten.value = forgotten.value + id })
+            assertEquals(MsgType.AGENT_CLOSE, awaitRequest(MsgType.AGENT_CLOSE).t)
+            withTimeout(30_000) { forgotten.first { it == listOf(aIdleRecent.agentId) } }
+
+            // Archived fallback outcome invokes callback too
+            responder = { request ->
+                if (request.t == MsgType.AGENT_CLOSE) {
+                    Envelope.of(MsgType.ERROR, ErrorBody("agent_close_unsupported", "no pane"), re = request.id)
+                } else {
+                    Envelope(t = "ack", re = request.id)
+                }
+            }
+            viewModel.forget(bWorkingNoPrompts.agentId)
+            viewModel.confirmForget(onForgotten = { id -> forgotten.value = forgotten.value + id })
+            assertEquals(MsgType.AGENT_CLOSE, awaitRequest(MsgType.AGENT_CLOSE).t)
+            assertEquals(MsgType.AGENT_FORGET, awaitRequest(MsgType.AGENT_FORGET).t)
+            withTimeout(30_000) { forgotten.first { it == listOf(aIdleRecent.agentId, bWorkingNoPrompts.agentId) } }
+
+            // Failed outcome surfaces error message and does NOT invoke callback
+            viewModel.consumeLifecycleMessage()
+            responder = { request -> Envelope.of(MsgType.ERROR, ErrorBody("internal", "close failed"), re = request.id) }
+            viewModel.forget("m-work:still-alive")
+            viewModel.confirmForget(onForgotten = { id -> forgotten.value = forgotten.value + id })
+            assertEquals(MsgType.AGENT_CLOSE, awaitRequest(MsgType.AGENT_CLOSE).t)
+            withTimeout(30_000) { viewModel.lifecycleState.first { it.message != null } }
+            assertEquals(listOf(aIdleRecent.agentId, bWorkingNoPrompts.agentId), forgotten.value)
+        }
+
     private suspend fun awaitRequest(type: String): Envelope =
         withTimeout(30_000) {
             while (true) {

@@ -103,4 +103,13 @@ class RpRootParityTest {
             transition,
         )
     }
+
+    @Test
+    fun `split selection clears when session is removed or replaced with a different identity`() {
+        assertEquals(false, shouldClearSplitSelectionForSession("relay-1:dev-1", "relay-1:dev-1"))
+        assertEquals(true, shouldClearSplitSelectionForSession("relay-1:dev-1", "relay-2:dev-1"))
+        assertEquals(true, shouldClearSplitSelectionForSession("relay-1:dev-1", "relay-1:dev-2"))
+        assertEquals(true, shouldClearSplitSelectionForSession("relay-1:dev-1", null))
+        assertEquals(true, shouldClearSplitSelectionForSession(null, "relay-1:dev-1"))
+    }
 }

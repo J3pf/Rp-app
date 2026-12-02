@@ -114,18 +114,21 @@ fun RpRoot(
     var selectedSplitAgentId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedSplitReadOnly by rememberSaveable { mutableStateOf(false) }
 
-    // Si se pierde la sesión (cerrar sesión / revocación) volvemos al onboarding y limpiamos el panel split.
+    // Si se pierde o reemplaza la sesión (cerrar sesión / revocación / re-emparejamiento) limpiamos el panel split.
+    val sessionKey = session?.let { "${it.relayId}:${it.deviceId}" }
+    var lastSessionKey by rememberSaveable { mutableStateOf(sessionKey) }
     var hadSession by remember { mutableStateOf(session != null) }
-    LaunchedEffect(session == null) {
-        if (session != null) {
-            hadSession = true
-        } else {
+    LaunchedEffect(sessionKey) {
+        if (shouldClearSplitSelectionForSession(lastSessionKey, sessionKey)) {
             selectedSplitAgentId = null
             selectedSplitReadOnly = false
-            if (hadSession) {
-                hadSession = false
-                nav.navigate(OnboardingRoute) { popUpTo(nav.graph.findStartDestination().id) { inclusive = true } }
-            }
+        }
+        lastSessionKey = sessionKey
+        if (sessionKey != null) {
+            hadSession = true
+        } else if (hadSession) {
+            hadSession = false
+            nav.navigate(OnboardingRoute) { popUpTo(nav.graph.findStartDestination().id) { inclusive = true } }
         }
     }
 
@@ -348,6 +351,8 @@ fun RpRoot(
                                 initialCode = r.code,
                                 onScan = { nav.navigate(ScanRoute) },
                                 onPaired = {
+                                    selectedSplitAgentId = null
+                                    selectedSplitReadOnly = false
                                     nav.navigate(PermissionsRoute) {
                                         popUpTo(nav.graph.findStartDestination().id) { inclusive = true }
                                     }
@@ -366,7 +371,16 @@ fun RpRoot(
                                         selectedSplitAgentId = id
                                         selectedSplitReadOnly = ro
                                     },
-                                    onClearSelection = { selectedSplitAgentId = null },
+                                    onClearSelection = {
+                                        selectedSplitAgentId = null
+                                        selectedSplitReadOnly = false
+                                    },
+                                    onAgentForgotten = { forgottenId ->
+                                        if (selectedSplitAgentId == forgottenId) {
+                                            selectedSplitAgentId = null
+                                            selectedSplitReadOnly = false
+                                        }
+                                    },
                                     onNewAgent = { nav.navigate(NewAgentRoute) },
                                     onOpenArchived = { nav.navigate(ArchivedAgentsRoute) },
                                     onOpenPrompt = mainVm::openPrompt,
@@ -524,12 +538,18 @@ internal fun BottomBar(
     )
 }
 
+internal fun shouldClearSplitSelectionForSession(
+    previousSessionKey: String?,
+    currentSessionKey: String?,
+): Boolean = currentSessionKey == null || currentSessionKey != previousSessionKey
+
 @Composable
 private fun SplitAgentsPane(
     selectedAgentId: String?,
     selectedReadOnly: Boolean,
     onSelectAgent: (String, Boolean) -> Unit,
     onClearSelection: () -> Unit,
+    onAgentForgotten: ((String) -> Unit)? = null,
     onNewAgent: () -> Unit,
     onOpenArchived: () -> Unit,
     onOpenPrompt: (String) -> Unit,
@@ -571,6 +591,7 @@ private fun SplitAgentsPane(
                 onNewAgent = onNewAgent,
                 onOpenArchived = onOpenArchived,
                 selectedAgentId = selectedAgentId,
+                onAgentForgotten = onAgentForgotten,
                 mainVm = mainVm,
             )
         }

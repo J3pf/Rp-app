@@ -70,90 +70,110 @@ private val SHA256_K =
 
 private const val HEX_DIGITS = "0123456789abcdef"
 
-/** Pure-Kotlin FIPS 180-4 SHA-256 returning lowercase 64-character hex. */
-internal fun sha256Hex(input: ByteArray): String {
-    var h0 = 0x6a09e667
-    var h1 = 0xbb67ae85.toInt()
-    var h2 = 0x3c6ef372
-    var h3 = 0xa54ff53a.toInt()
-    var h4 = 0x510e527f
-    var h5 = 0x9b05688c.toInt()
-    var h6 = 0x1f83d9ab
-    var h7 = 0x5be0cd19
-
-    val bitLength = input.size.toLong() * 8L
-    val paddedLen = ((input.size + 9 + 63) / 64) * 64
-    val padded = ByteArray(paddedLen)
-    input.copyInto(padded)
-    padded[input.size] = 0x80.toByte()
-    for (i in 0 until 8) {
-        padded[paddedLen - 1 - i] = (bitLength ushr (i * 8)).toByte()
-    }
-
+/** Pure-Kotlin FIPS 180-4 SHA-256 returning lowercase 64-character hex without copying [data]. */
+internal fun sha256Hex(data: ByteArray): String {
+    val state =
+        intArrayOf(
+            0x6a09e667,
+            0xbb67ae85.toInt(),
+            0x3c6ef372,
+            0xa54ff53a.toInt(),
+            0x510e527f,
+            0x9b05688c.toInt(),
+            0x1f83d9ab,
+            0x5be0cd19,
+        )
     val w = IntArray(64)
+
+    val fullBlockBytes = data.size and 63.inv()
     var offset = 0
-    while (offset < paddedLen) {
-        for (i in 0 until 16) {
-            val base = offset + i * 4
-            w[i] =
-                ((padded[base].toInt() and 0xff) shl 24) or
-                ((padded[base + 1].toInt() and 0xff) shl 16) or
-                ((padded[base + 2].toInt() and 0xff) shl 8) or
-                (padded[base + 3].toInt() and 0xff)
-        }
-        for (i in 16 until 64) {
-            val v15 = w[i - 15]
-            val v2 = w[i - 2]
-            val s0 = v15.rotateRight(7) xor v15.rotateRight(18) xor (v15 ushr 3)
-            val s1 = v2.rotateRight(17) xor v2.rotateRight(19) xor (v2 ushr 10)
-            w[i] = w[i - 16] + s0 + w[i - 7] + s1
-        }
-
-        var a = h0
-        var b = h1
-        var c = h2
-        var d = h3
-        var e = h4
-        var f = h5
-        var g = h6
-        var h = h7
-
-        for (i in 0 until 64) {
-            val s1 = e.rotateRight(6) xor e.rotateRight(11) xor e.rotateRight(25)
-            val ch = (e and f) xor (e.inv() and g)
-            val temp1 = h + s1 + ch + SHA256_K[i] + w[i]
-            val s0 = a.rotateRight(2) xor a.rotateRight(13) xor a.rotateRight(22)
-            val maj = (a and b) xor (a and c) xor (b and c)
-            val temp2 = s0 + maj
-
-            h = g
-            g = f
-            f = e
-            e = d + temp1
-            d = c
-            c = b
-            b = a
-            a = temp1 + temp2
-        }
-
-        h0 += a
-        h1 += b
-        h2 += c
-        h3 += d
-        h4 += e
-        h5 += f
-        h6 += g
-        h7 += h
+    while (offset < fullBlockBytes) {
+        compressBlock(state, w, data, offset)
         offset += 64
     }
 
-    val words = intArrayOf(h0, h1, h2, h3, h4, h5, h6, h7)
+    val rem = data.size - fullBlockBytes
+    val tailLen = if (rem < 56) 64 else 128
+    val tail = ByteArray(tailLen)
+    if (rem > 0) {
+        data.copyInto(tail, destinationOffset = 0, startIndex = fullBlockBytes, endIndex = data.size)
+    }
+    tail[rem] = 0x80.toByte()
+    val bitLength = data.size.toLong() * 8L
+    for (i in 0 until 8) {
+        tail[tailLen - 1 - i] = (bitLength ushr (i * 8)).toByte()
+    }
+
+    compressBlock(state, w, tail, 0)
+    if (tailLen == 128) {
+        compressBlock(state, w, tail, 64)
+    }
+
     val out = CharArray(64)
     var idx = 0
-    for (word in words) {
+    for (word in state) {
         for (shift in 28 downTo 0 step 4) {
             out[idx++] = HEX_DIGITS[(word ushr shift) and 0xf]
         }
     }
     return out.concatToString()
+}
+
+private fun compressBlock(
+    state: IntArray,
+    w: IntArray,
+    block: ByteArray,
+    offset: Int,
+) {
+    for (i in 0 until 16) {
+        val base = offset + i * 4
+        w[i] =
+            ((block[base].toInt() and 0xff) shl 24) or
+            ((block[base + 1].toInt() and 0xff) shl 16) or
+            ((block[base + 2].toInt() and 0xff) shl 8) or
+            (block[base + 3].toInt() and 0xff)
+    }
+    for (i in 16 until 64) {
+        val v15 = w[i - 15]
+        val v2 = w[i - 2]
+        val s0 = v15.rotateRight(7) xor v15.rotateRight(18) xor (v15 ushr 3)
+        val s1 = v2.rotateRight(17) xor v2.rotateRight(19) xor (v2 ushr 10)
+        w[i] = w[i - 16] + s0 + w[i - 7] + s1
+    }
+
+    var a = state[0]
+    var b = state[1]
+    var c = state[2]
+    var d = state[3]
+    var e = state[4]
+    var f = state[5]
+    var g = state[6]
+    var h = state[7]
+
+    for (i in 0 until 64) {
+        val s1 = e.rotateRight(6) xor e.rotateRight(11) xor e.rotateRight(25)
+        val ch = (e and f) xor (e.inv() and g)
+        val temp1 = h + s1 + ch + SHA256_K[i] + w[i]
+        val s0 = a.rotateRight(2) xor a.rotateRight(13) xor a.rotateRight(22)
+        val maj = (a and b) xor (a and c) xor (b and c)
+        val temp2 = s0 + maj
+
+        h = g
+        g = f
+        f = e
+        e = d + temp1
+        d = c
+        c = b
+        b = a
+        a = temp1 + temp2
+    }
+
+    state[0] += a
+    state[1] += b
+    state[2] += c
+    state[3] += d
+    state[4] += e
+    state[5] += f
+    state[6] += g
+    state[7] += h
 }

@@ -27,6 +27,7 @@ fun AgentsScreen(
     onNewAgent: () -> Unit,
     onOpenArchived: () -> Unit = {},
     selectedAgentId: String? = null,
+    onAgentForgotten: ((String) -> Unit)? = null,
     mainVm: MainViewModel,
     vm: AgentsViewModel = hiltViewModel(),
 ) {
@@ -66,7 +67,10 @@ fun AgentsScreen(
     )
 
     lifecycle.forgetAgentId?.let {
-        AgentCloseConfirmationDialog(onConfirm = vm::confirmForget, onDismiss = vm::cancelForget)
+        AgentCloseConfirmationDialog(
+            onConfirm = { vm.confirmForget(onAgentForgotten) },
+            onDismiss = vm::cancelForget,
+        )
     }
 }
 

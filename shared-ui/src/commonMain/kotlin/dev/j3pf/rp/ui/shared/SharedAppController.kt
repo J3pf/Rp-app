@@ -136,7 +136,9 @@ import dev.j3pf.rp.ui.settings.SettingsDest
 import dev.j3pf.rp.ui.settings.SettingsUiState
 import dev.j3pf.rp.ui.util.currentTimeMillis
 import dev.j3pf.rp.ui.util.sha256Hex
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -148,6 +150,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Default [BiometricAuthorizer] for non-device/headless environments. */
 object PermissiveBiometricAuthorizer : BiometricAuthorizer {
@@ -181,6 +184,7 @@ class SharedAppController(
     private val sendSocketText: (String) -> Boolean = { false },
     val connState: StateFlow<ConnState> = MutableStateFlow(ConnState.Disconnected),
     private val onFileDownloaded: ((HostFileExportResult, ByteArray) -> Unit)? = null,
+    private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     private val storeLock = RelayLock()
 
@@ -1629,7 +1633,9 @@ class SharedAppController(
                                     val integrityOk =
                                         bytes.size.toLong() == res.size &&
                                             expectedSha.isNotEmpty() &&
-                                            sha256Hex(bytes).equals(expectedSha, ignoreCase = true)
+                                            withContext(computeDispatcher) {
+                                                sha256Hex(bytes)
+                                            }.equals(expectedSha, ignoreCase = true)
                                     if (!integrityOk) {
                                         _actionMessage.value = "Error de integridad al descargar ${res.name}"
                                     } else {
