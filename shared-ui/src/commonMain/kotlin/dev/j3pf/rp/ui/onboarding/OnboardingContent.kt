@@ -24,15 +24,20 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import dev.j3pf.rp.data.secure.Session
 import dev.j3pf.rp.ui.theme.RpShapes
 
 @Composable
 fun OnboardingContent(
     onStart: () -> Unit,
     modifier: Modifier = Modifier,
+    step: OnboardingStep = OnboardingStep.WELCOME,
 ) {
     Column(
         modifier =
@@ -42,6 +47,7 @@ fun OnboardingContent(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        Text("Paso ${step.position} de ${OnboardingStep.ordered.size}: ${step.title}", style = MaterialTheme.typography.labelLarge)
         Text("RP", style = MaterialTheme.typography.displayLarge, color = MaterialTheme.colorScheme.primary)
         Text(
             "Ve y controla todos tus agentes Pi desde el móvil.\n" +
@@ -70,6 +76,9 @@ fun PairContent(
     onPair: (url: String, code: String) -> Unit,
     onClearError: () -> Unit,
     modifier: Modifier = Modifier,
+    endpointKind: String = Session.ENDPOINT_RELAY,
+    fingerprint: String? = null,
+    step: OnboardingStep = state.step,
 ) {
     var url by rememberSaveable { mutableStateOf(initialUrl.orEmpty()) }
     var code by rememberSaveable { mutableStateOf(initialCode.orEmpty()) }
@@ -87,7 +96,14 @@ fun PairContent(
                 .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        Text("Paso ${step.position} de ${OnboardingStep.ordered.size}: ${step.title}", style = MaterialTheme.typography.labelLarge)
         Text("Emparejar dispositivo", style = MaterialTheme.typography.headlineSmall)
+        Text("Tipo de conexión: ${pairingEndpointLabel(endpointKind)}", style = MaterialTheme.typography.bodyMedium)
+        Text(
+            fingerprint?.takeIf { it.isNotBlank() }?.let { "Huella que se fijará: $it" }
+                ?: "Huella de máquina no incluida.",
+            style = MaterialTheme.typography.bodyMedium,
+        )
         Text(
             "En el servidor ejecuta `rp-relay pair device` y escanea el QR, o escribe la URL y el código.",
             style = MaterialTheme.typography.bodyMedium,
@@ -123,7 +139,13 @@ fun PairContent(
             enabled = !state.busy,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
         )
-        state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        state.error?.let {
+            Text(
+                it,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
         OutlinedButton(
             onClick = { onPair(url, code) },
             shape = RpShapes.pill,
