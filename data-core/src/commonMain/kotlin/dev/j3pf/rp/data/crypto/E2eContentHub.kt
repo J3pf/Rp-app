@@ -42,6 +42,15 @@ object E2eContentHub {
 
     fun current(): E2eContent? = codec
 
+    /** Campos sellados que no se pudieron abrir desde el último `install`/`reset`. */
+    val unsealFailures: Int
+        get() = codec?.unsealFailures ?: 0
+
+    /** Inyección para pruebas: fija el códec sin pasar por el almacén del dispositivo. */
+    internal fun installForTest(content: E2eContent?) {
+        codec = content
+    }
+
     fun install(
         store: DeviceKeyStore,
         pinnedFingerprint: () -> String? = { null },

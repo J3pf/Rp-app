@@ -1,5 +1,6 @@
 package dev.j3pf.rp.data.crypto
 
+import dev.j3pf.rp.protocol.MsgType
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -28,6 +29,14 @@ class E2eContent(
     private val pinnedFingerprint: () -> String? = { null },
 ) {
     private val keyCache = mutableMapOf<String, ByteArray?>()
+
+    /**
+     * Campos sellados que llegaron y no se pudieron abrir (sin clave, AAD que no cuadra). Se cuentan para
+     * que el fallo deje de ser invisible: los consumidores descartan el cuerpo en silencio, así que sin
+     * este contador un canal roto y un canal sin tráfico se ven exactamente igual desde fuera.
+     */
+    var unsealFailures: Int = 0
+        private set
 
     /** `keyId` → clave pública de la máquina, aprendida de los resúmenes del relay. */
     private val keys = mutableMapOf<String, String>()
@@ -78,13 +87,13 @@ class E2eContent(
         body: JsonObject,
     ) {
         when (type) {
-            "app.welcome" -> {
+            MsgType.APP_WELCOME -> {
                 harvestMachines(body["machines"])
                 harvestAgents(body["agents"])
             }
 
-            "machines.update" -> harvestMachines(body["upsert"])
-            "agents.update" -> harvestAgents(body["upsert"])
+            MsgType.MACHINES_UPDATE -> harvestMachines(body["upsert"])
+            MsgType.AGENTS_UPDATE -> harvestAgents(body["upsert"])
             else -> return
         }
     }
@@ -147,8 +156,16 @@ class E2eContent(
         if (value == null) return null
         val obj = value as? JsonObject ?: return value
         val sealed = sealedFrom(obj) ?: return value
-        val key = contentKey(sealed.keyId) ?: return value
-        val plain = SealedContent.open(key, sealed.toField(), type, id) ?: return value
+        val key = contentKey(sealed.keyId)
+        if (key == null) {
+            unsealFailures++
+            return value
+        }
+        val plain = SealedContent.open(key, sealed.toField(), type, id)
+        if (plain == null) {
+            unsealFailures++
+            return value
+        }
         return JsonPrimitive(plain)
     }
 
@@ -163,8 +180,14 @@ class E2eContent(
     ): JsonObject {
         fun str(name: String): JsonElement? = body[name]
 
+        // Las claves salen de `MsgType` y no de literales: la versión anterior comparaba contra
+        // `prompt.open`, `prompt.settled` y `agent.snapshot`, que son los nombres del gateway de AGENTES
+        // (`agentGateway.ts`), no los que el relay emite hacia la app (`prompt.opened`,
+        // `prompt.resolved`, `agent.history`). Ningún prompt se descifraba y el `else` lo escondía: con
+        // constantes, un renombrado del protocolo rompe la compilación en vez de caer en el caso por
+        // defecto.
         return when (type) {
-            "prompt.open" -> {
+            MsgType.PROMPT_OPENED -> {
                 val promptId = (body["promptId"] as? JsonPrimitive)?.contentOrNull ?: id
                 buildJsonObject {
                     body.forEach { (k, v) -> if (k !in PROMPT_OPEN_FIELDS) put(k, v) }
@@ -175,18 +198,20 @@ class E2eContent(
                 }
             }
 
-            "prompt.settled" -> {
+            MsgType.PROMPT_RESOLVED -> {
                 val promptId = (body["promptId"] as? JsonPrimitive)?.contentOrNull ?: id
                 withField(body, "preview", openField(str("preview"), type, promptId))
             }
 
-            "agent.event" ->
+            MsgType.AGENT_EVENT ->
                 buildJsonObject {
                     body.forEach { (k, v) -> if (k !in AGENT_EVENT_FIELDS) put(k, v) }
                     AGENT_EVENT_FIELDS.forEach { name -> body[name]?.let { put(name, openField(it, type)!!) } }
                 }
 
-            "agent.snapshot" -> withMessages(body, type)
+            // `agent.history` y `agent.history.page` son los tipos que sí llegan a la app; `agent.snapshot`
+            // sólo existe en la dirección máquina→relay, así que no tenía nada que abrir aquí.
+            MsgType.AGENT_HISTORY, MsgType.AGENT_HISTORY_PAGE -> withMessages(body, type)
 
             else -> body
         }
