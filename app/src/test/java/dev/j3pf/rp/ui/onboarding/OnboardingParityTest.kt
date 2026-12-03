@@ -7,8 +7,10 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
@@ -123,6 +125,66 @@ class OnboardingParityTest {
             mainDispatcher.scheduler.advanceUntilIdle()
             assertOnboardingPersisted()
         }
+
+    @Test
+    fun onboardingEntryPointExposesOnlyOnePairingAction() {
+        rule.setContent {
+            RpTheme {
+                OnboardingScreen(onStart = {})
+            }
+        }
+
+        assertEquals(1, rule.onAllNodesWithText("Emparejar con mi relay").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun pairScreenShowsEndpointKindAndFingerprintBeforePairing() {
+        rule.setContent {
+            RpTheme {
+                PairScreen(
+                    initialUrl = "https://relay.example",
+                    initialCode = "ABC123",
+                    initialEndpointKind = "direct",
+                    initialFingerprint = "abcdefghijklmnopqrstuv",
+                    onScan = {},
+                    onPaired = {},
+                    vm = pairViewModel,
+                )
+            }
+        }
+
+        rule.onNodeWithText("Tipo de conexión: directa").assertIsDisplayed()
+        rule.onNodeWithText("Huella que se fijará: abcdefghijklmnopqrstuv").assertIsDisplayed()
+    }
+
+    @Test
+    fun permissionStepStatesDirectModeAndIosSealedPushConsequences() {
+        rule.setContent {
+            RpTheme {
+                PermissionsScreen(onDone = {}, vm = pairViewModel)
+            }
+        }
+
+        rule.onNodeWithText("Sin permiso de notificaciones, no se mostrarán cuerpos sellados en las notificaciones push del modo directo.")
+            .assertIsDisplayed()
+        rule.onNodeWithText("En iOS, los cuerpos sellados tampoco se descifran desde la extensión de notificaciones.")
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun permissionActionsMeetTheFortyEightDpMinimumTarget() {
+        rule.setContent {
+            RpTheme {
+                PermissionsScreen(onDone = {}, vm = pairViewModel)
+            }
+        }
+
+        val minHeight = with(rule.density) { 48.dp.toPx() }
+        listOf("Permitir notificaciones", "Continuar", "Ahora no").forEach { label ->
+            val height = rule.onNodeWithText(label).fetchSemanticsNode().boundsInRoot.height
+            assertTrue(height >= minHeight, "$label target height was $height px, expected at least $minHeight px")
+        }
+    }
 
     @Test
     @Config(sdk = [32])
