@@ -174,6 +174,7 @@ fun ChatContent(
             )
         ) {
             autoSendCountdownSec = null
+            pendingAutoSendText = null
             return@LaunchedEffect
         }
         autoSendCountdownSec = 2
