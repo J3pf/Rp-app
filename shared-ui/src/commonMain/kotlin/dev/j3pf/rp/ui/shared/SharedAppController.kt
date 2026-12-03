@@ -60,6 +60,11 @@ import dev.j3pf.rp.protocol.HerdrTarget
 import dev.j3pf.rp.protocol.HostDirs
 import dev.j3pf.rp.protocol.HostFileExport
 import dev.j3pf.rp.protocol.HostFileExportResult
+import dev.j3pf.rp.protocol.HostFileEntry
+import dev.j3pf.rp.protocol.HostFileRead
+import dev.j3pf.rp.protocol.HostFileReadResult
+import dev.j3pf.rp.protocol.HostFilesList
+import dev.j3pf.rp.protocol.HostFilesListResult
 import dev.j3pf.rp.protocol.HostGitDiff
 import dev.j3pf.rp.protocol.HostGitDiffResult
 import dev.j3pf.rp.protocol.HostGitDiscard
@@ -1620,6 +1625,58 @@ class SharedAppController(
             }
             else -> null
         }
+
+    suspend fun listAgentFiles(
+        agent: AgentSummary?,
+        query: String? = null,
+    ): Result<List<HostFileEntry>> {
+        val target = agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
+        if (!target.online || target.redacted) return Result.failure(IllegalStateException("Explorador no disponible"))
+        val cwd = target.cwd?.takeIf { it.isNotBlank() } ?: return Result.failure(IllegalStateException("Carpeta no disponible"))
+        return when (
+            val reply =
+                wsClient.request(
+                    Envelope.of(
+                        MsgType.HOST_FILES_LIST,
+                        HostFilesList(target.machineId, cwd, query?.takeIf { it.isNotBlank() }, 60),
+                        id = newId(),
+                    ),
+                    timeoutMs = 12_000L,
+                )
+        ) {
+            is WsReply.Ok ->
+                runCatching { reply.envelope.body<HostFilesListResult>().files }
+                    .fold(onSuccess = { Result.success(it) }, onFailure = { Result.failure(it) })
+            is WsReply.Error -> Result.failure(IllegalStateException(reply.message.ifBlank { reply.code }))
+            else -> Result.failure(IllegalStateException("Sin respuesta del host"))
+        }
+    }
+
+    suspend fun readAgentFile(
+        agent: AgentSummary?,
+        path: String,
+    ): Result<HostFileReadResult> {
+        val target = agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
+        if (!target.online || target.redacted) return Result.failure(IllegalStateException("Lectura no disponible"))
+        val cwd = target.cwd?.takeIf { it.isNotBlank() } ?: return Result.failure(IllegalStateException("Carpeta no disponible"))
+        return when (
+            val reply =
+                wsClient.request(
+                    Envelope.of(
+                        MsgType.HOST_FILE_READ,
+                        HostFileRead(target.machineId, cwd, path, 65_536),
+                        id = newId(),
+                    ),
+                    timeoutMs = 12_000L,
+                )
+        ) {
+            is WsReply.Ok ->
+                runCatching { reply.envelope.body<HostFileReadResult>() }
+                    .fold(onSuccess = { Result.success(it) }, onFailure = { Result.failure(it) })
+            is WsReply.Error -> Result.failure(IllegalStateException(reply.message.ifBlank { reply.code }))
+            else -> Result.failure(IllegalStateException("Sin respuesta del host"))
+        }
+    }
 
     fun exportFile(
         agent: AgentSummary?,

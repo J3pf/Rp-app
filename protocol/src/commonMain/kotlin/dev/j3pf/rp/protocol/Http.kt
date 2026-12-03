@@ -249,3 +249,43 @@ data class RexSpawnLoc(
     val windowId: String? = null,
     val blockId: String? = null,
 )
+
+@Serializable
+data class HostFilesList(
+    val machineId: String,
+    val cwd: String,
+    val query: String? = null,
+    val limit: Int? = null,
+)
+
+@Serializable
+data class HostFileEntry(
+    val path: String,
+    @Serializable(with = LenientLongSerializer::class)
+    val size: Long? = null,
+)
+
+@Serializable
+data class HostFilesListResult(
+    val cwd: String = "",
+    val files: List<HostFileEntry> = emptyList(),
+    val truncated: Boolean = false,
+)
+
+@Serializable
+data class HostFileRead(
+    val machineId: String,
+    val cwd: String,
+    val path: String,
+    val maxBytes: Int? = null,
+)
+
+@Serializable
+data class HostFileReadResult(
+    val path: String,
+    val content: String = "",
+    @Serializable(with = LenientLongSerializer::class)
+    val size: Long = 0L,
+    val truncated: Boolean = false,
+    val binary: Boolean = false,
+)

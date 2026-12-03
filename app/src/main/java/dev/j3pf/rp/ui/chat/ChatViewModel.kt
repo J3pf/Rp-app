@@ -30,6 +30,8 @@ import dev.j3pf.rp.protocol.AgentStatus
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.Delivery
 import dev.j3pf.rp.protocol.DeliveryMethod
+import dev.j3pf.rp.protocol.HostFileEntry
+import dev.j3pf.rp.protocol.HostFileReadResult
 import dev.j3pf.rp.protocol.HostGitDiffResult
 import dev.j3pf.rp.protocol.Prompt
 import dev.j3pf.rp.ui.agents.indexOpenPromptsByAgent
@@ -681,6 +683,26 @@ class ChatViewModel
             filename: String,
             expectedSha256: String? = null,
         ): Uri? = attachmentsRepo.exportCachedImageForShare(blobId, filename, expectedSha256)
+
+        suspend fun listAgentFiles(query: String? = null): Result<List<HostFileEntry>> {
+            val agent = state.value.agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
+            if (!agent.online || agent.redacted) return Result.failure(IllegalStateException("Explorador no disponible"))
+            val cwd = agent.cwd?.takeIf { it.isNotBlank() } ?: return Result.failure(IllegalStateException("Carpeta no disponible"))
+            return when (val r = hostRepo.listFiles(agent.machineId, cwd, query = query, limit = 60)) {
+                is HostResult.Ok -> Result.success(r.value.files)
+                is HostResult.Failed -> Result.failure(IllegalStateException(r.message))
+            }
+        }
+
+        suspend fun readAgentFile(path: String): Result<HostFileReadResult> {
+            val agent = state.value.agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
+            if (!agent.online || agent.redacted) return Result.failure(IllegalStateException("Lectura no disponible"))
+            val cwd = agent.cwd?.takeIf { it.isNotBlank() } ?: return Result.failure(IllegalStateException("Carpeta no disponible"))
+            return when (val r = hostRepo.readFile(agent.machineId, cwd, path)) {
+                is HostResult.Ok -> Result.success(r.value)
+                is HostResult.Failed -> Result.failure(IllegalStateException(r.message))
+            }
+        }
 
         private fun replace(
             id: String,

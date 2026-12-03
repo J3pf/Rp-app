@@ -56,6 +56,7 @@ import dev.j3pf.rp.protocol.AgentStatus
 import dev.j3pf.rp.protocol.ArchivedAgentSummary
 import dev.j3pf.rp.protocol.AttachmentRef
 import dev.j3pf.rp.protocol.Delivery
+import dev.j3pf.rp.protocol.HostFileEntry
 import dev.j3pf.rp.protocol.parseHerdrTabMeta
 import dev.j3pf.rp.ui.agents.AgentsContent
 import dev.j3pf.rp.ui.agents.AgentsUiState
@@ -68,13 +69,16 @@ import dev.j3pf.rp.ui.chat.ChatTopBar
 import dev.j3pf.rp.ui.chat.ChatTopBarActions
 import dev.j3pf.rp.ui.chat.ChatTopBarState
 import dev.j3pf.rp.ui.chat.DeliveryChoice
+import dev.j3pf.rp.ui.chat.FileBrowserSheet
 import dev.j3pf.rp.ui.chat.ImagePreviewCropDialog
 import dev.j3pf.rp.ui.chat.InfoDialog
 import dev.j3pf.rp.ui.chat.MessageList
 import dev.j3pf.rp.ui.chat.MultitaskGroupingMode
 import dev.j3pf.rp.ui.chat.MultitaskSwitcherOverlay
 import dev.j3pf.rp.ui.chat.TodoBanner
+import dev.j3pf.rp.ui.chat.applyAtMention
 import dev.j3pf.rp.ui.chat.decodeChatImageBitmap
+import dev.j3pf.rp.ui.chat.extractAtMentionQuery
 import dev.j3pf.rp.ui.components.ConnectionBanner
 import dev.j3pf.rp.ui.components.QuotaDynamicIsland
 import dev.j3pf.rp.ui.components.SyncingBanner
@@ -979,6 +983,8 @@ private fun SharedChatScreen(
     var activeSearchMatchIndex by remember(agentId) { mutableStateOf(0) }
     var hideToolCalls by rememberSaveable(agentId) { mutableStateOf(false) }
     var showQuickShortcuts by remember(agentId) { mutableStateOf(false) }
+    var showFileBrowser by remember(agentId) { mutableStateOf(false) }
+    var fileSuggestions by remember(agentId) { mutableStateOf<List<HostFileEntry>>(emptyList()) }
     var refreshing by remember { mutableStateOf(false) }
     var viewingMediaBlob by remember(agentId) { mutableStateOf<AttachmentRef?>(null) }
     val mediaScope = rememberCoroutineScope()
@@ -1027,6 +1033,20 @@ private fun SharedChatScreen(
             !hasPendingLocalMessage
     val working = agent?.status == AgentStatus.WORKING || (!isAgentSettled && chatState.working)
     val effectiveReadOnly = readOnly || agent?.online == false
+    val canBrowseFiles = !effectiveReadOnly && agent?.online == true && !agent.redacted && !agent.cwd.isNullOrBlank()
+    val mentionQuery = extractAtMentionQuery(text)
+    LaunchedEffect(mentionQuery, canBrowseFiles, agent?.agentId) {
+        if (!canBrowseFiles || mentionQuery == null || agent == null) {
+            fileSuggestions = emptyList()
+            return@LaunchedEffect
+        }
+        delay(180)
+        fileSuggestions =
+            appController
+                .listAgentFiles(agent, mentionQuery)
+                .getOrNull()
+                .orEmpty()
+    }
     val muted = agentId in settings.mutedAgents
     val sendTerminalCommand: (String) -> Unit = { cmd ->
         appController.sendChatMessage(
@@ -1108,6 +1128,12 @@ private fun SharedChatScreen(
                                 } else {
                                     null
                                 },
+                            onBrowseFiles =
+                                if (canBrowseFiles) {
+                                    { showFileBrowser = true }
+                                } else {
+                                    null
+                                },
                         ),
                 )
             }
@@ -1139,6 +1165,7 @@ private fun SharedChatScreen(
                             voiceListeningText = "",
                             voiceInputDescription = "Entrada de voz",
                             showShortcuts = showQuickShortcuts,
+                            fileSuggestions = fileSuggestions,
                         ),
                     actions =
                         ChatComposerActions(
@@ -1173,6 +1200,12 @@ private fun SharedChatScreen(
                             onAbort = { chatSession.abort() },
                             onDismissShortcuts = { showQuickShortcuts = false },
                             onSendTerminalCommand = sendTerminalCommand,
+                            onSelectFileSuggestion = { path ->
+                                val next = applyAtMention(text, path)
+                                text = next
+                                appController.setDraft(agentId, next)
+                                fileSuggestions = emptyList()
+                            },
                         ),
                 )
             }
@@ -1321,6 +1354,30 @@ private fun SharedChatScreen(
             },
             onOpenPrompt = appController::openPromptSheet,
             onDismiss = { showMultitaskSwitcher = false },
+        )
+    }
+
+    if (showFileBrowser && agent != null) {
+        FileBrowserSheet(
+            cwd = agent.cwd ?: "",
+            onListFiles = { query -> appController.listAgentFiles(agent, query) },
+            onReadFile = { path -> appController.readAgentFile(agent, path) },
+            onMentionFile = { path ->
+                val mention = "@$path "
+                val next =
+                    if (text.isBlank()) {
+                        mention
+                    } else if (text.endsWith(" ") || text.endsWith("\n")) {
+                        text + mention
+                    } else {
+                        "$text $mention"
+                    }
+                text = next
+                appController.setDraft(agentId, next)
+                showFileBrowser = false
+            },
+            onDownloadFile = { path -> appController.exportFile(agent, path) },
+            onDismiss = { showFileBrowser = false },
         )
     }
 

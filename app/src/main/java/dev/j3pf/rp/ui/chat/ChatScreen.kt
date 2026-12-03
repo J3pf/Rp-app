@@ -58,6 +58,8 @@ import dev.j3pf.rp.data.repo.UploadState
 import dev.j3pf.rp.platform.AndroidVoiceInputHost
 import dev.j3pf.rp.protocol.Answer
 import dev.j3pf.rp.protocol.AttachmentRef
+import dev.j3pf.rp.protocol.HostFileEntry
+import dev.j3pf.rp.protocol.HostFileReadResult
 import dev.j3pf.rp.protocol.Prompt
 import dev.j3pf.rp.ui.agents.AgentCloseConfirmationDialog
 import dev.j3pf.rp.ui.components.ConnectionBanner
@@ -109,6 +111,8 @@ fun ChatContent(
     onRetryUserMessage: (UserMsg) -> Unit = {},
     onOpenDiff: () -> Unit = {},
     onDownloadFile: ((String) -> Unit)? = null,
+    onListFiles: (suspend (String?) -> Result<List<HostFileEntry>>)? = null,
+    onReadFile: (suspend (String) -> Result<HostFileReadResult>)? = null,
     onSendTerminalCommand: ((String) -> Unit)? = null,
     onSwitchAgent: (String) -> Unit = {},
     onOpenPrompt: ((String) -> Unit)? = null,
@@ -131,6 +135,17 @@ fun ChatContent(
     var activeSearchMatchIndex by remember { mutableStateOf(0) }
     var hideToolCalls by rememberSaveable { mutableStateOf(false) }
     var showQuickShortcuts by rememberSaveable { mutableStateOf(false) }
+    var showFileBrowser by remember { mutableStateOf(false) }
+    var fileSuggestions by remember { mutableStateOf<List<HostFileEntry>>(emptyList()) }
+    val atMentionQuery = remember(text) { extractAtMentionQuery(text) }
+    LaunchedEffect(atMentionQuery, ui.agent?.online, ui.agent?.redacted, onListFiles) {
+        if (atMentionQuery == null || onListFiles == null || ui.agent?.online != true || ui.agent.redacted) {
+            fileSuggestions = emptyList()
+            return@LaunchedEffect
+        }
+        kotlinx.coroutines.delay(150)
+        fileSuggestions = onListFiles(atMentionQuery.ifEmpty { null }).getOrDefault(emptyList())
+    }
     var viewingSentBlob by remember { mutableStateOf<AttachmentRef?>(null) }
     val mediaScope = rememberCoroutineScope()
     val mediaThumbnailCache = remember { mutableStateMapOf<String, ImageBitmap>() }
@@ -221,6 +236,7 @@ fun ChatContent(
                                 null
                             },
                         onDownloadFile = onDownloadFile,
+                        onBrowseFiles = if (onListFiles != null && onReadFile != null) ({ showFileBrowser = true }) else null,
                     ),
             )
         },
@@ -318,6 +334,11 @@ fun ChatContent(
                     onSendTerminalCommand = onSendTerminalCommand,
                     voiceInputHost = voiceInputHost,
                     isVoiceInputAvailable = isVoiceInputAvailable,
+                    fileSuggestions = fileSuggestions,
+                    onSelectFileSuggestion = { path ->
+                        onText(applyAtMention(text, path))
+                        fileSuggestions = emptyList()
+                    },
                 )
             }
         }
@@ -342,6 +363,17 @@ fun ChatContent(
             onShare = onShareChatImage?.let { share -> { share(activeSentBlob) } },
             onDismiss = { viewingSentBlob = null },
             onConfirm = { viewingSentBlob = null },
+        )
+    }
+
+    if (showFileBrowser && onListFiles != null && onReadFile != null) {
+        FileBrowserSheet(
+            cwd = agent?.cwd.orEmpty(),
+            onListFiles = onListFiles,
+            onReadFile = onReadFile,
+            onMentionFile = { path -> onText(applyAtMention(text, path)) },
+            onDownloadFile = onDownloadFile,
+            onDismiss = { showFileBrowser = false },
         )
     }
 
@@ -569,6 +601,8 @@ fun ChatScreen(
         onRetryUserMessage = vm::retryUserMessage,
         onOpenDiff = vm::openDiffSheet,
         onDownloadFile = handleDownloadFile,
+        onListFiles = vm::listAgentFiles,
+        onReadFile = vm::readAgentFile,
         onSendTerminalCommand = vm::sendTerminalCommand,
         onSwitchAgent = onSwitchAgent,
         onOpenPrompt = onOpenPrompt,
@@ -726,6 +760,8 @@ internal fun Composer(
     onSendTerminalCommand: ((String) -> Unit)? = null,
     voiceInputHost: VoiceInputHost? = null,
     isVoiceInputAvailable: Boolean = false,
+    fileSuggestions: List<HostFileEntry> = emptyList(),
+    onSelectFileSuggestion: ((String) -> Unit)? = null,
 ) {
     var cameraTarget by remember { mutableStateOf<Uri?>(null) }
     var previewTarget by remember { mutableStateOf<ImagePreviewTarget?>(null) }
@@ -846,6 +882,7 @@ internal fun Composer(
                 voiceListeningText = stringResource(R.string.voice_listening),
                 voiceInputDescription = stringResource(R.string.action_voice_input),
                 showShortcuts = showShortcuts,
+                fileSuggestions = fileSuggestions,
             ),
         actions =
             ChatComposerActions(
@@ -880,6 +917,7 @@ internal fun Composer(
                 onAbort = onAbort,
                 onDismissShortcuts = onDismissShortcuts,
                 onSendTerminalCommand = onSendTerminalCommand,
+                onSelectFileSuggestion = onSelectFileSuggestion,
             ),
     )
 

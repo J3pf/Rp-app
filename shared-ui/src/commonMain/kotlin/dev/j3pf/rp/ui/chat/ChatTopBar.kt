@@ -138,6 +138,7 @@ data class ChatTopBarActions(
     val onToggleQuickShortcuts: (() -> Unit)? = null,
     val onOpenMultitaskSwitcher: (() -> Unit)? = null,
     val onDownloadFile: ((String) -> Unit)? = null,
+    val onBrowseFiles: (() -> Unit)? = null,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -246,6 +247,7 @@ fun ChatTopBar(
     val onToggleQuickShortcuts = actions.onToggleQuickShortcuts
     val onOpenMultitaskSwitcher = actions.onOpenMultitaskSwitcher
     val onDownloadFile = actions.onDownloadFile
+    val onBrowseFiles = actions.onBrowseFiles
 
     var showQuitDialog by remember { mutableStateOf(false) }
     var showDownloadFileDialog by remember { mutableStateOf(false) }
@@ -426,6 +428,15 @@ fun ChatTopBar(
                             onClick = {
                                 menu = false
                                 onOpenDiff()
+                            },
+                        )
+                    }
+                    if (!readOnly && onBrowseFiles != null && agent?.online == true && !agent.redacted) {
+                        DropdownMenuItem(
+                            text = { Text("Explorar archivos…") },
+                            onClick = {
+                                menu = false
+                                onBrowseFiles()
                             },
                         )
                     }

@@ -14,6 +14,10 @@ import dev.j3pf.rp.protocol.HerdrTarget
 import dev.j3pf.rp.protocol.HostDirs
 import dev.j3pf.rp.protocol.HostFileExport
 import dev.j3pf.rp.protocol.HostFileExportResult
+import dev.j3pf.rp.protocol.HostFileRead
+import dev.j3pf.rp.protocol.HostFileReadResult
+import dev.j3pf.rp.protocol.HostFilesList
+import dev.j3pf.rp.protocol.HostFilesListResult
 import dev.j3pf.rp.protocol.HostGitDiff
 import dev.j3pf.rp.protocol.HostGitDiffResult
 import dev.j3pf.rp.protocol.HostGitDiscard
@@ -100,6 +104,26 @@ class HostRepository
         ): HostResult<HostFileExportResult> =
             ask(MsgType.HOST_FILE_EXPORT, HostFileExport(machineId, cwd, path), timeoutMs = 45_000) {
                 it.body<HostFileExportResult>()
+            }
+
+        override suspend fun listFiles(
+            machineId: String,
+            cwd: String,
+            query: String?,
+            limit: Int,
+        ): HostResult<HostFilesListResult> =
+            ask(MsgType.HOST_FILES_LIST, HostFilesList(machineId, cwd, query?.takeIf { it.isNotBlank() }, limit)) {
+                it.body<HostFilesListResult>()
+            }
+
+        override suspend fun readFile(
+            machineId: String,
+            cwd: String,
+            path: String,
+            maxBytes: Int,
+        ): HostResult<HostFileReadResult> =
+            ask(MsgType.HOST_FILE_READ, HostFileRead(machineId, cwd, path, maxBytes)) {
+                it.body<HostFileReadResult>()
             }
 
         override suspend fun resumeAgent(agent: AgentSummary): HostResult<HostSpawned> {

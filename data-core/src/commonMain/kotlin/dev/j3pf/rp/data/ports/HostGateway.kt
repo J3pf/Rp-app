@@ -4,6 +4,8 @@ import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.HerdrLayout
 import dev.j3pf.rp.protocol.HostDirs
 import dev.j3pf.rp.protocol.HostFileExportResult
+import dev.j3pf.rp.protocol.HostFileReadResult
+import dev.j3pf.rp.protocol.HostFilesListResult
 import dev.j3pf.rp.protocol.HostGitDiffResult
 import dev.j3pf.rp.protocol.HostGitDiscardResult
 import dev.j3pf.rp.protocol.HostInfo
@@ -51,6 +53,20 @@ interface HostGateway {
         cwd: String,
         path: String,
     ): HostResult<HostFileExportResult> = HostResult.Failed("Exportación de archivos no soportada")
+
+    suspend fun listFiles(
+        machineId: String,
+        cwd: String,
+        query: String? = null,
+        limit: Int = 60,
+    ): HostResult<HostFilesListResult> = HostResult.Failed("Explorador de archivos no soportado")
+
+    suspend fun readFile(
+        machineId: String,
+        cwd: String,
+        path: String,
+        maxBytes: Int = 65_536,
+    ): HostResult<HostFileReadResult> = HostResult.Failed("Lectura de archivos no soportada")
 
     /** Android keeps today's resume-argument derivation; common callers pass the agent unchanged. */
     suspend fun resumeAgent(agent: AgentSummary): HostResult<HostSpawned>
