@@ -258,6 +258,22 @@ Dirty `iosApp/iosApp.xcodeproj/project.pbxproj` before the rebase, exact minimal
   its own tests and its own story. `SettingsKeys` pins the production key names verbatim and
   `SettingsContractIdentityTest` is the guard, so any rename is a defect, not a choice.
 
+- T26 OPEN — next session's first unit: **S12/T13 failure states and S13/T14 project selection**, on
+  `feat/onboarding-production`'s landing. Everything needed is already decided:
+  scope granted in L33 (six source surfaces plus two test files, additive settings only), and the
+  persistence question is **answered**: `AppSettings.selectedContext` plus
+  `SettingsStore.setSelectedContext` already cover the picker's persisted preselection, so the unit
+  needs **no** persisted key, default or shape change and the migration stop condition never fires.
+  What remains is implementation: five failure states with honest labels and an action where one
+  exists (sealed-content-unavailable included; where the cause is unknown, say what the app can see),
+  and a picker proving basename+host, stable ordering, persisted preselection, explicit confirm and
+  routing to the first chat.
+- L34 Landing, not releasing. The onboarding branch lands on `main` as an additive, gated partial.
+  **Not implemented** and carried in the release notes with that weight: S12/T13, S13/T14. **Not
+  regenerated** on purpose: S14's six screenshot baselines. **Unproven**: S16/S17's iOS flow through
+  the real `ios.yml` workflow — "compiles for the simulator" is not "installs and launches". The
+  v0.11.0 decision waits until S12/T13 and S13/T14 exist; onboarding is not described as complete.
+
 ## Native review of the integration slice (gate verdict: one blocker, disproven)
 
 DUE, not self-initiated: `assess` returned `reviewDue: true` with `reviewDueReason: high_risk`, native `risk: high`, and the escalated Task Size item 2 (security) applied. So this one counts as a gate verdict, and its outcome is **one blocker, disproven**.
