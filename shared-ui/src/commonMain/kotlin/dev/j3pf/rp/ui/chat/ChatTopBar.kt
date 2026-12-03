@@ -146,6 +146,7 @@ data class ChatTopBarActions(
     val onToggleHandsFreeVoice: (() -> Unit)? = null,
     val onStopSpeaking: (() -> Unit)? = null,
     val onOpenLiveTerminal: (() -> Unit)? = null,
+    val onOpenDevPort: ((Int) -> Unit)? = null,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -260,6 +261,7 @@ fun ChatTopBar(
     val onToggleHandsFreeVoice = actions.onToggleHandsFreeVoice
     val onStopSpeaking = actions.onStopSpeaking
     val onOpenLiveTerminal = actions.onOpenLiveTerminal
+    val onOpenDevPort = actions.onOpenDevPort
 
     var showQuitDialog by remember { mutableStateOf(false) }
     var showDownloadFileDialog by remember { mutableStateOf(false) }
@@ -835,6 +837,15 @@ fun ChatTopBar(
                                 expanded = portMenuExpanded,
                                 onDismissRequest = { portMenuExpanded = false },
                             ) {
+                                if (onOpenDevPort != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Abrir preview remoto (túnel)") },
+                                        onClick = {
+                                            portMenuExpanded = false
+                                            onOpenDevPort(devPort.port)
+                                        },
+                                    )
+                                }
                                 DropdownMenuItem(
                                     text = { Text("Copiar $localUrl") },
                                     onClick = {

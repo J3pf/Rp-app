@@ -73,6 +73,11 @@ class FixturesTest {
                     MsgType.PUSH_NOTIFY -> env.body<PushNotify>()
                     MsgType.HOSTS_UPDATE -> env.body<HostsUpdate>()
                     MsgType.HOST_FILE_EXPORT_RESULT -> env.body<HostFileExportResult>()
+                    MsgType.HOST_FILES_LIST_RESULT -> env.body<HostFilesListResult>()
+                    MsgType.HOST_FILE_READ_RESULT -> env.body<HostFileReadResult>()
+                    MsgType.HOST_TERM_SNAPSHOT_RESULT -> env.body<HostTermSnapshotResult>()
+                    MsgType.HOST_TERM_INPUT_RESULT -> env.body<HostTermInputResult>()
+                    MsgType.HOST_PREVIEW_OPENED -> env.body<HostPreviewOpened>()
                     MsgType.MESH_SNAPSHOT, MsgType.MESH_UPDATE -> env.body<MeshSnapshot>()
                     MsgType.MESH_COMM -> env.body<MeshCommEvent>()
                     else -> Unit // mensajes del lado plugin/host que la app no consume
@@ -135,6 +140,26 @@ class FixturesTest {
 
                     MsgType.HOST_FILE_EXPORT -> {
                         RpJson.encodeToJsonElement(HostFileExport.serializer(), env.body<HostFileExport>())
+                    }
+
+                    MsgType.HOST_FILES_LIST -> {
+                        RpJson.encodeToJsonElement(HostFilesList.serializer(), env.body<HostFilesList>())
+                    }
+
+                    MsgType.HOST_FILE_READ -> {
+                        RpJson.encodeToJsonElement(HostFileRead.serializer(), env.body<HostFileRead>())
+                    }
+
+                    MsgType.HOST_TERM_SNAPSHOT -> {
+                        RpJson.encodeToJsonElement(HostTermSnapshot.serializer(), env.body<HostTermSnapshot>())
+                    }
+
+                    MsgType.HOST_TERM_INPUT -> {
+                        RpJson.encodeToJsonElement(HostTermInput.serializer(), env.body<HostTermInput>())
+                    }
+
+                    MsgType.HOST_PREVIEW_OPEN -> {
+                        RpJson.encodeToJsonElement(HostPreviewOpen.serializer(), env.body<HostPreviewOpen>())
                     }
 
                     MsgType.USER_MESSAGE -> {

@@ -34,6 +34,7 @@ import dev.j3pf.rp.protocol.HostFileEntry
 import dev.j3pf.rp.protocol.HostFileReadResult
 import dev.j3pf.rp.protocol.HostTermInputResult
 import dev.j3pf.rp.protocol.HostTermSnapshotResult
+import dev.j3pf.rp.protocol.resolvePreviewUrl
 import dev.j3pf.rp.protocol.HostGitDiffResult
 import dev.j3pf.rp.protocol.Prompt
 import dev.j3pf.rp.ui.agents.indexOpenPromptsByAgent
@@ -729,6 +730,22 @@ class ChatViewModel
             if (!agent.online || agent.redacted) return Result.failure(IllegalStateException("Terminal no disponible"))
             return when (val r = hostRepo.termInput(agent.machineId, paneId, backend, text, keys)) {
                 is HostResult.Ok -> Result.success(r.value)
+                is HostResult.Failed -> Result.failure(IllegalStateException(r.message))
+            }
+        }
+
+        suspend fun openDevPortPreview(port: Int): Result<String> {
+            val agent = state.value.agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
+            if (!agent.online || agent.redacted) return Result.failure(IllegalStateException("Preview no disponible"))
+            return when (val r = hostRepo.openPreview(agent.machineId, agent.agentId, port)) {
+                is HostResult.Ok -> {
+                    val url = resolvePreviewUrl(r.value, hostRepo.currentRelayUrl())
+                    if (url != null) {
+                        Result.success(url)
+                    } else {
+                        Result.failure(IllegalStateException("URL de preview inválida"))
+                    }
+                }
                 is HostResult.Failed -> Result.failure(IllegalStateException(r.message))
             }
         }

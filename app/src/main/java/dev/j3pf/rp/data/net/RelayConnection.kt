@@ -121,6 +121,8 @@ class RelayConnection
                 }.launchIn(scope)
         }
 
+        fun currentRelayUrl(): String? = secrets.current()?.relayUrl
+
         fun start() {
             if (secrets.current() != null) socket.start()
         }

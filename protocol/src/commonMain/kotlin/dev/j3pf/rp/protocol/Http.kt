@@ -321,3 +321,38 @@ data class HostTermInputResult(
     val ok: Boolean = false,
     val error: String? = null,
 )
+
+@Serializable
+data class HostPreviewOpen(
+    val machineId: String,
+    val agentId: String,
+    val port: Int,
+)
+
+@Serializable
+data class HostPreviewOpened(
+    val url: String = "",
+    val path: String = "",
+    val port: Int = 0,
+    @Serializable(with = LenientLongSerializer::class)
+    val expiresAt: Long = 0L,
+)
+
+/**
+ * Resolves a safe HTTP(S) preview URL from a relay [HostPreviewOpened] response.
+ * Rejects non-HTTP(S) schemes so untrusted URLs can never launch arbitrary intents.
+ */
+fun resolvePreviewUrl(
+    opened: HostPreviewOpened,
+    relayBaseUrl: String?,
+): String? {
+    val rawUrl = opened.url.trim()
+    if (rawUrl.startsWith("https://") || rawUrl.startsWith("http://")) {
+        return rawUrl
+    }
+    val rawPath = opened.path.trim().ifEmpty { rawUrl }
+    if (!rawPath.startsWith("/preview/")) return null
+    val base = relayBaseUrl?.trim()?.trimEnd('/') ?: return null
+    if (!base.startsWith("https://") && !base.startsWith("http://")) return null
+    return base + rawPath
+}

@@ -65,10 +65,13 @@ import dev.j3pf.rp.protocol.HostFileRead
 import dev.j3pf.rp.protocol.HostFileReadResult
 import dev.j3pf.rp.protocol.HostFilesList
 import dev.j3pf.rp.protocol.HostFilesListResult
+import dev.j3pf.rp.protocol.HostPreviewOpen
+import dev.j3pf.rp.protocol.HostPreviewOpened
 import dev.j3pf.rp.protocol.HostTermInput
 import dev.j3pf.rp.protocol.HostTermInputResult
 import dev.j3pf.rp.protocol.HostTermSnapshot
 import dev.j3pf.rp.protocol.HostTermSnapshotResult
+import dev.j3pf.rp.protocol.resolvePreviewUrl
 import dev.j3pf.rp.protocol.HostGitDiff
 import dev.j3pf.rp.protocol.HostGitDiffResult
 import dev.j3pf.rp.protocol.HostGitDiscard
@@ -1732,6 +1735,41 @@ class SharedAppController(
             is WsReply.Ok ->
                 runCatching { reply.envelope.body<HostTermInputResult>() }
                     .fold(onSuccess = { Result.success(it) }, onFailure = { Result.failure(it) })
+            is WsReply.Error -> Result.failure(IllegalStateException(reply.message.ifBlank { reply.code }))
+            else -> Result.failure(IllegalStateException("Sin respuesta del host"))
+        }
+    }
+
+    suspend fun openDevPortPreview(
+        agent: AgentSummary?,
+        port: Int,
+    ): Result<String> {
+        val target = agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
+        if (!target.online || target.redacted) return Result.failure(IllegalStateException("Preview no disponible"))
+        return when (
+            val reply =
+                wsClient.request(
+                    Envelope.of(
+                        MsgType.HOST_PREVIEW_OPEN,
+                        HostPreviewOpen(target.machineId, target.agentId, port),
+                        id = newId(),
+                    ),
+                    timeoutMs = 10_000L,
+                )
+        ) {
+            is WsReply.Ok ->
+                runCatching { reply.envelope.body<HostPreviewOpened>() }
+                    .fold(
+                        onSuccess = { opened ->
+                            val url = resolvePreviewUrl(opened, secrets.current()?.relayUrl)
+                            if (url != null) {
+                                Result.success(url)
+                            } else {
+                                Result.failure(IllegalStateException("URL de preview inválida"))
+                            }
+                        },
+                        onFailure = { Result.failure(it) },
+                    )
             is WsReply.Error -> Result.failure(IllegalStateException(reply.message.ifBlank { reply.code }))
             else -> Result.failure(IllegalStateException("Sin respuesta del host"))
         }

@@ -25,6 +25,8 @@ import dev.j3pf.rp.protocol.HostGitDiscardResult
 import dev.j3pf.rp.protocol.HostInfo
 import dev.j3pf.rp.protocol.HostListDirs
 import dev.j3pf.rp.protocol.HostMachineRef
+import dev.j3pf.rp.protocol.HostPreviewOpen
+import dev.j3pf.rp.protocol.HostPreviewOpened
 import dev.j3pf.rp.protocol.HostSpawn
 import dev.j3pf.rp.protocol.HostSpawned
 import dev.j3pf.rp.protocol.HostTermInput
@@ -150,6 +152,17 @@ class HostRepository
             ask(MsgType.HOST_TERM_INPUT, HostTermInput(machineId, paneId, backend, text, keys), timeoutMs = 8_000) {
                 it.body<HostTermInputResult>()
             }
+
+        override suspend fun openPreview(
+            machineId: String,
+            agentId: String,
+            port: Int,
+        ): HostResult<HostPreviewOpened> =
+            ask(MsgType.HOST_PREVIEW_OPEN, HostPreviewOpen(machineId, agentId, port), timeoutMs = 10_000) {
+                it.body<HostPreviewOpened>()
+            }
+
+        fun currentRelayUrl(): String? = connection.currentRelayUrl()
 
         override suspend fun resumeAgent(agent: AgentSummary): HostResult<HostSpawned> {
             val sessionId = agent.agentId.substringAfter(':')

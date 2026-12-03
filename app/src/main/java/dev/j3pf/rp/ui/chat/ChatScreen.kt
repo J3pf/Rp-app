@@ -118,6 +118,7 @@ fun ChatContent(
     onReadFile: (suspend (String) -> Result<HostFileReadResult>)? = null,
     onTermSnapshot: (suspend (String, String?) -> Result<HostTermSnapshotResult>)? = null,
     onTermInput: (suspend (String, String?, String?, List<String>?) -> Result<HostTermInputResult>)? = null,
+    onOpenDevPort: ((Int) -> Unit)? = null,
     onSendTerminalCommand: ((String) -> Unit)? = null,
     onSwitchAgent: (String) -> Unit = {},
     onOpenPrompt: ((String) -> Unit)? = null,
@@ -278,6 +279,7 @@ fun ChatContent(
                             } else {
                                 null
                             },
+                        onOpenDevPort = onOpenDevPort,
                     ),
             )
         },
@@ -660,6 +662,23 @@ fun ChatScreen(
         onReadFile = vm::readAgentFile,
         onTermSnapshot = { paneId, backend -> vm.termSnapshot(paneId, backend) },
         onTermInput = { paneId, backend, inputText, keys -> vm.termInput(paneId, backend, inputText, keys) },
+        onOpenDevPort = { port ->
+            scope.launch {
+                vm
+                    .openDevPortPreview(port)
+                    .onSuccess { url ->
+                        val ctx = activity ?: applicationContext
+                        val viewIntent =
+                            Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                if (activity == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                        runCatching { ctx.startActivity(viewIntent) }
+                            .onFailure { snackbar.showSnackbar("No se pudo abrir el navegador para $url") }
+                    }.onFailure { err ->
+                        snackbar.showSnackbar(err.message ?: "No se pudo abrir preview del puerto $port")
+                    }
+            }
+        },
         onSendTerminalCommand = vm::sendTerminalCommand,
         onSwitchAgent = onSwitchAgent,
         onOpenPrompt = onOpenPrompt,

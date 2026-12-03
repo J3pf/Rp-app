@@ -48,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -996,6 +997,7 @@ private fun SharedChatScreen(
     val isSpeaking by ttsSpeaker.isSpeaking.collectAsState()
     var refreshing by remember { mutableStateOf(false) }
     var viewingMediaBlob by remember(agentId) { mutableStateOf<AttachmentRef?>(null) }
+    val uriHandler = LocalUriHandler.current
     val mediaScope = rememberCoroutineScope()
     val mediaThumbnailCache = remember(agentId) { mutableStateMapOf<String, ImageBitmap>() }
     val mediaThumbnailOrder = remember(agentId) { ArrayDeque<String>() }
@@ -1165,6 +1167,27 @@ private fun SharedChatScreen(
                             onOpenLiveTerminal =
                                 if (!effectiveReadOnly && liveTerminalTarget != null) {
                                     { showLiveTerminal = true }
+                                } else {
+                                    null
+                                },
+                            onOpenDevPort =
+                                if (!effectiveReadOnly && agent?.online == true && !agent.redacted) {
+                                    { port ->
+                                        mediaScope.launch {
+                                            appController
+                                                .openDevPortPreview(agent, port)
+                                                .onSuccess { url ->
+                                                    runCatching { uriHandler.openUri(url) }
+                                                        .onFailure {
+                                                            snackbarHostState.showSnackbar("No se pudo abrir el preview remoto")
+                                                        }
+                                                }.onFailure { err ->
+                                                    snackbarHostState.showSnackbar(
+                                                        err.message ?: "No se pudo abrir preview del puerto $port",
+                                                    )
+                                                }
+                                        }
+                                    }
                                 } else {
                                     null
                                 },

@@ -9,6 +9,7 @@ import dev.j3pf.rp.protocol.HostFilesListResult
 import dev.j3pf.rp.protocol.HostGitDiffResult
 import dev.j3pf.rp.protocol.HostGitDiscardResult
 import dev.j3pf.rp.protocol.HostInfo
+import dev.j3pf.rp.protocol.HostPreviewOpened
 import dev.j3pf.rp.protocol.HostSpawn
 import dev.j3pf.rp.protocol.HostSpawned
 import dev.j3pf.rp.protocol.HostTermInputResult
@@ -84,6 +85,12 @@ interface HostGateway {
         text: String? = null,
         keys: List<String>? = null,
     ): HostResult<HostTermInputResult> = HostResult.Failed("Entrada de terminal no soportada")
+
+    suspend fun openPreview(
+        machineId: String,
+        agentId: String,
+        port: Int,
+    ): HostResult<HostPreviewOpened> = HostResult.Failed("Preview remoto no soportado")
 
     /** Android keeps today's resume-argument derivation; common callers pass the agent unchanged. */
     suspend fun resumeAgent(agent: AgentSummary): HostResult<HostSpawned>
