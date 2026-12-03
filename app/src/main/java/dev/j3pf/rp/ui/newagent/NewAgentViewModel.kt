@@ -8,6 +8,7 @@ import dev.j3pf.rp.data.repo.HostRepository
 import dev.j3pf.rp.data.repo.MachinesRepository
 import dev.j3pf.rp.protocol.HerdrTarget
 import dev.j3pf.rp.protocol.HostSpawn
+import dev.j3pf.rp.protocol.HostWorktreeSpec
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -139,6 +140,12 @@ class NewAgentViewModel
 
         fun setPrompt(v: String) = form.update { it.copy(initialPrompt = v) }
 
+        fun setUseWorktree(enabled: Boolean) = form.update { it.copy(useWorktree = enabled) }
+
+        fun setWorktreeBranch(v: String) = form.update { it.copy(worktreeBranch = v) }
+
+        fun setWorktreeBaseRef(v: String) = form.update { it.copy(worktreeBaseRef = v) }
+
         fun create() {
             val ui = state.value
             val f = ui.form
@@ -155,6 +162,15 @@ class NewAgentViewModel
                 } else {
                     null
                 }
+            val worktree =
+                if (f.useWorktree && f.worktreeBranch.isNotBlank()) {
+                    HostWorktreeSpec(
+                        branch = f.worktreeBranch.trim(),
+                        baseRef = f.worktreeBaseRef.trim().ifEmpty { null },
+                    )
+                } else {
+                    null
+                }
             form.update { it.copy(spawning = true, error = null) }
             viewModelScope.launch {
                 val r =
@@ -167,6 +183,7 @@ class NewAgentViewModel
                             backend = backend,
                             herdrTarget = target,
                             initialPrompt = f.initialPrompt.trim().ifEmpty { null },
+                            worktree = worktree,
                         ),
                     )
                 form.update {

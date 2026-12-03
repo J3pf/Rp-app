@@ -202,6 +202,12 @@ data class HerdrTarget(
 )
 
 @Serializable
+data class HostWorktreeSpec(
+    val branch: String,
+    val baseRef: String? = null,
+)
+
+@Serializable
 data class HostSpawn(
     val machineId: String,
     val cwd: String,
@@ -211,6 +217,7 @@ data class HostSpawn(
     val herdrTarget: HerdrTarget? = null,
     val initialPrompt: String? = null,
     val sessionId: String? = null,
+    val worktree: HostWorktreeSpec? = null,
 )
 
 @Serializable
@@ -220,6 +227,8 @@ data class HostSpawned(
     val herdr: HerdrSpawnLoc? = null,
     val tmuxSession: String? = null,
     val rex: RexSpawnLoc? = null,
+    val worktreePath: String? = null,
+    val worktreeBranch: String? = null,
 )
 
 @Serializable

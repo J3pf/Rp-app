@@ -67,6 +67,7 @@ import dev.j3pf.rp.protocol.HostInfo
 import dev.j3pf.rp.protocol.HostListDirs
 import dev.j3pf.rp.protocol.HostMachineRef
 import dev.j3pf.rp.protocol.HostSpawn
+import dev.j3pf.rp.protocol.HostWorktreeSpec
 import dev.j3pf.rp.protocol.HostsUpdate
 import dev.j3pf.rp.protocol.MachinePatch
 import dev.j3pf.rp.protocol.MachinePrefs
@@ -1836,6 +1837,15 @@ class SharedAppController(
                 } else {
                     null
                 }
+            val worktree =
+                if (f.useWorktree && f.worktreeBranch.isNotBlank()) {
+                    HostWorktreeSpec(
+                        branch = f.worktreeBranch.trim(),
+                        baseRef = f.worktreeBaseRef.trim().ifEmpty { null },
+                    )
+                } else {
+                    null
+                }
             val reply =
                 wsClient.request(
                     Envelope.of(
@@ -1848,6 +1858,7 @@ class SharedAppController(
                             backend = effectiveBackend,
                             herdrTarget = target,
                             initialPrompt = f.initialPrompt.trim().ifEmpty { null },
+                            worktree = worktree,
                         ),
                         id = newId(),
                     ),

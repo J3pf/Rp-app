@@ -354,6 +354,9 @@ fun RemotePiApp(controller: SharedAppController? = null) {
                                     onSetName = { n -> appController.updateNewAgentForm { it.copy(name = n) } },
                                     onSetPrompt = { p -> appController.updateNewAgentForm { it.copy(initialPrompt = p) } },
                                     onCreate = appController::createNewAgent,
+                                    onSetUseWorktree = { on -> appController.updateNewAgentForm { it.copy(useWorktree = on) } },
+                                    onSetWorktreeBranch = { b -> appController.updateNewAgentForm { it.copy(worktreeBranch = b) } },
+                                    onSetWorktreeBaseRef = { r -> appController.updateNewAgentForm { it.copy(worktreeBaseRef = r) } },
                                     herdrSection = {
                                         HerdrPlacementSection(
                                             ui = newAgentUi,

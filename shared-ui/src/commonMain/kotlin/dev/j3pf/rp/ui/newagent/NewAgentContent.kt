@@ -31,6 +31,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -66,6 +67,9 @@ fun NewAgentContent(
     onSetPrompt: (String) -> Unit,
     onCreate: () -> Unit,
     modifier: Modifier = Modifier,
+    onSetUseWorktree: (Boolean) -> Unit = {},
+    onSetWorktreeBranch: (String) -> Unit = {},
+    onSetWorktreeBaseRef: (String) -> Unit = {},
     herdrSection: @Composable () -> Unit = {},
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
 ) {
@@ -196,6 +200,46 @@ fun NewAgentContent(
                             if (f.dirs.isEmpty() && !f.loadingDirs) {
                                 Text("Sin subcarpetas", Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
                             }
+                        }
+                    }
+                }
+                OutlinedCard(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    shape = RpShapes.card,
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text("Crear en git worktree aislado", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Text(
+                                    "Crea una rama y carpeta aislada sin tocar tus cambios locales",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(checked = f.useWorktree, onCheckedChange = onSetUseWorktree)
+                        }
+                        if (f.useWorktree) {
+                            OutlinedTextField(
+                                value = f.worktreeBranch,
+                                onValueChange = onSetWorktreeBranch,
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("Nombre de la rama nueva") },
+                                placeholder = { Text("feat/mi-tarea") },
+                                singleLine = true,
+                            )
+                            OutlinedTextField(
+                                value = f.worktreeBaseRef,
+                                onValueChange = onSetWorktreeBaseRef,
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("Rama base (opcional, por defecto HEAD)") },
+                                placeholder = { Text("main") },
+                                singleLine = true,
+                            )
                         }
                     }
                 }
