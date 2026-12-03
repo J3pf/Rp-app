@@ -53,6 +53,7 @@ import dev.j3pf.rp.protocol.AppHello
 import dev.j3pf.rp.protocol.AppInfo
 import dev.j3pf.rp.protocol.AppWelcome
 import dev.j3pf.rp.protocol.ArchivedAgentSummary
+import dev.j3pf.rp.protocol.ContentCodec
 import dev.j3pf.rp.protocol.Danger
 import dev.j3pf.rp.protocol.Delivery
 import dev.j3pf.rp.protocol.DeliveryMethod
@@ -194,6 +195,11 @@ class SharedAppController(
         // Modo directo: si el almacén de secretos también guarda el par E2E, desde aquí los campos
         // sellados llegan descifrados al resto de la app (Android lo instala en su Application).
         (secrets as? DeviceKeyStore)?.let { E2eContentHub.install(it) { secrets.current()?.fingerprint } }
+        // Mismo gancho que en Android: `Envelope.parse` entrega el cuerpo ya descifrado a todo el que lo
+        // lea, y el directorio de claves (`app.welcome`, `machines.update`, `agents.update`) se alimenta
+        // en esa misma pasada. Fuera de toda rama de éxito: un descifrado fallido no debe impedir
+        // aprender la clave del mensaje siguiente.
+        ContentCodec.unseal = E2eContentHub::resolve
     }
 
     private val storeLock = RelayLock()

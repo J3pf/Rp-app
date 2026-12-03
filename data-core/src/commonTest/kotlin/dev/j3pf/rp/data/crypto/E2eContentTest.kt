@@ -1,5 +1,6 @@
 package dev.j3pf.rp.data.crypto
 
+import dev.j3pf.rp.protocol.MsgType
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -17,7 +18,8 @@ import kotlin.test.assertTrue
 
 /**
  * Resolución del contenido sellado contra el vector de la máquina: la app abre lo que la máquina selló y
- * deja intacto lo que no puede abrir.
+ * deja intacto lo que no puede abrir. Los tipos usan `MsgType` del protocolo de la app; los literales
+ * anteriores (`prompt.open`, `prompt.settled`, `agent.snapshot`) pertenecían al vocabulario de agent-gateway.
  */
 @OptIn(ExperimentalEncodingApi::class)
 class E2eContentTest {
@@ -61,18 +63,18 @@ class E2eContentTest {
             buildJsonObject {
                 put("promptId", JsonPrimitive("P1"))
                 put("kind", JsonPrimitive("confirm"))
-                put("title", sealedField("prompt.open", "P1", "¿Permitir rm -rf?"))
-                put("message", sealedField("prompt.open", "P1", "El agente quiere borrar build"))
+                put("title", sealedField(MsgType.PROMPT_OPENED, "P1", "¿Permitir rm -rf?"))
+                put("message", sealedField(MsgType.PROMPT_OPENED, "P1", "El agente quiere borrar build"))
                 put(
                     "options",
                     buildJsonArray {
-                        add(buildJsonObject { put("id", JsonPrimitive("yes")); put("label", sealedField("prompt.open", "P1", "Permitir")) })
+                        add(buildJsonObject { put("id", JsonPrimitive("yes")); put("label", sealedField(MsgType.PROMPT_OPENED, "P1", "Permitir")) })
                         add(buildJsonObject { put("id", JsonPrimitive("no")); put("label", JsonPrimitive("Denegar")) })
                     },
                 )
             }
 
-        val out = content().unsealEnvelope("prompt.open", body)
+        val out = content().unsealEnvelope(MsgType.PROMPT_OPENED, body)
 
         assertEquals("¿Permitir rm -rf?", out["title"]!!.jsonPrimitive.content)
         assertEquals("El agente quiere borrar build", out["message"]!!.jsonPrimitive.content)
@@ -85,53 +87,53 @@ class E2eContentTest {
     }
 
     @Test
-    fun `opens streaming text, previews and snapshots`() {
+    fun `opens streaming text, previews and history`() {
         val event =
             buildJsonObject {
                 put("seq", JsonPrimitive(7))
                 put("kind", JsonPrimitive("text"))
-                put("text", sealedField("agent.event", null, "hola"))
-                put("preview", sealedField("agent.event", null, "hol"))
+                put("text", sealedField(MsgType.AGENT_EVENT, null, "hola"))
+                put("preview", sealedField(MsgType.AGENT_EVENT, null, "hol"))
             }
-        val outEvent = content().unsealEnvelope("agent.event", event)
+        val outEvent = content().unsealEnvelope(MsgType.AGENT_EVENT, event)
         assertEquals("hola", outEvent["text"]!!.jsonPrimitive.content)
         assertEquals("hol", outEvent["preview"]!!.jsonPrimitive.content)
         assertEquals(7, outEvent["seq"]!!.jsonPrimitive.content.toInt())
 
-        val snapshot =
+        val history =
             buildJsonObject {
                 put(
                     "messages",
                     buildJsonArray {
-                        add(buildJsonObject { put("seq", JsonPrimitive(1)); put("lastPreview", sealedField("agent.snapshot", "1", "uno")) })
+                        add(buildJsonObject { put("seq", JsonPrimitive(1)); put("lastPreview", sealedField(MsgType.AGENT_HISTORY, "1", "uno")) })
                     },
                 )
             }
-        val outSnapshot = content().unsealEnvelope("agent.snapshot", snapshot)
-        assertEquals("uno", outSnapshot["messages"]!!.jsonArray.first().jsonObject["lastPreview"]!!.jsonPrimitive.content)
+        val outHistory = content().unsealEnvelope(MsgType.AGENT_HISTORY, history)
+        assertEquals("uno", outHistory["messages"]!!.jsonArray.first().jsonObject["lastPreview"]!!.jsonPrimitive.content)
     }
 
     @Test
     fun `leaves the field sealed when the key is unknown or the AAD does not match`() {
-        val body = buildJsonObject { put("title", sealedField("prompt.open", "P1", "secreto")) }
+        val body = buildJsonObject { put("title", sealedField(MsgType.PROMPT_OPENED, "P1", "secreto")) }
 
         // No machine key for that sender.
-        val unknown = content(pubkeys = emptyMap()).unsealEnvelope("prompt.open", body)
+        val unknown = content(pubkeys = emptyMap()).unsealEnvelope(MsgType.PROMPT_OPENED, body)
         assertTrue(unknown["title"] is JsonObject)
 
         // Wrong shared secret: authentication fails, the sealed value is preserved.
-        val wrong = content(shared = ByteArray(32) { 1 }).unsealEnvelope("prompt.open", body)
+        val wrong = content(shared = ByteArray(32) { 1 }).unsealEnvelope(MsgType.PROMPT_OPENED, body)
         assertTrue(wrong["title"] is JsonObject)
 
         // Moved to another type: the AAD no longer matches.
-        val moved = content().unsealEnvelope("agent.event", body)
+        val moved = content().unsealEnvelope(MsgType.AGENT_EVENT, body)
         assertTrue(moved["title"] is JsonObject)
     }
 
     @Test
     fun `unknown message types pass through untouched`() {
         val body = buildJsonObject { put("status", JsonPrimitive("working")) }
-        assertEquals(body, content().unsealEnvelope("agent.status", body))
+        assertEquals(body, content().unsealEnvelope("test.unknown", body))
     }
 }
 
@@ -174,9 +176,9 @@ class E2eOutboundTest {
     @Test
     fun `seals for the machine of that agent and opens on the machine side`() {
         val content = E2eContent(identity())
-        content.observe("agents.update", directory())
+        content.observe(MsgType.AGENTS_UPDATE, directory())
 
-        val sealed = content.sealForAgent("m:s", "hola máquina", "user.message", "c1")
+        val sealed = content.sealForAgent("m:s", "hola máquina", MsgType.USER_MESSAGE, "c1")
         val value = sealed as? dev.j3pf.rp.protocol.TextOrSealed.Sealed
         assertNotNull(value)
 
@@ -186,13 +188,13 @@ class E2eOutboundTest {
             SealedContent.open(
                 machineKey,
                 SealedContent.Field.Sealed(value.keyId, value.nonce, value.ciphertext),
-                "user.message",
+                MsgType.USER_MESSAGE,
                 "c1",
             )
         assertEquals("hola máquina", opened)
         // Moving it to another message id must fail.
         assertNull(
-            SealedContent.open(machineKey, SealedContent.Field.Sealed(value.keyId, value.nonce, value.ciphertext), "user.message", "c2"),
+            SealedContent.open(machineKey, SealedContent.Field.Sealed(value.keyId, value.nonce, value.ciphertext), MsgType.USER_MESSAGE, "c2"),
         )
     }
 
@@ -201,23 +203,23 @@ class E2eOutboundTest {
         // No directory entry yet.
         assertEquals(
             "hola",
-            (E2eContent(identity()).sealForAgent("m:s", "hola", "user.message", "c1") as dev.j3pf.rp.protocol.TextOrSealed.Clear).text,
+            (E2eContent(identity()).sealForAgent("m:s", "hola", MsgType.USER_MESSAGE, "c1") as dev.j3pf.rp.protocol.TextOrSealed.Clear).text,
         )
 
         // Machine without pubkey: nothing to derive.
         val noKey = E2eContent(identity())
-        noKey.observe("agents.update", directory(pubkey = null))
-        assertTrue(noKey.sealForAgent("m:s", "hola", "user.message", "c1") is dev.j3pf.rp.protocol.TextOrSealed.Clear)
+        noKey.observe(MsgType.AGENTS_UPDATE, directory(pubkey = null))
+        assertTrue(noKey.sealForAgent("m:s", "hola", MsgType.USER_MESSAGE, "c1") is dev.j3pf.rp.protocol.TextOrSealed.Clear)
 
         // A different pinned fingerprint means the machine key cannot be trusted.
         val pinnedOther = E2eContent(identity(), pinnedFingerprint = { "AAAAAAAAAAAAAAAAAAAAAA" })
-        pinnedOther.observe("agents.update", directory())
-        assertTrue(pinnedOther.sealForAgent("m:s", "hola", "user.message", "c1") is dev.j3pf.rp.protocol.TextOrSealed.Clear)
+        pinnedOther.observe(MsgType.AGENTS_UPDATE, directory())
+        assertTrue(pinnedOther.sealForAgent("m:s", "hola", MsgType.USER_MESSAGE, "c1") is dev.j3pf.rp.protocol.TextOrSealed.Clear)
 
         // The matching pin seals.
         val pinnedOk = E2eContent(identity(), pinnedFingerprint = { machineKeyId })
-        pinnedOk.observe("agents.update", directory())
-        assertTrue(pinnedOk.sealForAgent("m:s", "hola", "user.message", "c1") is dev.j3pf.rp.protocol.TextOrSealed.Sealed)
+        pinnedOk.observe(MsgType.AGENTS_UPDATE, directory())
+        assertTrue(pinnedOk.sealForAgent("m:s", "hola", MsgType.USER_MESSAGE, "c1") is dev.j3pf.rp.protocol.TextOrSealed.Sealed)
     }
 
     @Test
@@ -225,15 +227,15 @@ class E2eOutboundTest {
         val body =
             buildJsonObject {
                 put("promptId", JsonPrimitive("P1"))
-                put("title", sealedFieldFor("prompt.open", "P1", "secreto"))
+                put("title", sealedFieldFor(MsgType.PROMPT_OPENED, "P1", "secreto"))
             }
         val pinnedOther = E2eContent(identity(), pinnedFingerprint = { "AAAAAAAAAAAAAAAAAAAAAA" })
-        pinnedOther.observe("machines.update", machinesDirectory())
-        assertTrue(pinnedOther.unsealEnvelope("prompt.open", body)["title"] is JsonObject)
+        pinnedOther.observe(MsgType.MACHINES_UPDATE, machinesDirectory())
+        assertTrue(pinnedOther.unsealEnvelope(MsgType.PROMPT_OPENED, body)["title"] is JsonObject)
 
         val pinnedOk = E2eContent(identity(), pinnedFingerprint = { machineKeyId })
-        pinnedOk.observe("machines.update", machinesDirectory())
-        assertEquals("secreto", pinnedOk.unsealEnvelope("prompt.open", body)["title"]!!.jsonPrimitive.content)
+        pinnedOk.observe(MsgType.MACHINES_UPDATE, machinesDirectory())
+        assertEquals("secreto", pinnedOk.unsealEnvelope(MsgType.PROMPT_OPENED, body)["title"]!!.jsonPrimitive.content)
     }
 
     private fun machinesDirectory() =
