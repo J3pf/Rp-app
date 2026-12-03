@@ -231,7 +231,8 @@ Dirty `iosApp/iosApp.xcodeproj/project.pbxproj` before the rebase, exact minimal
   and the delegated task disagree, the task does not win by fiat; the scope line is corrected first and
   the task is re-issued unchanged.
 
-- T27 OPEN — **the next session's FIRST unit, ahead of any feature work.** A suite that passes and
+- T27 OPEN — measured 2026-12-03, **not reproduced** (see the measurement block below). **The next
+  session's FIRST unit, ahead of any feature work.** A suite that passes and
   then refuses to exit. Observed on this tree: `:app:testDirectDebugUnitTest` recorded all 556 tests,
   `OnboardingParityTest` 6/6, no `<failure>` element in any XML — and the worker JVM never terminated,
   so Gradle killed the task at its configured 30m timeout (`OnboardingParityTest` local run, 31m28s).
@@ -241,6 +242,22 @@ Dirty `iosApp/iosApp.xcodeproj/project.pbxproj` before the rebase, exact minimal
   `Dispatchers.IO` scope (non-daemon threads) are never closed, so the tests finish and the JVM does
   not. The first act is a measurement — thread dump at the end of the run, or a single-test run that
   exits — not a fix.
+  **Measurement, 2026-12-03, branch `fix/t27-jvm-hang` @ `857108a`** (the same code the observation
+  came from: `origin/main` already contains every commit of `feat/onboarding-production`). JDK
+  Temurin 21.0.13, macOS 26.7.3, Gradle 9.8.2, `--rerun` on every run, one run at a time, each
+  wrapped in a sampler that dumps `jstack` for every JVM as soon as the XML test count stops moving
+  while the Gradle process is still alive:
+  - M1 `:app:testDirectDebugUnitTest --tests '*OnboardingParityTest*'` — 6 tests, 0 failures, 13.296 s
+    of test time, `BUILD SUCCESSFUL in 49s`, process exited, rc 0.
+  - M2 `:app:testDirectDebugUnitTest` — 100 suites, 556 tests, 0 failures, 0 errors, 2 skipped,
+    `BUILD SUCCESSFUL in 8m 15s` (501 s wall), process exited, rc 0.
+  No run hung, so no thread dump exists and the DataStore / `Dispatchers.IO` hypothesis is **untested —
+  neither confirmed nor refuted**, because no failure exercised it. What this does establish: the hang
+  is not deterministic on this tree, with this JDK and this load, and the earlier 31m28s observation
+  was not a property of the code alone. Two green runs are not proof of absence.
+  **Next step is capture, not fix:** when it recurs, the same sampler ships the `jstack` of the frozen
+  test worker, that artifact names the blocked thread, and only then does a fix get written. Do not
+  remove the load-bearing guard in L35 while waiting.
 - L35 The 60s ceiling in `OnboardingParityTest` is a DIAGNOSTIC, not a fix: it fails fast and names the
   store. `556f143` removed it on sound reasoning and was a net loss, reverted in `b18a176`. The lesson
   recorded with the revert: a guard that looks like a workaround can be load-bearing for a problem
@@ -323,6 +340,33 @@ Dirty `iosApp/iosApp.xcodeproj/project.pbxproj` before the rebase, exact minimal
   passes of one test across three trees is a real unknown-cause flake sitting on the shared branch.
   Note also the count difference: 494 Android tests on their tree versus 552 on the merged line —
   explainable or not, it should be explained rather than noticed later.
+
+- L40 T27 measured, **not reproduced** (branch `fix/t27-jvm-hang` @ `857108a`, JDK 21.0.13, Gradle
+  9.8.2, `--rerun`, sampler armed): M1 single class 6/6 in 13.296 s, `BUILD SUCCESSFUL in 49s`, rc 0;
+  M2 full suite 100 suites / 556 tests / 0 failures / 0 errors / 2 skipped, `BUILD SUCCESSFUL in
+  8m 15s`, rc 0. Both processes exited on their own; no `jstack` was needed because nothing hung.
+  Recorded as evidence of absence of a *deterministic* hang, nothing more: the DataStore /
+  `Dispatchers.IO` hypothesis never got exercised, so it is untested rather than disproven, and T27
+  stays open as a capture task. No source was changed by this unit.
+- L41 Relay contract facts, verified in relay source by the relay agent and recorded here before C2
+  leans on them (no app code touched). (a) `caps` is read **only** on `app.hello`:
+  `Rp-relay/src/ws/appGateway.ts:133` sets `this.conn.enc1 = (d.caps ?? []).includes("enc1")`, kept in
+  connection memory at `src/ws/conn.ts:49` and never persisted; `AgentHello` does not declare it
+  (`packages/protocol/src/agent.ts:20`). T18 already targets `AppHello`
+  (`packages/protocol/src/app.ts:86,91`; validator `Capability = "enc1" | string(1..32)`, `Caps`
+  `maxItems 16` at `packages/protocol/src/e2e.ts:33-35`), so T18 needs no correction. (b) With
+  `sealedFor` declared, only the targeted device's connection **with** `enc1` receives the sealed body;
+  every other connection receives `title: agentLabel ?? ""`, `message: null`, `options: []`,
+  `questions: null`, `redacted: true` (`src/domain/prompts.ts:239-241`) — an empty shape, not silence.
+  Sealed without `sealedFor`: nobody can open it and everyone gets that shape. Push ignores `caps`; the
+  sealed body travels per device in `payload.push` (`src/push/dispatcher.ts:455-464`). That is the wire
+  contract T22/C2 must assert on. (c) Pinning: relay `git diff v0.10.0..main` is one file and one line,
+  its ODD doc; `packages/protocol/fixtures` (146 files) is byte-identical between tag and `main`, so
+  what must be pinned is the immutable tag `v0.10.0` (`d1bb912`), not `main`. Path correction:
+  `protocol/src/test/resources/fixtures/relay` and `scripts/sync-fixtures.sh` live in Rp-app and copy
+  from relay's `packages/protocol/fixtures/`. **Open risk, not fixed here:** the `protocol` job in
+  `.github/workflows/ci.yml` clones relay `main`, so the contract gate is not immutable — a push to
+  relay `main` changes the reference without anyone deciding it. Pinning the tag is its own unit.
 
 ## Native review of the integration slice (gate verdict: one blocker, disproven)
 
