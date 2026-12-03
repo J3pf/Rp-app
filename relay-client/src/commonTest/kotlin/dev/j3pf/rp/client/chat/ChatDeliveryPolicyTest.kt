@@ -33,10 +33,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.JsonObject
 
 class ChatDeliveryPolicyTest {
     private class TestChatPlatform(
@@ -645,7 +641,7 @@ class ChatDeliveryPolicyTest {
         runTest {
             val platform = TestChatPlatform()
             var fakeNow = 1_000L
-            val origMsg = UserMessage(agentId = "agent-1", clientMsgId = "msg-retry-1", text = "retry me")
+            val origMsg = UserMessage(agentId = "agent-1", clientMsgId = "msg-retry-1", text = dev.j3pf.rp.protocol.TextOrSealed.of("retry me"))
             platform.putOutbox("relay-1", origMsg, fakeNow)
 
             val state =
@@ -840,7 +836,7 @@ class ChatDeliveryPolicyTest {
     fun flushOutboxPrunesPoisonedItemAfterMaxAttempts() =
         runTest {
             val platform = TestChatPlatform()
-            val msg = UserMessage(agentId = "agent-1", clientMsgId = "poison-1", text = "stuck")
+            val msg = UserMessage(agentId = "agent-1", clientMsgId = "poison-1", text = dev.j3pf.rp.protocol.TextOrSealed.of("stuck"))
             platform.putOutbox("relay-1", msg, 1_000L)
             var bumpCalls = 0
 

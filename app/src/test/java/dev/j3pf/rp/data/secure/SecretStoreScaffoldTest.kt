@@ -2,6 +2,7 @@ package dev.j3pf.rp.data.secure
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import dev.j3pf.rp.data.crypto.DEVICE_KEY_TAG
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -69,7 +70,8 @@ class SecretStoreScaffoldTest {
 
         // Encrypted at rest (S18 + APP-PERF-04): packed single encrypted session_v2 entry, no plaintext leaked.
         val prefs = context.getSharedPreferences("rp_secrets", Context.MODE_PRIVATE)
-        assertEquals(1, prefs.all.size)
+        // One packed session entry; the E2E device identity is a separate entry created at app start.
+        assertEquals(setOf(SecretStore.K_SESSION_V2), prefs.all.keys - DEVICE_KEY_TAG)
         assertTrue(prefs.contains(SecretStore.K_SESSION_V2))
         prefs.all.forEach { (k, v) ->
             val raw = v.toString()
@@ -95,7 +97,7 @@ class SecretStoreScaffoldTest {
 
         val prefs = context.getSharedPreferences("rp_secrets", Context.MODE_PRIVATE)
         // The packed session_v2 entry carries endpointKind and fingerprint inside the ciphertext.
-        assertEquals(1, prefs.all.size)
+        assertEquals(setOf(SecretStore.K_SESSION_V2), prefs.all.keys - DEVICE_KEY_TAG)
         prefs.all.forEach { (k, v) ->
             assertTrue("field $k leaked plaintext", !v.toString().contains(direct.fingerprint!!))
         }
@@ -114,6 +116,18 @@ class SecretStoreScaffoldTest {
         assertEquals(Session.ENDPOINT_RELAY, back?.endpointKind)
         assertNull(back?.fingerprint)
         assertTrue(back?.isDirect == false)
+    }
+
+    @Test
+    fun thePackedSessionAssertionIsNotVacuous() {
+        // Negative control for the intent assertion above: if an unexpected key appears in the store,
+        // `keys - DEVICE_KEY_TAG` must stop being exactly {session_v2}. Without this, "we changed the
+        // assertion" would be indistinguishable from "we loosened it".
+        SecretStore(context).save(session)
+        val prefs = context.getSharedPreferences("rp_secrets", Context.MODE_PRIVATE)
+        prefs.edit().putString("key-that-does-not-belong", "x").commit()
+
+        assertNotEquals(setOf(SecretStore.K_SESSION_V2), prefs.all.keys - DEVICE_KEY_TAG)
     }
 
     @Test

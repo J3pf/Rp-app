@@ -144,7 +144,7 @@ open class SecretStore
         }
 
         /** Par E2E del dispositivo (PROTOCOLO-V2 §1): cifrado con la misma clave maestra que el token. */
-        override fun readDeviceKey(tag: String): String? = get(tag)
+        override fun readDeviceKey(tag: String): String? = decryptField(tag)
 
         override fun writeDeviceKey(
             tag: String,

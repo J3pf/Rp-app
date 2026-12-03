@@ -265,7 +265,7 @@ class SharedAppControllerHardeningTest {
 
         // Verify switchToNormal sends "/gentle:mode normal"
         controller.switchToNormal(session)
-        assertEquals("/gentle:mode normal", sentUserMessages.last().text)
+        assertEquals("/gentle:mode normal", sentUserMessages.last().text.clearText)
 
         // Verify SendResult.Failed("interactive_unavailable") sets banner & message
         nextAckError = "interactive_unavailable"
@@ -387,8 +387,8 @@ class SharedAppControllerHardeningTest {
     fun parsePairingQrPreservesUnescapedUtf8Characters() {
         val parsed = SharedAppController.parsePairingQr("rp://pair?u=https://estación.example.com/niño&c=CÓDIGO1")
         assertNotNull(parsed)
-        assertEquals("https://estación.example.com/niño", parsed.first)
-        assertEquals("CÓDIGO1", parsed.second)
+        assertEquals("https://estación.example.com/niño", parsed.url)
+        assertEquals("CÓDIGO1", parsed.code)
     }
 
     @Test

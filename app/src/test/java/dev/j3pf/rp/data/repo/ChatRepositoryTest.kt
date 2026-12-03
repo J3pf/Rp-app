@@ -468,7 +468,7 @@ class ChatRepositoryTest {
                 dev.j3pf.rp.protocol.UserMessage(
                     agentId = "test-agent",
                     clientMsgId = "01POISON",
-                    text = "stuck",
+                    text = dev.j3pf.rp.protocol.TextOrSealed.of("stuck"),
                 )
             db.outbox().put(
                 dev.j3pf.rp.data.db.OutboxEntity(

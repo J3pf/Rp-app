@@ -317,10 +317,8 @@ class EncryptedKeyValueSecretStoreEndpointTest {
                 pushKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
             ),
         )
-        // Simulate a pre-v2 entry: the endpoint keys simply are not there.
-        backing.remove(EncryptedKeyValueSecretStore.K_ENDPOINT_KIND)
-        backing.remove(EncryptedKeyValueSecretStore.K_FINGERPRINT)
-
+        // The session travels as one packed `session_v2` JSON: a relay pairing writes
+        // `endpointKind = relay` and omits `fingerprint` entirely, and both must come back as defaults.
         val reloaded = store().current()
         assertEquals(Session.ENDPOINT_RELAY, reloaded?.endpointKind)
         assertNull(reloaded?.fingerprint)

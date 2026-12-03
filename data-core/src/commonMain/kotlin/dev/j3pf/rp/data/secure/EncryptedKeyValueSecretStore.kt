@@ -168,7 +168,8 @@ class EncryptedKeyValueSecretStore(
     }
 
     /** Par E2E del dispositivo (PROTOCOLO-V2 §1): cifrado con la misma clave maestra que el token. */
-    override fun readDeviceKey(tag: String): String? = runCatching { getDecrypted(getOrCreateCrypto(), tag) }.getOrNull()
+    override fun readDeviceKey(tag: String): String? =
+        runCatching { decryptValue(getOrCreateCrypto(), tag, backing.getString(tag)) }.getOrNull()
 
     override fun writeDeviceKey(
         tag: String,
@@ -288,8 +289,8 @@ class EncryptedKeyValueSecretStore(
                 deviceToken = deviceToken,
                 pushKey = pushKey,
                 // Sessions stored before v2 have neither field: they are plain relay pairings.
-                endpointKind = getDecrypted(crypto, K_ENDPOINT_KIND) ?: Session.ENDPOINT_RELAY,
-                fingerprint = getDecrypted(crypto, K_FINGERPRINT)?.takeIf { it.isNotBlank() },
+                endpointKind = decryptValue(crypto, K_ENDPOINT_KIND, rawEntries[K_ENDPOINT_KIND]) ?: Session.ENDPOINT_RELAY,
+                fingerprint = decryptValue(crypto, K_FINGERPRINT, rawEntries[K_FINGERPRINT])?.takeIf { it.isNotBlank() },
             )
         } catch (_: IllegalArgumentException) {
             runCatching { clearEncryptedSessionEntries() }

@@ -21,6 +21,7 @@ import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
+import dev.j3pf.rp.data.crypto.DEVICE_KEY_TAG
 import dev.j3pf.rp.client.http.RelayHttpRequest
 import dev.j3pf.rp.data.db.RpDatabase
 import dev.j3pf.rp.data.net.ApiResult
@@ -752,8 +753,9 @@ class AndroidHardeningTest {
         val savedSession = testSession("https://relay.example")
         store.save(savedSession)
         val prefs = ctx.getSharedPreferences("rp_secrets", Context.MODE_PRIVATE)
-        assertEquals(1, prefs.all.size)
-        assertTrue(prefs.contains("session_v2"))
+        // The session is ONE packed entry. The E2E device identity (rp_device_e2e) is a separate
+        // entry created at app start, so it is excluded rather than pretending the store holds a single key.
+        assertEquals(setOf("session_v2"), prefs.all.keys - DEVICE_KEY_TAG)
 
         // Simulate transient KeyStoreException on cold read: must NOT wipe prefs
         val transientStore =
@@ -761,7 +763,11 @@ class AndroidHardeningTest {
                 override fun buildAead(): com.google.crypto.tink.Aead = throw java.security.KeyStoreException("Keymaster busy")
             }
         assertNull(transientStore.current())
-        assertEquals(1, prefs.all.size, "Transient KeyStoreException must NOT wipe stored encrypted secrets")
+        assertEquals(
+            setOf("session_v2"),
+            prefs.all.keys - DEVICE_KEY_TAG,
+            "Transient KeyStoreException must NOT wipe stored encrypted secrets",
+        )
 
         // Verify next healthy read still recovers the exact session intact
         val recovered = dev.j3pf.rp.data.secure.SecretStore(ctx)

@@ -233,7 +233,9 @@ class ChatDeliveryPolicy(
                             item
                         }
                     }
-                val trimmed = msg.text.trim()
+                // El mensaje de la cola viaja como [TextOrSealed]: con sellado activo no hay texto
+                // en claro que comparar, así que el eco local sólo se registra cuando lo hay.
+                val trimmed = msg.text.clearText?.trim().orEmpty()
                 val nextLocalSent = if (trimmed.isNotBlank()) state.localSent + trimmed else state.localSent
                 state.copy(items = nextItems, localSent = nextLocalSent, working = true)
             }
