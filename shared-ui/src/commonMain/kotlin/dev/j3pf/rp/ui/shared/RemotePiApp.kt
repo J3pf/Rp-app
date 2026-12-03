@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -58,6 +59,7 @@ import dev.j3pf.rp.protocol.ArchivedAgentSummary
 import dev.j3pf.rp.protocol.AttachmentRef
 import dev.j3pf.rp.protocol.Delivery
 import dev.j3pf.rp.protocol.HostFileEntry
+import dev.j3pf.rp.protocol.isManagedWorktreePath
 import dev.j3pf.rp.protocol.parseHerdrTabMeta
 import dev.j3pf.rp.ui.agents.AgentsContent
 import dev.j3pf.rp.ui.agents.AgentsUiState
@@ -735,12 +737,15 @@ private fun ForgetAgentDialogHost(
     onAgentForgotten: (String) -> Unit = {},
 ) {
     val pendingForgetAgentId by appController.pendingForgetAgentId.collectAsState()
+    val agents by appController.agents.collectAsState()
     val targetAgentId = pendingForgetAgentId
     if (targetAgentId != null) {
+        val targetAgent = agents.firstOrNull { it.agentId == targetAgentId }
         SharedAgentCloseConfirmationDialog(
-            onConfirm = {
+            isWorktree = isManagedWorktreePath(targetAgent?.cwd),
+            onConfirm = { removeWorktree ->
                 val closingChatAgent = (appController.currentRoute.value as? ChatRoute)?.agentId == targetAgentId
-                appController.confirmForgetAgent {
+                appController.confirmForgetAgent(removeWorktree = removeWorktree) {
                     onAgentForgotten(targetAgentId)
                     if (closingChatAgent) {
                         appController.navigateBack()
@@ -781,15 +786,48 @@ private fun PromptSheetHost(appController: SharedAppController) {
 
 @Composable
 private fun SharedAgentCloseConfirmationDialog(
-    onConfirm: () -> Unit,
+    isWorktree: Boolean = false,
+    onConfirm: (removeWorktree: Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var removeWorktree by remember(isWorktree) { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Cerrar agente") },
-        text = { Text("¿Quieres cerrar este agente o archivar su historial si ya no tiene una ventana activa?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("¿Quieres cerrar este agente o archivar su historial si ya no tiene una ventana activa?")
+                if (isWorktree) {
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { removeWorktree = !removeWorktree }
+                                .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Checkbox(
+                            checked = removeWorktree,
+                            onCheckedChange = { removeWorktree = it },
+                        )
+                        Column {
+                            Text(
+                                text = "Eliminar git worktree del disco",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                text = "Solo se borra si no tiene cambios sin commitear",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        },
         confirmButton = {
-            TextButton(onClick = onConfirm) {
+            TextButton(onClick = { onConfirm(isWorktree && removeWorktree) }) {
                 Text("Cerrar", color = MaterialTheme.colorScheme.error)
             }
         },

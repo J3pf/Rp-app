@@ -108,7 +108,7 @@ fun ChatContent(
     onMessageSpacingChange: (String) -> Unit = {},
     onQuit: () -> Unit = {},
     onForget: () -> Unit = {},
-    onConfirmForget: () -> Unit = {},
+    onConfirmForget: (Boolean) -> Unit = {},
     onCancelForget: () -> Unit = {},
     onSwitchToNormal: () -> Unit = {},
     onRetryUserMessage: (UserMsg) -> Unit = {},
@@ -460,7 +460,11 @@ fun ChatContent(
         )
     }
     if (ui.showForgetConfirmation) {
-        AgentCloseConfirmationDialog(onConfirm = onConfirmForget, onDismiss = onCancelForget)
+        AgentCloseConfirmationDialog(
+            isWorktree = dev.j3pf.rp.protocol.isManagedWorktreePath(agent?.cwd),
+            onConfirm = onConfirmForget,
+            onDismiss = onCancelForget,
+        )
     }
 }
 
@@ -650,14 +654,21 @@ fun ChatScreen(
         onMessageSpacingChange = vm::setChatMessageSpacing,
         onQuit = { vm.quit(onBack) },
         onForget = {
-            vm.forget { outcome ->
+            vm.forgetWithNotice { outcome, wtNotice ->
                 scope.launch {
-                    if (outcome == CloseOutcome.Archived) snackbar.showSnackbar(archivedNotice)
+                    val notice =
+                        when {
+                            wtNotice != null && outcome == CloseOutcome.Archived -> "$archivedNotice · $wtNotice"
+                            wtNotice != null -> wtNotice
+                            outcome == CloseOutcome.Archived -> archivedNotice
+                            else -> null
+                        }
+                    if (notice != null) snackbar.showSnackbar(notice)
                     onBack()
                 }
             }
         },
-        onConfirmForget = vm::confirmForget,
+        onConfirmForget = { removeWorktree -> vm.confirmForget(removeWorktree) },
         onCancelForget = vm::cancelForget,
         onSwitchToNormal = vm::switchToNormal,
         onRetryUserMessage = vm::retryUserMessage,

@@ -341,6 +341,35 @@ data class HostPreviewOpened(
     val expiresAt: Long = 0L,
 )
 
+@Serializable
+data class HostWorktreeRemove(
+    val machineId: String,
+    val path: String,
+    val force: Boolean? = null,
+)
+
+@Serializable
+data class HostWorktreeRemoveResult(
+    val ok: Boolean = false,
+    val path: String = "",
+    val branch: String? = null,
+    val dirty: Boolean = false,
+    val error: String? = null,
+)
+
+/**
+ * Returns true if [cwd] points to a direct child directory inside a RemotePi-managed `.rp-worktrees/` folder.
+ */
+fun isManagedWorktreePath(cwd: String?): Boolean {
+    if (cwd.isNullOrBlank()) return false
+    val normalized = cwd.trim().replace('\\', '/').trimEnd('/')
+    val parts = normalized.split('/').filter { it.isNotEmpty() }
+    val idx = parts.lastIndexOf(".rp-worktrees")
+    if (idx <= 0 || idx != parts.lastIndex - 1) return false
+    val child = parts.last()
+    return child.isNotEmpty() && child != "." && child != ".."
+}
+
 private fun extractHttpHost(url: String): String? {
     val afterScheme =
         when {

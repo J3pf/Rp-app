@@ -84,8 +84,11 @@ import dev.j3pf.rp.protocol.HostInfo
 import dev.j3pf.rp.protocol.HostListDirs
 import dev.j3pf.rp.protocol.HostMachineRef
 import dev.j3pf.rp.protocol.HostSpawn
+import dev.j3pf.rp.protocol.HostWorktreeRemove
+import dev.j3pf.rp.protocol.HostWorktreeRemoveResult
 import dev.j3pf.rp.protocol.HostWorktreeSpec
 import dev.j3pf.rp.protocol.HostsUpdate
+import dev.j3pf.rp.protocol.isManagedWorktreePath
 import dev.j3pf.rp.protocol.MachinePatch
 import dev.j3pf.rp.protocol.MachinePrefs
 import dev.j3pf.rp.protocol.MachineSummary
@@ -1183,10 +1186,13 @@ class SharedAppController(
         _pendingForgetAgentId.value = null
     }
 
-    fun confirmForgetAgent(onClosed: () -> Unit = {}) {
+    fun confirmForgetAgent(
+        removeWorktree: Boolean = false,
+        onClosed: () -> Unit = {},
+    ) {
         val agentId = _pendingForgetAgentId.value ?: return
         _pendingForgetAgentId.value = null
-        closeOrForgetAgent(agentId, onClosed)
+        closeOrForgetAgent(agentId, removeWorktree = removeWorktree, onClosed = onClosed)
     }
 
     fun forgetAgent(agentId: String) {
@@ -1197,8 +1203,44 @@ class SharedAppController(
         closeOrForgetAgent(agentId)
     }
 
+    private suspend fun removeManagedWorktreeIfRequested(
+        target: AgentSummary?,
+        removeWorktree: Boolean,
+    ) {
+        if (!removeWorktree || target == null || !isManagedWorktreePath(target.cwd)) return
+        val cwd = target.cwd.orEmpty()
+        val reply =
+            wsClient.request(
+                Envelope.of(
+                    MsgType.HOST_WORKTREE_REMOVE,
+                    HostWorktreeRemove(machineId = target.machineId, path = cwd, force = false),
+                    id = newId(),
+                ),
+                timeoutMs = 15_000,
+            )
+        val wtNotice =
+            when (reply) {
+                is WsReply.Ok ->
+                    runCatching { reply.envelope.body<HostWorktreeRemoveResult>() }.fold(
+                        onSuccess = { res ->
+                            when {
+                                res.ok -> "Worktree eliminado"
+                                res.dirty -> "Worktree conservado: tiene cambios sin commitear"
+                                else -> res.error ?: "No se pudo eliminar el worktree"
+                            }
+                        },
+                        onFailure = { "Worktree conservado: respuesta inválida" },
+                    )
+                is WsReply.Error -> "Worktree conservado: ${reply.message.ifBlank { reply.code }}"
+                WsReply.Timeout -> "Worktree conservado: tiempo de espera agotado"
+                WsReply.NotConnected -> "Worktree conservado: sin conexión con el relay"
+            }
+        _actionMessage.value = wtNotice
+    }
+
     private fun closeOrForgetAgent(
         agentId: String,
+        removeWorktree: Boolean = false,
         onClosed: () -> Unit = {},
     ) {
         scope.launch {
@@ -1219,6 +1261,7 @@ class SharedAppController(
                 when (wsClient.request(Envelope.of(MsgType.AGENT_FORGET, ref, id = newId()))) {
                     is WsReply.Ok -> {
                         _agents.update { list -> list.filterNot { it.agentId == agentId } }
+                        removeManagedWorktreeIfRequested(target, removeWorktree)
                         onClosed()
                     }
                     else -> {
@@ -1230,18 +1273,21 @@ class SharedAppController(
             when (val reply = wsClient.request(Envelope.of(MsgType.AGENT_CLOSE, ref, id = newId()))) {
                 is WsReply.Ok -> {
                     _agents.update { list -> list.filterNot { it.agentId == agentId } }
+                    removeManagedWorktreeIfRequested(target, removeWorktree)
                     onClosed()
                 }
 
                 is WsReply.Error -> {
                     if (reply.code == ErrorCodes.NOT_FOUND) {
                         _agents.update { list -> list.filterNot { it.agentId == agentId } }
+                        removeManagedWorktreeIfRequested(target, removeWorktree)
                         onClosed()
                     } else if (reply.code == ErrorCodes.AGENT_CLOSE_UNSUPPORTED) {
                         when (wsClient.request(Envelope.of(MsgType.AGENT_FORGET, ref, id = newId()))) {
                             is WsReply.Ok -> {
                                 _agents.update { list -> list.filterNot { it.agentId == agentId } }
                                 _actionMessage.value = "No había un panel de terminal vinculado; el historial quedó archivado."
+                                removeManagedWorktreeIfRequested(target, removeWorktree)
                                 onClosed()
                             }
 

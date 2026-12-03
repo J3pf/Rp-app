@@ -14,6 +14,7 @@ import dev.j3pf.rp.protocol.HostSpawn
 import dev.j3pf.rp.protocol.HostSpawned
 import dev.j3pf.rp.protocol.HostTermInputResult
 import dev.j3pf.rp.protocol.HostTermSnapshotResult
+import dev.j3pf.rp.protocol.HostWorktreeRemoveResult
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -92,6 +93,12 @@ interface HostGateway {
         agentId: String,
         port: Int,
     ): HostResult<HostPreviewOpened> = HostResult.Failed("Preview remoto no soportado")
+
+    suspend fun removeWorktree(
+        machineId: String,
+        path: String,
+        force: Boolean = false,
+    ): HostResult<HostWorktreeRemoveResult> = HostResult.Failed("Limpieza de worktree no soportada")
 
     /** Android keeps today's resume-argument derivation; common callers pass the agent unchanged. */
     suspend fun resumeAgent(agent: AgentSummary): HostResult<HostSpawned>
