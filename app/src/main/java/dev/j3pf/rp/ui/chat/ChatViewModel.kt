@@ -726,19 +726,16 @@ class ChatViewModel
             text: String? = null,
             keys: List<String>? = null,
         ): Result<HostTermInputResult> {
-            val s = state.value
-            val agent = s.agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
+            val agent = state.value.agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
             if (!agent.online || agent.redacted) return Result.failure(IllegalStateException("Terminal no disponible"))
-            if (s.requireUnlockToApprove) {
-                when (gate.authenticate("Enviar entrada de terminal", "Esta acción envía teclas o texto directo a la terminal")) {
-                    dev.j3pf.rp.data.ports.BiometricAuthResult.OK -> {}
-                    dev.j3pf.rp.data.ports.BiometricAuthResult.UNAVAILABLE ->
-                        return Result.failure(
-                            IllegalStateException("Configura un bloqueo de pantalla para enviar entrada de terminal"),
-                        )
-                    dev.j3pf.rp.data.ports.BiometricAuthResult.FAILED ->
-                        return Result.failure(IllegalStateException("Desbloqueo cancelado"))
-                }
+            when (gate.authenticate("Enviar entrada de terminal", "Esta acción envía teclas o texto directo a la terminal")) {
+                dev.j3pf.rp.data.ports.BiometricAuthResult.OK -> {}
+                dev.j3pf.rp.data.ports.BiometricAuthResult.UNAVAILABLE ->
+                    return Result.failure(
+                        IllegalStateException("Configura un bloqueo de pantalla para enviar entrada de terminal"),
+                    )
+                dev.j3pf.rp.data.ports.BiometricAuthResult.FAILED ->
+                    return Result.failure(IllegalStateException("Desbloqueo cancelado"))
             }
             return when (val r = hostRepo.termInput(agent.machineId, paneId, backend, text, keys)) {
                 is HostResult.Ok -> Result.success(r.value)

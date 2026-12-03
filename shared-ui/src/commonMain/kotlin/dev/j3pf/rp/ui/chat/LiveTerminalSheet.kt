@@ -59,11 +59,21 @@ data class LiveTerminalTarget(
     val backend: String? = null,
 )
 
-/** Resolves a live terminal target when the agent is online, unredacted, and exposes a paneId. */
+/**
+ * Resolves a live terminal target when the agent is online, unredacted, exposes a non-blank paneId,
+ * and is managed by `rp-host` (spawned by host or bridged via `herdr`/`rex`).
+ */
 fun resolveLiveTerminalTarget(agent: AgentSummary?): LiveTerminalTarget? {
     if (agent == null || !agent.online || agent.redacted) return null
     val paneId = agent.herdr?.paneId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-    return LiveTerminalTarget(machineId = agent.machineId, paneId = paneId)
+    val backend =
+        when {
+            agent.agentId.startsWith("${agent.machineId}:herdr:") -> "herdr"
+            agent.agentId.startsWith("${agent.machineId}:rex:") -> "rex"
+            agent.spawnedByHost -> null
+            else -> return null
+        }
+    return LiveTerminalTarget(machineId = agent.machineId, paneId = paneId, backend = backend)
 }
 
 private val TERMINAL_QUICK_KEYS: List<Pair<String, String>> =
@@ -90,7 +100,8 @@ fun LiveTerminalSheet(
     val scope = rememberCoroutineScope()
     var content by remember(paneId) { mutableStateOf("") }
     var loading by remember(paneId) { mutableStateOf(true) }
-    var error by remember(paneId) { mutableStateOf<String?>(null) }
+    var snapshotError by remember(paneId) { mutableStateOf<String?>(null) }
+    var inputError by remember(paneId) { mutableStateOf<String?>(null) }
     var sending by remember(paneId) { mutableStateOf(false) }
     var inputText by remember(paneId) { mutableStateOf("") }
     var refreshTrigger by remember(paneId) { mutableIntStateOf(0) }
@@ -102,12 +113,12 @@ fun LiveTerminalSheet(
             .onSuccess { res ->
                 if (res.ok) {
                     content = res.content
-                    error = null
+                    snapshotError = null
                 } else {
-                    error = res.error ?: "No se pudo capturar la terminal"
+                    snapshotError = res.error ?: "No se pudo capturar la terminal"
                 }
             }.onFailure { err ->
-                error = err.message ?: "Error al capturar la terminal"
+                snapshotError = err.message ?: "Error al capturar la terminal"
             }
         loading = false
     }
@@ -164,18 +175,46 @@ fun LiveTerminalSheet(
                 }
             }
 
-            if (error != null) {
+            val bannerError =
+                when {
+                    inputError != null && snapshotError != null && inputError != snapshotError ->
+                        "$inputError\n$snapshotError"
+                    else -> inputError ?: snapshotError
+                }
+            if (bannerError != null) {
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer,
                     shape = MaterialTheme.shapes.small,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(
-                        text = error!!,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = bannerError,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f).padding(vertical = 4.dp),
+                        )
+                        if (inputError != null) {
+                            IconButton(
+                                onClick = { inputError = null },
+                                modifier = Modifier.size(28.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.Close,
+                                    contentDescription = "Descartar error",
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -222,19 +261,26 @@ fun LiveTerminalSheet(
                             if (!sending) {
                                 sending = true
                                 scope.launch {
-                                    onInput(null, listOf(keyToken))
-                                        .onSuccess { res ->
-                                            if (res.ok) {
-                                                error = null
-                                            } else {
-                                                error = res.error ?: "No se pudo enviar tecla"
+                                    var delivered = false
+                                    try {
+                                        onInput(null, listOf(keyToken))
+                                            .onSuccess { res ->
+                                                if (res.ok) {
+                                                    inputError = null
+                                                    delivered = true
+                                                } else {
+                                                    inputError = res.error ?: "No se pudo enviar tecla"
+                                                }
+                                            }.onFailure { err ->
+                                                inputError = err.message ?: "Error al enviar tecla"
                                             }
-                                        }.onFailure { err ->
-                                            error = err.message ?: "Error al enviar tecla"
-                                        }
-                                    sending = false
-                                    delay(120L)
-                                    fetchSnapshot()
+                                    } finally {
+                                        sending = false
+                                    }
+                                    if (delivered) {
+                                        delay(120L)
+                                        fetchSnapshot()
+                                    }
                                 }
                             }
                         },
@@ -269,20 +315,27 @@ fun LiveTerminalSheet(
                         val payload = inputText
                         sending = true
                         scope.launch {
-                            onInput(payload, listOf("Enter"))
-                                .onSuccess { res ->
-                                    if (res.ok) {
-                                        inputText = ""
-                                        error = null
-                                    } else {
-                                        error = res.error ?: "No se pudo enviar entrada"
+                            var delivered = false
+                            try {
+                                onInput(payload, listOf("Enter"))
+                                    .onSuccess { res ->
+                                        if (res.ok) {
+                                            inputText = ""
+                                            inputError = null
+                                            delivered = true
+                                        } else {
+                                            inputError = res.error ?: "No se pudo enviar entrada"
+                                        }
+                                    }.onFailure { err ->
+                                        inputError = err.message ?: "Error al enviar entrada"
                                     }
-                                }.onFailure { err ->
-                                    error = err.message ?: "Error al enviar entrada"
-                                }
-                            sending = false
-                            delay(150L)
-                            fetchSnapshot()
+                            } finally {
+                                sending = false
+                            }
+                            if (delivered) {
+                                delay(150L)
+                                fetchSnapshot()
+                            }
                         }
                     },
                 ) {

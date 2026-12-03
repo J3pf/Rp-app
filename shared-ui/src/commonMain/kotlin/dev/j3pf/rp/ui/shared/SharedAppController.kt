@@ -1721,16 +1721,14 @@ class SharedAppController(
     ): Result<HostTermInputResult> {
         val target = agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
         if (!target.online || target.redacted) return Result.failure(IllegalStateException("Terminal no disponible"))
-        if (settings.value.requireUnlockToApprove) {
-            when (biometricAuthorizer.authenticate("Enviar entrada de terminal", "Esta acción envía teclas o texto directo a la terminal")) {
-                BiometricAuthResult.OK -> {}
-                BiometricAuthResult.UNAVAILABLE ->
-                    return Result.failure(
-                        IllegalStateException("Configura un bloqueo de pantalla para enviar entrada de terminal"),
-                    )
-                BiometricAuthResult.FAILED ->
-                    return Result.failure(IllegalStateException("Desbloqueo cancelado"))
-            }
+        when (biometricAuthorizer.authenticate("Enviar entrada de terminal", "Esta acción envía teclas o texto directo a la terminal")) {
+            BiometricAuthResult.OK -> {}
+            BiometricAuthResult.UNAVAILABLE ->
+                return Result.failure(
+                    IllegalStateException("Configura un bloqueo de pantalla para enviar entrada de terminal"),
+                )
+            BiometricAuthResult.FAILED ->
+                return Result.failure(IllegalStateException("Desbloqueo cancelado"))
         }
         return when (
             val reply =
