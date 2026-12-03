@@ -84,7 +84,7 @@ claim earlier in this session, caught that time by a check that actually ran.
 directory and then seal as one gated unit, wire first and delay the tag, or ship the honest `enc1`
 gate alone — belongs to the owner and is not decided here.
 
-## Phase 5 — production onboarding (spec only, not implemented)
+## Phase 5 — production onboarding (specs approved, implementation authorized)
 
 Numbering note: the orchestrator asked for "S13+"; this document holds S1–S9, so the onboarding specs are **S10–S17**. No numbers are skipped.
 
@@ -230,6 +230,22 @@ Dirty `iosApp/iosApp.xcodeproj/project.pbxproj` before the rebase, exact minimal
 - L31 A worker that stops on a stale document is right, and the fix is the document. When the scope line
   and the delegated task disagree, the task does not win by fiat; the scope line is corrected first and
   the task is re-issued unchanged.
+
+- L24 Phase advance (onboarding branch). The orchestrator authorized implementing T11-T17 on
+  2026-12-03 in a separate worktree off the then-main, after the landing and the release-notes
+  pinning. A worker correctly refused to implement while the header still said "discovery only";
+  the header is the authority and was corrected, not overridden.
+- L32 Caught at the latest layer yet: tonight's partial-evidence errors surfaced in chat, then in a
+  report, then in the notes, and finally BEFORE a commit message (the "sixth break" that never
+  existed). The rule is to read the diagnostic the tool already printed before forming a theory
+  about the tool; the harness had named the rule and counted the damage three times.
+- T24 OPEN — CI canary for OB-5. `OnboardingParityTest::OB-5` timed out in CI under a 60s ceiling
+  over a settings flow read from a foreign dispatcher. Commit `556f143` removed the ceiling and
+  drives the read on the store's own scope, which is an improvement in kind and **unverified by
+  construction**: a hang has no local failing signature, so the only evidence is absence of
+  recurrence. The detector is part of the fix: a CI step that fails when OB-5 exceeds a wall-clock
+  budget, so a regression is caught by a detector rather than by a release gate going red on an
+  unrelated PR.
 
 ## Native review of the integration slice (gate verdict: one blocker, disproven)
 
