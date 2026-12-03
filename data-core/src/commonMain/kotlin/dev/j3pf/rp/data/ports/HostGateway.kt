@@ -11,6 +11,8 @@ import dev.j3pf.rp.protocol.HostGitDiscardResult
 import dev.j3pf.rp.protocol.HostInfo
 import dev.j3pf.rp.protocol.HostSpawn
 import dev.j3pf.rp.protocol.HostSpawned
+import dev.j3pf.rp.protocol.HostTermInputResult
+import dev.j3pf.rp.protocol.HostTermSnapshotResult
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -67,6 +69,21 @@ interface HostGateway {
         path: String,
         maxBytes: Int = 65_536,
     ): HostResult<HostFileReadResult> = HostResult.Failed("Lectura de archivos no soportada")
+
+    suspend fun termSnapshot(
+        machineId: String,
+        paneId: String,
+        backend: String? = null,
+        lines: Int = 120,
+    ): HostResult<HostTermSnapshotResult> = HostResult.Failed("Terminal en vivo no soportada")
+
+    suspend fun termInput(
+        machineId: String,
+        paneId: String,
+        backend: String? = null,
+        text: String? = null,
+        keys: List<String>? = null,
+    ): HostResult<HostTermInputResult> = HostResult.Failed("Entrada de terminal no soportada")
 
     /** Android keeps today's resume-argument derivation; common callers pass the agent unchanged. */
     suspend fun resumeAgent(agent: AgentSummary): HostResult<HostSpawned>

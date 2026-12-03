@@ -61,6 +61,8 @@ import dev.j3pf.rp.protocol.Answer
 import dev.j3pf.rp.protocol.AttachmentRef
 import dev.j3pf.rp.protocol.HostFileEntry
 import dev.j3pf.rp.protocol.HostFileReadResult
+import dev.j3pf.rp.protocol.HostTermInputResult
+import dev.j3pf.rp.protocol.HostTermSnapshotResult
 import dev.j3pf.rp.protocol.Prompt
 import dev.j3pf.rp.ui.agents.AgentCloseConfirmationDialog
 import dev.j3pf.rp.ui.components.ConnectionBanner
@@ -114,6 +116,8 @@ fun ChatContent(
     onDownloadFile: ((String) -> Unit)? = null,
     onListFiles: (suspend (String?) -> Result<List<HostFileEntry>>)? = null,
     onReadFile: (suspend (String) -> Result<HostFileReadResult>)? = null,
+    onTermSnapshot: (suspend (String, String?) -> Result<HostTermSnapshotResult>)? = null,
+    onTermInput: (suspend (String, String?, String?, List<String>?) -> Result<HostTermInputResult>)? = null,
     onSendTerminalCommand: ((String) -> Unit)? = null,
     onSwitchAgent: (String) -> Unit = {},
     onOpenPrompt: ((String) -> Unit)? = null,
@@ -137,6 +141,8 @@ fun ChatContent(
     var hideToolCalls by rememberSaveable { mutableStateOf(false) }
     var showQuickShortcuts by rememberSaveable { mutableStateOf(false) }
     var showFileBrowser by remember { mutableStateOf(false) }
+    var showLiveTerminal by remember(agent?.agentId) { mutableStateOf(false) }
+    val liveTerminalTarget = remember(agent) { resolveLiveTerminalTarget(agent) }
     var fileSuggestions by remember { mutableStateOf<List<HostFileEntry>>(emptyList()) }
     var handsFreeVoice by rememberSaveable(agent?.agentId) { mutableStateOf(false) }
     var autoListenSignal by remember { mutableIntStateOf(0) }
@@ -266,6 +272,12 @@ fun ChatContent(
                                 null
                             },
                         onStopSpeaking = { ttsSpeaker.stop() },
+                        onOpenLiveTerminal =
+                            if (liveTerminalTarget != null && onTermSnapshot != null && onTermInput != null) {
+                                { showLiveTerminal = true }
+                            } else {
+                                null
+                            },
                     ),
             )
         },
@@ -397,6 +409,15 @@ fun ChatContent(
             onShare = onShareChatImage?.let { share -> { share(activeSentBlob) } },
             onDismiss = { viewingSentBlob = null },
             onConfirm = { viewingSentBlob = null },
+        )
+    }
+
+    if (showLiveTerminal && liveTerminalTarget != null && onTermSnapshot != null && onTermInput != null) {
+        LiveTerminalSheet(
+            paneId = liveTerminalTarget.paneId,
+            onSnapshot = { onTermSnapshot(liveTerminalTarget.paneId, liveTerminalTarget.backend) },
+            onInput = { inputText, keys -> onTermInput(liveTerminalTarget.paneId, liveTerminalTarget.backend, inputText, keys) },
+            onDismiss = { showLiveTerminal = false },
         )
     }
 
@@ -637,6 +658,8 @@ fun ChatScreen(
         onDownloadFile = handleDownloadFile,
         onListFiles = vm::listAgentFiles,
         onReadFile = vm::readAgentFile,
+        onTermSnapshot = { paneId, backend -> vm.termSnapshot(paneId, backend) },
+        onTermInput = { paneId, backend, inputText, keys -> vm.termInput(paneId, backend, inputText, keys) },
         onSendTerminalCommand = vm::sendTerminalCommand,
         onSwitchAgent = onSwitchAgent,
         onOpenPrompt = onOpenPrompt,

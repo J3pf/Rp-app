@@ -27,6 +27,10 @@ import dev.j3pf.rp.protocol.HostListDirs
 import dev.j3pf.rp.protocol.HostMachineRef
 import dev.j3pf.rp.protocol.HostSpawn
 import dev.j3pf.rp.protocol.HostSpawned
+import dev.j3pf.rp.protocol.HostTermInput
+import dev.j3pf.rp.protocol.HostTermInputResult
+import dev.j3pf.rp.protocol.HostTermSnapshot
+import dev.j3pf.rp.protocol.HostTermSnapshotResult
 import dev.j3pf.rp.protocol.HostsUpdate
 import dev.j3pf.rp.protocol.MsgType
 import dev.j3pf.rp.protocol.Ulid
@@ -124,6 +128,27 @@ class HostRepository
         ): HostResult<HostFileReadResult> =
             ask(MsgType.HOST_FILE_READ, HostFileRead(machineId, cwd, path, maxBytes)) {
                 it.body<HostFileReadResult>()
+            }
+
+        override suspend fun termSnapshot(
+            machineId: String,
+            paneId: String,
+            backend: String?,
+            lines: Int,
+        ): HostResult<HostTermSnapshotResult> =
+            ask(MsgType.HOST_TERM_SNAPSHOT, HostTermSnapshot(machineId, paneId, backend, lines), timeoutMs = 8_000) {
+                it.body<HostTermSnapshotResult>()
+            }
+
+        override suspend fun termInput(
+            machineId: String,
+            paneId: String,
+            backend: String?,
+            text: String?,
+            keys: List<String>?,
+        ): HostResult<HostTermInputResult> =
+            ask(MsgType.HOST_TERM_INPUT, HostTermInput(machineId, paneId, backend, text, keys), timeoutMs = 8_000) {
+                it.body<HostTermInputResult>()
             }
 
         override suspend fun resumeAgent(agent: AgentSummary): HostResult<HostSpawned> {

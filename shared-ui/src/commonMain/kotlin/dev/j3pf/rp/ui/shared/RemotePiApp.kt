@@ -73,6 +73,7 @@ import dev.j3pf.rp.ui.chat.FileBrowserSheet
 import dev.j3pf.rp.ui.chat.HandsFreeVoiceEffect
 import dev.j3pf.rp.ui.chat.ImagePreviewCropDialog
 import dev.j3pf.rp.ui.chat.InfoDialog
+import dev.j3pf.rp.ui.chat.LiveTerminalSheet
 import dev.j3pf.rp.ui.chat.MessageList
 import dev.j3pf.rp.ui.chat.MultitaskGroupingMode
 import dev.j3pf.rp.ui.chat.MultitaskSwitcherOverlay
@@ -81,6 +82,7 @@ import dev.j3pf.rp.ui.chat.applyAtMention
 import dev.j3pf.rp.ui.chat.decodeChatImageBitmap
 import dev.j3pf.rp.ui.chat.extractAtMentionQuery
 import dev.j3pf.rp.ui.chat.rememberPlatformTtsSpeaker
+import dev.j3pf.rp.ui.chat.resolveLiveTerminalTarget
 import dev.j3pf.rp.ui.components.ConnectionBanner
 import dev.j3pf.rp.ui.components.QuotaDynamicIsland
 import dev.j3pf.rp.ui.components.SyncingBanner
@@ -986,6 +988,8 @@ private fun SharedChatScreen(
     var hideToolCalls by rememberSaveable(agentId) { mutableStateOf(false) }
     var showQuickShortcuts by remember(agentId) { mutableStateOf(false) }
     var showFileBrowser by remember(agentId) { mutableStateOf(false) }
+    var showLiveTerminal by remember(agentId) { mutableStateOf(false) }
+    val liveTerminalTarget = remember(agent) { resolveLiveTerminalTarget(agent) }
     var fileSuggestions by remember(agentId) { mutableStateOf<List<HostFileEntry>>(emptyList()) }
     var handsFreeVoice by rememberSaveable(agentId) { mutableStateOf(false) }
     val ttsSpeaker = rememberPlatformTtsSpeaker()
@@ -1158,6 +1162,12 @@ private fun SharedChatScreen(
                                     null
                                 },
                             onStopSpeaking = { ttsSpeaker.stop() },
+                            onOpenLiveTerminal =
+                                if (!effectiveReadOnly && liveTerminalTarget != null) {
+                                    { showLiveTerminal = true }
+                                } else {
+                                    null
+                                },
                         ),
                 )
             }
@@ -1379,6 +1389,15 @@ private fun SharedChatScreen(
             },
             onOpenPrompt = appController::openPromptSheet,
             onDismiss = { showMultitaskSwitcher = false },
+        )
+    }
+
+    if (showLiveTerminal && liveTerminalTarget != null && agent != null) {
+        LiveTerminalSheet(
+            paneId = liveTerminalTarget.paneId,
+            onSnapshot = { appController.termSnapshot(agent, liveTerminalTarget.paneId, liveTerminalTarget.backend) },
+            onInput = { inputText, keys -> appController.termInput(agent, liveTerminalTarget.paneId, liveTerminalTarget.backend, inputText, keys) },
+            onDismiss = { showLiveTerminal = false },
         )
     }
 

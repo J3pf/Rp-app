@@ -289,3 +289,35 @@ data class HostFileReadResult(
     val truncated: Boolean = false,
     val binary: Boolean = false,
 )
+
+@Serializable
+data class HostTermSnapshot(
+    val machineId: String,
+    val paneId: String,
+    val backend: String? = null,
+    val lines: Int? = null,
+)
+
+@Serializable
+data class HostTermSnapshotResult(
+    val paneId: String,
+    val content: String = "",
+    val ok: Boolean = false,
+    val truncated: Boolean = false,
+    val error: String? = null,
+)
+
+@Serializable
+data class HostTermInput(
+    val machineId: String,
+    val paneId: String,
+    val backend: String? = null,
+    val text: String? = null,
+    val keys: List<String>? = null,
+)
+
+@Serializable
+data class HostTermInputResult(
+    val ok: Boolean = false,
+    val error: String? = null,
+)

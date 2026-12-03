@@ -145,6 +145,7 @@ data class ChatTopBarActions(
     val onBrowseFiles: (() -> Unit)? = null,
     val onToggleHandsFreeVoice: (() -> Unit)? = null,
     val onStopSpeaking: (() -> Unit)? = null,
+    val onOpenLiveTerminal: (() -> Unit)? = null,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -258,6 +259,7 @@ fun ChatTopBar(
     val isSpeaking = state.isSpeaking
     val onToggleHandsFreeVoice = actions.onToggleHandsFreeVoice
     val onStopSpeaking = actions.onStopSpeaking
+    val onOpenLiveTerminal = actions.onOpenLiveTerminal
 
     var showQuitDialog by remember { mutableStateOf(false) }
     var showDownloadFileDialog by remember { mutableStateOf(false) }
@@ -508,7 +510,15 @@ fun ChatTopBar(
                             },
                         )
                     }
-                    if (canPeekTerminal) {
+                    if (!readOnly && onOpenLiveTerminal != null && agent?.online == true && !agent.redacted) {
+                        DropdownMenuItem(
+                            text = { Text("Terminal en vivo") },
+                            onClick = {
+                                menu = false
+                                onOpenLiveTerminal()
+                            },
+                        )
+                    } else if (canPeekTerminal) {
                         DropdownMenuItem(
                             text = { Text("Terminal en vivo (/term)") },
                             onClick = {

@@ -32,6 +32,8 @@ import dev.j3pf.rp.protocol.Delivery
 import dev.j3pf.rp.protocol.DeliveryMethod
 import dev.j3pf.rp.protocol.HostFileEntry
 import dev.j3pf.rp.protocol.HostFileReadResult
+import dev.j3pf.rp.protocol.HostTermInputResult
+import dev.j3pf.rp.protocol.HostTermSnapshotResult
 import dev.j3pf.rp.protocol.HostGitDiffResult
 import dev.j3pf.rp.protocol.Prompt
 import dev.j3pf.rp.ui.agents.indexOpenPromptsByAgent
@@ -699,6 +701,33 @@ class ChatViewModel
             if (!agent.online || agent.redacted) return Result.failure(IllegalStateException("Lectura no disponible"))
             val cwd = agent.cwd?.takeIf { it.isNotBlank() } ?: return Result.failure(IllegalStateException("Carpeta no disponible"))
             return when (val r = hostRepo.readFile(agent.machineId, cwd, path)) {
+                is HostResult.Ok -> Result.success(r.value)
+                is HostResult.Failed -> Result.failure(IllegalStateException(r.message))
+            }
+        }
+
+        suspend fun termSnapshot(
+            paneId: String,
+            backend: String? = null,
+            lines: Int = 120,
+        ): Result<HostTermSnapshotResult> {
+            val agent = state.value.agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
+            if (!agent.online || agent.redacted) return Result.failure(IllegalStateException("Terminal no disponible"))
+            return when (val r = hostRepo.termSnapshot(agent.machineId, paneId, backend, lines)) {
+                is HostResult.Ok -> Result.success(r.value)
+                is HostResult.Failed -> Result.failure(IllegalStateException(r.message))
+            }
+        }
+
+        suspend fun termInput(
+            paneId: String,
+            backend: String? = null,
+            text: String? = null,
+            keys: List<String>? = null,
+        ): Result<HostTermInputResult> {
+            val agent = state.value.agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
+            if (!agent.online || agent.redacted) return Result.failure(IllegalStateException("Terminal no disponible"))
+            return when (val r = hostRepo.termInput(agent.machineId, paneId, backend, text, keys)) {
                 is HostResult.Ok -> Result.success(r.value)
                 is HostResult.Failed -> Result.failure(IllegalStateException(r.message))
             }

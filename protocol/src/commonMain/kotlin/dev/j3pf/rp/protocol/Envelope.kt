@@ -102,6 +102,8 @@ object MsgType {
     const val HOST_FILE_EXPORT = "host.file_export"
     const val HOST_FILES_LIST = "host.files.list"
     const val HOST_FILE_READ = "host.file.read"
+    const val HOST_TERM_SNAPSHOT = "host.term.snapshot"
+    const val HOST_TERM_INPUT = "host.term.input"
     const val MESH_SUBSCRIBE = "mesh.subscribe"
     const val MESH_UNSUBSCRIBE = "mesh.unsubscribe"
 
@@ -127,6 +129,8 @@ object MsgType {
     const val HOST_FILE_EXPORT_RESULT = "host.file_export.result"
     const val HOST_FILES_LIST_RESULT = "host.files.list.result"
     const val HOST_FILE_READ_RESULT = "host.file.read.result"
+    const val HOST_TERM_SNAPSHOT_RESULT = "host.term.snapshot.result"
+    const val HOST_TERM_INPUT_RESULT = "host.term.input.result"
     const val AGENT_ARCHIVED_LIST = "agent.archived.list"
     const val AGENT_CLOSED = "agent.closed"
     const val MESH_SNAPSHOT = "mesh.snapshot"

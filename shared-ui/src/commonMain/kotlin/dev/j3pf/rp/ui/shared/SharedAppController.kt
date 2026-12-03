@@ -65,6 +65,10 @@ import dev.j3pf.rp.protocol.HostFileRead
 import dev.j3pf.rp.protocol.HostFileReadResult
 import dev.j3pf.rp.protocol.HostFilesList
 import dev.j3pf.rp.protocol.HostFilesListResult
+import dev.j3pf.rp.protocol.HostTermInput
+import dev.j3pf.rp.protocol.HostTermInputResult
+import dev.j3pf.rp.protocol.HostTermSnapshot
+import dev.j3pf.rp.protocol.HostTermSnapshotResult
 import dev.j3pf.rp.protocol.HostGitDiff
 import dev.j3pf.rp.protocol.HostGitDiffResult
 import dev.j3pf.rp.protocol.HostGitDiscard
@@ -1672,6 +1676,61 @@ class SharedAppController(
         ) {
             is WsReply.Ok ->
                 runCatching { reply.envelope.body<HostFileReadResult>() }
+                    .fold(onSuccess = { Result.success(it) }, onFailure = { Result.failure(it) })
+            is WsReply.Error -> Result.failure(IllegalStateException(reply.message.ifBlank { reply.code }))
+            else -> Result.failure(IllegalStateException("Sin respuesta del host"))
+        }
+    }
+
+    suspend fun termSnapshot(
+        agent: AgentSummary?,
+        paneId: String,
+        backend: String? = null,
+        lines: Int = 120,
+    ): Result<HostTermSnapshotResult> {
+        val target = agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
+        if (!target.online || target.redacted) return Result.failure(IllegalStateException("Terminal no disponible"))
+        return when (
+            val reply =
+                wsClient.request(
+                    Envelope.of(
+                        MsgType.HOST_TERM_SNAPSHOT,
+                        HostTermSnapshot(target.machineId, paneId, backend, lines),
+                        id = newId(),
+                    ),
+                    timeoutMs = 8_000L,
+                )
+        ) {
+            is WsReply.Ok ->
+                runCatching { reply.envelope.body<HostTermSnapshotResult>() }
+                    .fold(onSuccess = { Result.success(it) }, onFailure = { Result.failure(it) })
+            is WsReply.Error -> Result.failure(IllegalStateException(reply.message.ifBlank { reply.code }))
+            else -> Result.failure(IllegalStateException("Sin respuesta del host"))
+        }
+    }
+
+    suspend fun termInput(
+        agent: AgentSummary?,
+        paneId: String,
+        backend: String? = null,
+        text: String? = null,
+        keys: List<String>? = null,
+    ): Result<HostTermInputResult> {
+        val target = agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
+        if (!target.online || target.redacted) return Result.failure(IllegalStateException("Terminal no disponible"))
+        return when (
+            val reply =
+                wsClient.request(
+                    Envelope.of(
+                        MsgType.HOST_TERM_INPUT,
+                        HostTermInput(target.machineId, paneId, backend, text, keys),
+                        id = newId(),
+                    ),
+                    timeoutMs = 8_000L,
+                )
+        ) {
+            is WsReply.Ok ->
+                runCatching { reply.envelope.body<HostTermInputResult>() }
                     .fold(onSuccess = { Result.success(it) }, onFailure = { Result.failure(it) })
             is WsReply.Error -> Result.failure(IllegalStateException(reply.message.ifBlank { reply.code }))
             else -> Result.failure(IllegalStateException("Sin respuesta del host"))
