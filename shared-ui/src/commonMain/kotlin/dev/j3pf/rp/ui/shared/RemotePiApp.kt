@@ -70,6 +70,7 @@ import dev.j3pf.rp.ui.chat.ChatTopBarActions
 import dev.j3pf.rp.ui.chat.ChatTopBarState
 import dev.j3pf.rp.ui.chat.DeliveryChoice
 import dev.j3pf.rp.ui.chat.FileBrowserSheet
+import dev.j3pf.rp.ui.chat.HandsFreeVoiceEffect
 import dev.j3pf.rp.ui.chat.ImagePreviewCropDialog
 import dev.j3pf.rp.ui.chat.InfoDialog
 import dev.j3pf.rp.ui.chat.MessageList
@@ -79,6 +80,7 @@ import dev.j3pf.rp.ui.chat.TodoBanner
 import dev.j3pf.rp.ui.chat.applyAtMention
 import dev.j3pf.rp.ui.chat.decodeChatImageBitmap
 import dev.j3pf.rp.ui.chat.extractAtMentionQuery
+import dev.j3pf.rp.ui.chat.rememberPlatformTtsSpeaker
 import dev.j3pf.rp.ui.components.ConnectionBanner
 import dev.j3pf.rp.ui.components.QuotaDynamicIsland
 import dev.j3pf.rp.ui.components.SyncingBanner
@@ -985,6 +987,9 @@ private fun SharedChatScreen(
     var showQuickShortcuts by remember(agentId) { mutableStateOf(false) }
     var showFileBrowser by remember(agentId) { mutableStateOf(false) }
     var fileSuggestions by remember(agentId) { mutableStateOf<List<HostFileEntry>>(emptyList()) }
+    var handsFreeVoice by rememberSaveable(agentId) { mutableStateOf(false) }
+    val ttsSpeaker = rememberPlatformTtsSpeaker()
+    val isSpeaking by ttsSpeaker.isSpeaking.collectAsState()
     var refreshing by remember { mutableStateOf(false) }
     var viewingMediaBlob by remember(agentId) { mutableStateOf<AttachmentRef?>(null) }
     val mediaScope = rememberCoroutineScope()
@@ -1032,6 +1037,13 @@ private fun SharedChatScreen(
             ) &&
             !hasPendingLocalMessage
     val working = agent?.status == AgentStatus.WORKING || (!isAgentSettled && chatState.working)
+    HandsFreeVoiceEffect(
+        agentId = agentId,
+        enabled = handsFreeVoice,
+        working = working,
+        items = chatState.items,
+        speaker = ttsSpeaker,
+    )
     val effectiveReadOnly = readOnly || agent?.online == false
     val canBrowseFiles = !effectiveReadOnly && agent?.online == true && !agent.redacted && !agent.cwd.isNullOrBlank()
     val mentionQuery = extractAtMentionQuery(text)
@@ -1085,6 +1097,8 @@ private fun SharedChatScreen(
                             otherActiveAgents = otherActiveAgents,
                             showQuickShortcuts = showQuickShortcuts,
                             showBackButton = showBackButton,
+                            handsFreeVoice = handsFreeVoice,
+                            isSpeaking = isSpeaking,
                         ),
                     actions =
                         ChatTopBarActions(
@@ -1134,6 +1148,16 @@ private fun SharedChatScreen(
                                 } else {
                                     null
                                 },
+                            onToggleHandsFreeVoice =
+                                if (ttsSpeaker.isAvailable) {
+                                    {
+                                        handsFreeVoice = !handsFreeVoice
+                                        if (!handsFreeVoice) ttsSpeaker.stop()
+                                    }
+                                } else {
+                                    null
+                                },
+                            onStopSpeaking = { ttsSpeaker.stop() },
                         ),
                 )
             }
@@ -1181,6 +1205,7 @@ private fun SharedChatScreen(
                             onRemoveAttachment = {},
                             onRetryAttachment = {},
                             onSend = {
+                                ttsSpeaker.stop()
                                 val msg = text
                                 appController.sendChatMessage(
                                     session = chatSession,
