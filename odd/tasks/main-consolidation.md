@@ -84,7 +84,7 @@ claim earlier in this session, caught that time by a check that actually ran.
 directory and then seal as one gated unit, wire first and delay the tag, or ship the honest `enc1`
 gate alone — belongs to the owner and is not decided here.
 
-## Phase 5 — production onboarding (spec only, not implemented)
+## Phase 5 — production onboarding (specs approved, implementation authorized)
 
 Numbering note: the orchestrator asked for "S13+"; this document holds S1–S9, so the onboarding specs are **S10–S17**. No numbers are skipped.
 
@@ -245,6 +245,34 @@ Dirty `iosApp/iosApp.xcodeproj/project.pbxproj` before the rebase, exact minimal
   store. `556f143` removed it on sound reasoning and was a net loss, reverted in `b18a176`. The lesson
   recorded with the revert: a guard that looks like a workaround can be load-bearing for a problem
   nobody has named yet, and removing it is only safe once that problem is understood.
+
+- L24 Phase advance. The owner authorized implementing T11–T17 in a separate worktree, after the
+  landing and the release-notes pinning. A worker correctly refused to implement while the header still
+  said "discovery only"; the header is the authority and was corrected, not overridden.
+- L25 Handoff rule. `## Allowed edit surfaces` contains path lines only, until the next heading; the next
+  thing after the list must be `## Something`, never a sentence, or the list and every line after it are
+  discarded.
+- L26 A feature commit is never made on `main` in a worktree: a later `git checkout main` lands on
+  whatever was last committed there and the landing script pushes a branch nobody meant to move.
+- L27 A landing script's exit code must measure THE MERGE, not a pipe or a following command.
+- L28 Never substitute a different remedy for the named one: ask, or execute the named one.
+- L29 Authorization for implementation: Phase 1 discovery is closed; Phase 5 onboarding and the E2E
+  channel repair (T20–T22) are authorized. A worker that stops on an older copy is right.
+- L30 (see L25) the paths section ends at a Markdown heading.
+- L31 A worker that stops on a stale document is right, and the fix is the document.
+- L32 The latest-caught partial-evidence error arrived before a commit message: the "sixth break" that
+  never existed. Read the diagnostic the tool already printed before forming a theory about the tool.
+- L33 Authorised extension for S12/T13 and S13/T14: six source surfaces plus two test files; ADDITIVE
+  settings only — a key, default or shape change is a migration with its own unit.
+- L34 Landing is not releasing: S12/T13 and S13/T14 not implemented, S14's six baselines not regenerated
+  on purpose, S16/S17's iOS flow unproven through the real workflow.
+- L35 The 60s ceiling in `OnboardingParityTest` is a DIAGNOSTIC, not a fix; `556f143` removed it on sound
+  reasoning and was reverted in `b18a176`/`25598e0`.
+- L36 `main` is shared. A second developer merged `feat/remote-control-suite` (eight commits) during this
+  session; the non-fast-forward refusal is what prevented a push from erasing their work. A bare
+  `--force` is permanently off the table — as fact, not policy.
+- L37 C2 (iOS `sealText`, required sealing parameter) is NOT done. The app advertises `enc1` because it
+  can open sealed inbound content; iOS uploads remain clear. Report it as not done.
 
 ## Native review of the integration slice (gate verdict: one blocker, disproven)
 
