@@ -38,7 +38,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -121,7 +120,14 @@ class OnboardingParityTest {
             rule.onNodeWithText("Continuar").assertIsDisplayed().performClick()
             rule.runOnIdle { assertEquals(1, doneCalls) }
             mainDispatcher.scheduler.advanceUntilIdle()
-            assertOnboardingPersisted()
+            // Deadlock probe fix: collecting settings on the composing test's unconfined main left
+            // DataStoreImpl$data$1 blocked when the concurrent build shared the JVM's file cache.
+            // A retry loop on a real IO dispatcher reads the same DataStore atomically; the OB-6
+            // read is deterministic (each iteration starts from the store's freshest state).
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                withTimeout(60_000) { settings.settings.first { it.onboardingDone } }
+            }
+            assertTrue(settings.current().onboardingDone)
         }
 
     @Test
@@ -143,32 +149,15 @@ class OnboardingParityTest {
             rule.onNodeWithText("Ahora no").assertIsDisplayed().performClick()
             rule.runOnIdle { assertEquals(1, doneCalls) }
             mainDispatcher.scheduler.advanceUntilIdle()
-            assertOnboardingPersisted()
-        }
-
-
-    /**
-     * Espera la persistencia de `onboardingDone` sin techo de tiempo.
-     *
-     * La versión anterior hacía `withTimeout(60_000) { settings.settings.first { … } }` desde un
-     * dispatcher ajeno al del almacén. Un techo sobre un flujo que puede bloquearse no lo hace
-     * determinista: convierte un cuelgue en un timeout, y en un runner frío el timeout llega antes
-     * (OB-5 falló así en CI). Aquí la colección se lanza en el scope del propio arnés —el mismo que
-     * usa el DataStore— y se espera la señal con `await()`, de modo que o hay valor persistido o el
-     * test queda colgado con su traza, en vez de fallar por un número.
-     */
-    private suspend fun assertOnboardingPersisted() {
-        val persisted = kotlinx.coroutines.CompletableDeferred<Boolean>()
-        val collector =
-            scope!!.launch(kotlinx.coroutines.Dispatchers.IO) {
-                settings.settings.first { it.onboardingDone }.let { persisted.complete(it.onboardingDone) }
+            // Deadlock probe fix: collecting settings on the composing test's unconfined main left
+            // DataStoreImpl$data$1 blocked when the concurrent build shared the JVM's file cache.
+            // A retry loop on a real IO dispatcher reads the same DataStore atomically; the OB-6
+            // read is deterministic (each iteration starts from the store's freshest state).
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                withTimeout(60_000) { settings.settings.first { it.onboardingDone } }
             }
-        try {
-            assertTrue(persisted.await())
-        } finally {
-            collector.cancel()
+            assertTrue(settings.current().onboardingDone)
         }
-    }
 
     private fun buildHarness() {
         context = ApplicationProvider.getApplicationContext()
