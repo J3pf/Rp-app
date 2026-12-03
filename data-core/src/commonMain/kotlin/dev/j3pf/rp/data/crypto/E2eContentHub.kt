@@ -40,6 +40,11 @@ object E2eContentHub {
     @Volatile
     private var codec: E2eContent? = null
 
+    @Volatile
+    var onDirectoryUsable: (() -> Unit)? = null
+
+    private var announced = false
+
     fun current(): E2eContent? = codec
 
     /** Campos sellados que no se pudieron abrir desde el último `install`/`reset`. */
@@ -51,6 +56,12 @@ object E2eContentHub {
         codec = content
     }
 
+    /** Capacidades que la app puede anunciar en `app.hello` cuando el directorio permite sellar. */
+    fun advertisedCaps(): List<String>? = if (codec?.canSeal() == true) listOf(CAP_ENC) else null
+
+    /** Capacidad que habilita el contenido sellado (PROTOCOLO-V2 §6). */
+    const val CAP_ENC = "enc1"
+
     fun install(
         store: DeviceKeyStore,
         pinnedFingerprint: () -> String? = { null },
@@ -58,6 +69,7 @@ object E2eContentHub {
         val identity = loadOrCreateDeviceIdentity(store) ?: return null
         val installed = E2eContent(identity, pinnedFingerprint = pinnedFingerprint)
         codec = installed
+        announced = false
         return installed
     }
 
@@ -66,17 +78,30 @@ object E2eContentHub {
      * máquinas (los resúmenes traen su `pubkey`), así que no hace falta una segunda pasada ni un almacén
      * aparte: el primer `machines.update` habilita el descifrado siguiente.
      */
+    fun observe(
+        type: String,
+        body: kotlinx.serialization.json.JsonObject,
+    ) {
+        val active = codec ?: return
+        active.observe(type, body)
+        if (!announced && active.canSeal()) {
+            announced = true
+            onDirectoryUsable?.invoke()
+        }
+    }
+
     fun resolve(
         type: String,
         body: kotlinx.serialization.json.JsonObject,
         id: String? = null,
     ): kotlinx.serialization.json.JsonObject {
         val active = codec ?: return body
-        active.observe(type, body)
+        observe(type, body)
         return active.unsealEnvelope(type, body, id)
     }
 
     fun reset() {
         codec = null
+        announced = false
     }
 }

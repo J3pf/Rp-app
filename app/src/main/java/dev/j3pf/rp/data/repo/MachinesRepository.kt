@@ -1,6 +1,7 @@
 package dev.j3pf.rp.data.repo
 
 import android.util.Log
+import dev.j3pf.rp.data.crypto.E2eContentHub
 import dev.j3pf.rp.data.db.MachineDao
 import dev.j3pf.rp.data.net.ApiResult
 import dev.j3pf.rp.data.net.MessageBus
@@ -14,6 +15,7 @@ import dev.j3pf.rp.protocol.MachinePatch
 import dev.j3pf.rp.protocol.MachineSummary
 import dev.j3pf.rp.protocol.MachinesUpdate
 import dev.j3pf.rp.protocol.MsgType
+import dev.j3pf.rp.protocol.RpJson
 import dev.j3pf.rp.push.NotificationChannels
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -28,6 +30,7 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.serialization.json.jsonObject
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -113,6 +116,14 @@ class MachinesRepository
             if (res is ApiResult.Ok) {
                 dao.upsert(res.value.map { it.toEntity(relayId) })
                 channels.sync(res.value)
+                runCatching {
+                    val body =
+                        RpJson.encodeToJsonElement(
+                            MachinesUpdate.serializer(),
+                            MachinesUpdate(upsert = res.value),
+                        ).jsonObject
+                    E2eContentHub.observe(MsgType.MACHINES_UPDATE, body)
+                }
             }
         }
 

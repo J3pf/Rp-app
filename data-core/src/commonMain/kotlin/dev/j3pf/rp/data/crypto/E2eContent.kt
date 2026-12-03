@@ -67,6 +67,9 @@ class E2eContent(
         return key
     }
 
+    /** True once a known agent resolves to a machine key that can derive a usable content key. */
+    fun canSeal(): Boolean = agents.values.any { machineId -> machineKeys[machineId]?.let { contentKey(it) != null } == true }
+
     /** Invalida las claves derivadas (al cambiar el directorio de máquinas). */
     fun reset() = keyCache.clear()
 

@@ -14,7 +14,11 @@ import dev.j3pf.rp.data.repo.MachinesRepository
 import dev.j3pf.rp.data.repo.PromptsRepository
 import dev.j3pf.rp.data.secure.SecretStore
 import dev.j3pf.rp.di.AppScope
+import dev.j3pf.rp.protocol.AppHello
+import dev.j3pf.rp.protocol.AppInfo
 import dev.j3pf.rp.protocol.ContentCodec
+import dev.j3pf.rp.protocol.Envelope
+import dev.j3pf.rp.protocol.MsgType
 import dev.j3pf.rp.push.NotificationChannels
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -67,6 +71,16 @@ class RpApp :
         // Si alguien mueve esto dentro de un `if (ok)`, el canal deja de auto-repararse y vuelve a caer
         // en silencio al modo claro.
         ContentCodec.unseal = E2eContentHub::resolve
+        E2eContentHub.onDirectoryUsable = hello@{
+            val session = secrets.current() ?: return@hello
+            if (!connection.isConnected) return@hello
+            connection.send(
+                Envelope.of(
+                    MsgType.APP_HELLO,
+                    AppHello(session.deviceId, AppInfo(BuildConfig.VERSION_NAME), caps = E2eContentHub.advertisedCaps()),
+                ),
+            )
+        }
         // Los repositorios escuchan el bus de mensajes del relay y mantienen Room al día.
         machines.start()
         agents.start()

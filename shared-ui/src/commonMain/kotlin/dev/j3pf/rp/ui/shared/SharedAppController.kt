@@ -200,6 +200,7 @@ class SharedAppController(
         // en esa misma pasada. Fuera de toda rama de éxito: un descifrado fallido no debe impedir
         // aprender la clave del mensaje siguiente.
         ContentCodec.unseal = E2eContentHub::resolve
+        E2eContentHub.onDirectoryUsable = { sendAppHello() }
     }
 
     private val storeLock = RelayLock()
@@ -721,7 +722,11 @@ class SharedAppController(
         wsClient.send(
             Envelope.of(
                 MsgType.APP_HELLO,
-                AppHello(deviceId = s.deviceId, app = AppInfo(version = appVersion)),
+                AppHello(
+                    deviceId = s.deviceId,
+                    app = AppInfo(version = appVersion),
+                    caps = E2eContentHub.advertisedCaps(),
+                ),
                 id = newId(),
             ),
         )
@@ -1129,7 +1134,11 @@ class SharedAppController(
             wsClient.send(
                 Envelope.of(
                     MsgType.APP_HELLO,
-                    AppHello(deviceId = session.deviceId, app = AppInfo(version = appVersion)),
+                    AppHello(
+                        deviceId = session.deviceId,
+                        app = AppInfo(version = appVersion),
+                        caps = E2eContentHub.advertisedCaps(),
+                    ),
                 ),
             )
         }

@@ -1,5 +1,6 @@
 package dev.j3pf.rp.ui.shared
 
+import dev.j3pf.rp.data.crypto.E2eContentHub
 import dev.j3pf.rp.protocol.ContentCodec
 import dev.j3pf.rp.protocol.Envelope
 import dev.j3pf.rp.protocol.MsgType
@@ -23,6 +24,8 @@ class SharedAppControllerE2eTest {
     @Test
     fun `controller registers unseal and websocket preserves content sealed for an unknown key`() {
         val previousResolver = ContentCodec.unseal
+        val previousDirectoryCallback = E2eContentHub.onDirectoryUsable
+        E2eContentHub.onDirectoryUsable = null
         ContentCodec.unseal = null
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         var controller: SharedAppController? = null
@@ -31,6 +34,7 @@ class SharedAppControllerE2eTest {
             val active = createInMemorySocketController(scope)
             controller = active
             assertNotNull(ContentCodec.unseal)
+            assertNotNull(E2eContentHub.onDirectoryUsable, "directory usability must trigger a fresh app.hello")
 
             val body =
                 buildJsonObject {
@@ -72,6 +76,7 @@ class SharedAppControllerE2eTest {
             controller?.dispose()
             scope.cancel()
             ContentCodec.unseal = previousResolver
+            E2eContentHub.onDirectoryUsable = previousDirectoryCallback
         }
     }
 }

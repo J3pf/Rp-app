@@ -1,5 +1,6 @@
 package dev.j3pf.rp.data.net
 
+import dev.j3pf.rp.data.crypto.E2eContentHub
 import dev.j3pf.rp.BuildConfig
 import dev.j3pf.rp.client.ws.RelayWsClient
 import dev.j3pf.rp.data.ports.AppLifecycleMonitor
@@ -84,7 +85,7 @@ class RelayConnection
                         Envelope
                             .of(
                                 MsgType.APP_HELLO,
-                                AppHello(s.deviceId, AppInfo(BuildConfig.VERSION_NAME)),
+                                AppHello(s.deviceId, AppInfo(BuildConfig.VERSION_NAME), caps = E2eContentHub.advertisedCaps()),
                                 id = Ulid.new(),
                             ).encode(),
                     )
