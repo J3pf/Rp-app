@@ -84,7 +84,7 @@ claim earlier in this session, caught that time by a check that actually ran.
 directory and then seal as one gated unit, wire first and delay the tag, or ship the honest `enc1`
 gate alone — belongs to the owner and is not decided here.
 
-## Phase 5 — production onboarding (spec only, not implemented)
+## Phase 5 — production onboarding (specs approved, implementation authorized)
 
 Numbering note: the orchestrator asked for "S13+"; this document holds S1–S9, so the onboarding specs are **S10–S17**. No numbers are skipped.
 
@@ -230,6 +230,49 @@ Dirty `iosApp/iosApp.xcodeproj/project.pbxproj` before the rebase, exact minimal
 - L31 A worker that stops on a stale document is right, and the fix is the document. When the scope line
   and the delegated task disagree, the task does not win by fiat; the scope line is corrected first and
   the task is re-issued unchanged.
+
+- L24 Phase advance (onboarding branch). The orchestrator authorized implementing T11-T17 on
+  2026-12-03 in a separate worktree off the then-main, after the landing and the release-notes
+  pinning. A worker correctly refused to implement while the header still said "discovery only";
+  the header is the authority and was corrected, not overridden.
+- L32 Caught at the latest layer yet: tonight's partial-evidence errors surfaced in chat, then in a
+  report, then in the notes, and finally BEFORE a commit message (the "sixth break" that never
+  existed). The rule is to read the diagnostic the tool already printed before forming a theory
+  about the tool; the harness had named the rule and counted the damage three times.
+- T24 OPEN — CI canary for OB-5. `OnboardingParityTest::OB-5` timed out in CI under a 60s ceiling
+  over a settings flow read from a foreign dispatcher. Commit `556f143` removed the ceiling and
+  drives the read on the store's own scope, which is an improvement in kind and **unverified by
+  construction**: a hang has no local failing signature, so the only evidence is absence of
+  recurrence. The detector is part of the fix: a CI step that fails when OB-5 exceeds a wall-clock
+  budget, so a regression is caught by a detector rather than by a release gate going red on an
+  unrelated PR.
+
+- L33 Authorised extension, 2026-12-03, for S12/T13 and S13/T14. Reason, in the owner's words: the
+  request was a complete guided flow with a production checklist, and an onboarding without failure
+  states, project selection, persistence and first-chat routing is not a complete flow with named
+  gaps, it is half a feature whose gaps the user meets in the first ninety seconds. Surfaces added:
+  `RemotePiApp.kt`, `SharedAppController.kt`, `AppSettings.kt`, `SettingsPort.kt`,
+  `DataStoreSettingsStore.kt`, `KeyValueSettingsStore.kt` and the two named test files.
+  **Boundary of the grant:** an ADDITIVE settings change is authorised; changing a persisted key, a
+  default, or the stored shape is a migration, which is high-risk item 1 and needs its own unit,
+  its own tests and its own story. `SettingsKeys` pins the production key names verbatim and
+  `SettingsContractIdentityTest` is the guard, so any rename is a defect, not a choice.
+
+- T26 OPEN — next session's first unit: **S12/T13 failure states and S13/T14 project selection**, on
+  `feat/onboarding-production`'s landing. Everything needed is already decided:
+  scope granted in L33 (six source surfaces plus two test files, additive settings only), and the
+  persistence question is **answered**: `AppSettings.selectedContext` plus
+  `SettingsStore.setSelectedContext` already cover the picker's persisted preselection, so the unit
+  needs **no** persisted key, default or shape change and the migration stop condition never fires.
+  What remains is implementation: five failure states with honest labels and an action where one
+  exists (sealed-content-unavailable included; where the cause is unknown, say what the app can see),
+  and a picker proving basename+host, stable ordering, persisted preselection, explicit confirm and
+  routing to the first chat.
+- L34 Landing, not releasing. The onboarding branch lands on `main` as an additive, gated partial.
+  **Not implemented** and carried in the release notes with that weight: S12/T13, S13/T14. **Not
+  regenerated** on purpose: S14's six screenshot baselines. **Unproven**: S16/S17's iOS flow through
+  the real `ios.yml` workflow — "compiles for the simulator" is not "installs and launches". The
+  v0.11.0 decision waits until S12/T13 and S13/T14 exist; onboarding is not described as complete.
 
 ## Native review of the integration slice (gate verdict: one blocker, disproven)
 

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -31,6 +32,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -92,7 +96,7 @@ class PairViewModel
 
 @Composable
 fun OnboardingScreen(onStart: () -> Unit) {
-    OnboardingContent(onStart = onStart)
+    OnboardingContent(onStart = onStart, step = OnboardingStep.WELCOME)
 }
 
 /** Introducir URL + código (o llegar aquí con un deep link `rp://pair?u=…&c=…` ya relleno). */
@@ -116,6 +120,9 @@ fun PairScreen(
         onScan = onScan,
         onPair = { url, code -> vm.pair(url, code, initialEndpointKind, initialFingerprint) },
         onClearError = { vm.clearError() },
+        endpointKind = initialEndpointKind,
+        fingerprint = initialFingerprint,
+        step = st.step,
     )
 }
 
@@ -141,9 +148,13 @@ fun ScanScreen(
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            Text("Paso ${OnboardingStep.SCAN_QR.position} de ${OnboardingStep.ordered.size}: ${OnboardingStep.SCAN_QR.title}")
             Text("Se necesita la cámara para escanear el QR", textAlign = TextAlign.Center)
-            Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }, Modifier.padding(top = 16.dp)) { Text("Conceder permiso") }
-            TextButton(onClick = onManual) { Text("Escribir URL y código") }
+            Button(
+                onClick = { launcher.launch(Manifest.permission.CAMERA) },
+                Modifier.fillMaxWidth().padding(top = 16.dp).heightIn(min = 48.dp),
+            ) { Text("Conceder permiso") }
+            TextButton(onClick = onManual, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Escribir URL y código") }
         }
         return
     }
@@ -162,8 +173,15 @@ fun ScanScreen(
             onCancel = onManual,
         )
         Column(Modifier.align(Alignment.BottomCenter).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (invalid) Text("Ese QR no es de RP (rp://pair…)", color = MaterialTheme.colorScheme.error)
-            TextButton(onClick = onManual) { Text("Escribir URL y código") }
+            Text("Paso ${OnboardingStep.SCAN_QR.position} de ${OnboardingStep.ordered.size}: ${OnboardingStep.SCAN_QR.title}")
+            if (invalid) {
+                Text(
+                    "Ese QR no es de RP (rp://pair…)",
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            TextButton(onClick = onManual, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Escribir URL y código") }
         }
     }
 }
@@ -192,9 +210,18 @@ fun PermissionsScreen(
         }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text("Paso ${OnboardingStep.PERMISSIONS.position} de ${OnboardingStep.ordered.size}: ${OnboardingStep.PERMISSIONS.title}")
         Text("Notificaciones", style = MaterialTheme.typography.headlineSmall)
         Text(
             "Sin el permiso de notificaciones no podrás recibir preguntas ni autorizaciones con la app cerrada.",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Text(
+            "Sin permiso de notificaciones, no se mostrarán cuerpos sellados en las notificaciones push del modo directo.",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Text(
+            "En iOS, los cuerpos sellados tampoco se descifran desde la extensión de notificaciones.",
             style = MaterialTheme.typography.bodyMedium,
         )
         Button(onClick = {
@@ -203,7 +230,7 @@ fun PermissionsScreen(
             ) {
                 notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
-        }, enabled = !notifGranted, modifier = Modifier.fillMaxWidth()) {
+        }, enabled = !notifGranted, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
             Text(if (notifGranted) "Permiso concedido ✓" else "Permitir notificaciones")
         }
         Text("Batería", style = MaterialTheme.typography.titleLarge)
@@ -219,15 +246,15 @@ fun PermissionsScreen(
                 )
             },
             enabled = !batteryOk,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         ) { Text(if (batteryOk) "Excluida de la optimización ✓" else "Excluir de la optimización de batería") }
         Button(onClick = {
             vm.finishOnboarding()
             onDone()
-        }, modifier = Modifier.fillMaxWidth()) { Text("Continuar") }
+        }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Continuar") }
         TextButton(onClick = {
             vm.finishOnboarding()
             onDone()
-        }, modifier = Modifier.fillMaxWidth()) { Text("Ahora no") }
+        }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Ahora no") }
     }
 }
