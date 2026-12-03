@@ -101,9 +101,22 @@ jobs:
         with:
           name: release-apk
           path: dist
+      - name: Resolver las notas del release
+        # El archivo se deriva de la etiqueta: `v0.11.0` -> docs/RELEASE_NOTES_v0.11.0.md.
+        # Si falta, el job falla en vez de publicar el release con las notas de otra versión
+        # (antes estaba fijado a una versión concreta, así que cualquier etiqueta nueva publicaba esas notas).
+        run: |
+          set -euo pipefail
+          notes="docs/RELEASE_NOTES_${GITHUB_REF_NAME}.md"
+          if [ ! -f "$notes" ]; then
+            echo "::error::Falta $notes para la etiqueta ${GITHUB_REF_NAME}. Escribe las notas antes de etiquetar."
+            exit 1
+          fi
+          echo "Notas del release: $notes"
+          echo "NOTES_PATH=$notes" >> "$GITHUB_ENV"
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*.apk
           # Las notas viven en el repo porque llevan los mínimos y el aviso de que
           # los paquetes no existen en npm; autogenerarlas las perdería.
-          body_path: docs/RELEASE_NOTES_v0.10.1.md
+          body_path: ${{ env.NOTES_PATH }}
