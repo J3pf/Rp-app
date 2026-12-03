@@ -715,7 +715,11 @@ class SharedAppController(
         wsClient.send(
             Envelope.of(
                 MsgType.APP_HELLO,
-                AppHello(deviceId = s.deviceId, app = AppInfo(version = appVersion)),
+                AppHello(
+                    deviceId = s.deviceId,
+                    app = AppInfo(version = appVersion),
+                    caps = E2eContentHub.advertisedCaps(),
+                ),
                 id = newId(),
             ),
         )
@@ -1123,7 +1127,11 @@ class SharedAppController(
             wsClient.send(
                 Envelope.of(
                     MsgType.APP_HELLO,
-                    AppHello(deviceId = session.deviceId, app = AppInfo(version = appVersion)),
+                    AppHello(
+                        deviceId = session.deviceId,
+                        app = AppInfo(version = appVersion),
+                        caps = E2eContentHub.advertisedCaps(),
+                    ),
                 ),
             )
         }

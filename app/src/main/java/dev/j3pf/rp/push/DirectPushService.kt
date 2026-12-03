@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
+import dev.j3pf.rp.data.crypto.E2eContentHub
 import dev.j3pf.rp.BuildConfig
 import dev.j3pf.rp.MainActivity
 import dev.j3pf.rp.R
@@ -171,7 +172,7 @@ class DirectPushService : LifecycleService() {
                 onSocketOpen = open@{ ws ->
                     val s = secrets.current() ?: return@open
                     ws.send(
-                        Envelope.of(MsgType.APP_HELLO, AppHello(s.deviceId, AppInfo(BuildConfig.VERSION_NAME)), id = Ulid.new()).encode(),
+                        Envelope.of(MsgType.APP_HELLO, AppHello(s.deviceId, AppInfo(BuildConfig.VERSION_NAME), caps = E2eContentHub.advertisedCaps()), id = Ulid.new()).encode(),
                     )
                     ws.send(encodeAppState(screenInteractive.value))
                 },

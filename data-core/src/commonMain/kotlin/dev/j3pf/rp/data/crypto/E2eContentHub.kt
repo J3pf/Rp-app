@@ -42,6 +42,16 @@ object E2eContentHub {
 
     fun current(): E2eContent? = codec
 
+    /**
+     * Capacidades que la app puede anunciar en `app.hello`. `enc1` sólo se anuncia cuando hay una
+     * identidad E2E instalada: si el codec no existe, la app no puede abrir contenido sellado y
+     * anunciarlo la convertiría en un par que promete lo que no cumple.
+     */
+    fun advertisedCaps(): List<String>? = if (codec == null) null else listOf(CAP_ENC)
+
+    /** Capacidad que habilita el contenido sellado (PROTOCOLO-V2 §6). */
+    const val CAP_ENC = "enc1"
+
     fun install(
         store: DeviceKeyStore,
         pinnedFingerprint: () -> String? = { null },

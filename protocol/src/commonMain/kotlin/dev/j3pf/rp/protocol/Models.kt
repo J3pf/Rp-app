@@ -471,6 +471,13 @@ data class AppHello(
     val deviceId: String,
     val app: AppInfo,
     val subscriptions: String = "all",
+    /**
+     * Capacidades del cliente (PROTOCOLO-V2 §6). `enc1` habilita que el relay entregue contenido
+     * sellado a este dispositivo: sin anunciarla, el relay sólo manda la variante sin contenido.
+     * Se anuncia únicamente cuando la app puede abrir de verdad lo sellado (hay identidad E2E),
+     * porque anunciar de más es peor que no anunciar.
+     */
+    val caps: List<String>? = null,
 )
 
 @Serializable
