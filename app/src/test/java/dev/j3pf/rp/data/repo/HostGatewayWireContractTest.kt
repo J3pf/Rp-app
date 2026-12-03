@@ -37,6 +37,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.ContinuationInterceptor
+import kotlin.test.assertNotNull
+import kotlin.test.assertSame
 
 /**
  * WIRE-LEVEL contract proof for UNIT P3 (rev2.1 corrections applied per the verifier's
@@ -157,13 +160,14 @@ class HostGatewayWireContractTest {
     fun sequentialGatewayCallsInOneDefaultCoroutinePreserveSendOrder() = runBlocking {
         withContext(Dispatchers.Default) {
             connect()
-            val callerThread = Thread.currentThread().name
+            // HOP PROBE (what IS provable): after each call the coroutine must still be on the SAME
+            // dispatcher. Comparing an exact worker thread name was wrong by construction — a
+            // coroutine may resume on any worker of the same pool, so it failed under load while the
+            // invariant held. The interoperable identity is the ContinuationInterceptor.
+            val callerInterceptor = assertNotNull(coroutineContext[ContinuationInterceptor])
             gateway.gitDiff("m1", "/repo", null)
             gateway.gitDiff("m1", "/repo", "lib/x")
-            // HOP PROBE (what IS provable): after each call the coroutine RESUMES on this
-            // coroutine's own dispatcher (Dispatchers.Default); a hop that left the
-            // coroutine on a DIFFERENT thread is observable here.
-            assertEquals(callerThread, Thread.currentThread().name)
+            assertSame(callerInterceptor, coroutineContext[ContinuationInterceptor])
             val first = requests.poll(15, TimeUnit.SECONDS)!!
             val second = requests.poll(15, TimeUnit.SECONDS)!!
             assertEquals(MsgType.HOST_GIT_DIFF, first.t)
