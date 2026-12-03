@@ -675,6 +675,7 @@ data class AttachmentRef(
     val mime: String,
     @Serializable(with = LenientLongSerializer::class)
     val size: Long,
+    val sha256: String? = null,
 )
 
 @Serializable

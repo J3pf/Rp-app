@@ -48,6 +48,37 @@ sealed interface Block {
         val args: JsonElement? = null,
         val rawArgs: String = "",
     ) : Block
+
+    /**
+     * Inline image block referenced by relay blobId (never raw base64).
+     */
+    data class Image(
+        val blobId: String? = null,
+        val mimeType: String = "image/png",
+        val bytes: Long = 0L,
+        val filename: String? = null,
+        val width: Int? = null,
+        val height: Int? = null,
+        val sha256: String? = null,
+    ) : Block {
+        fun toAttachmentRef(): AttachmentRef? =
+            blobId?.takeIf { it.isNotBlank() }?.let { id ->
+                val ext =
+                    when (mimeType.lowercase().substringBefore(';').trim()) {
+                        "image/jpeg", "image/jpg" -> "jpg"
+                        "image/webp" -> "webp"
+                        "image/gif" -> "gif"
+                        else -> "png"
+                    }
+                AttachmentRef(
+                    blobId = id,
+                    name = filename?.takeIf { it.isNotBlank() } ?: "image.$ext",
+                    mime = mimeType.ifBlank { "image/png" },
+                    size = bytes,
+                    sha256 = sha256,
+                )
+            }
+    }
 }
 
 data class AssistantMsg(
@@ -81,6 +112,8 @@ data class ToolRun(
     val children: List<ToolRun> = emptyList(),
     /** Telemetría enriquecida de subagente estilo gentle shell si aplica. */
     val subagent: SubagentInfo? = null,
+    /** Imágenes devueltas por la herramienta (`image_ref` con `blobId`). */
+    val images: List<Block.Image> = emptyList(),
 )
 
 /** Tarjeta de subagente incrustada en el chat estilo gentle shell. */

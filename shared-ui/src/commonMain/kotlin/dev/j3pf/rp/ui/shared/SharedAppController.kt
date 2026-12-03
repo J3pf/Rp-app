@@ -1597,6 +1597,29 @@ class SharedAppController(
         _showDiffSheet.value = false
     }
 
+    /** Downloads a chat media blob (sent or agent image) and verifies optional [expectedSha256]. */
+    suspend fun downloadChatImageBytes(
+        blobId: String,
+        expectedSha256: String? = null,
+    ): ByteArray? =
+        when (val dl = httpClient.downloadBlob(blobId, maxBytes = 10L * 1024 * 1024)) {
+            is ApiResult.Ok -> {
+                val bytes = dl.value
+                val expected = expectedSha256?.trim().orEmpty()
+                if (expected.isNotEmpty()) {
+                    val actual = withContext(computeDispatcher) { sha256Hex(bytes) }
+                    if (!actual.equals(expected, ignoreCase = true)) {
+                        null
+                    } else {
+                        bytes
+                    }
+                } else {
+                    bytes
+                }
+            }
+            else -> null
+        }
+
     fun exportFile(
         agent: AgentSummary?,
         path: String,

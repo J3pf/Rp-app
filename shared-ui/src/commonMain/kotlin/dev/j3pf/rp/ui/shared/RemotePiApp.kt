@@ -37,13 +37,16 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -51,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import dev.j3pf.rp.data.net.ConnState
 import dev.j3pf.rp.protocol.AgentStatus
 import dev.j3pf.rp.protocol.ArchivedAgentSummary
+import dev.j3pf.rp.protocol.AttachmentRef
 import dev.j3pf.rp.protocol.Delivery
 import dev.j3pf.rp.protocol.parseHerdrTabMeta
 import dev.j3pf.rp.ui.agents.AgentsContent
@@ -64,11 +68,13 @@ import dev.j3pf.rp.ui.chat.ChatTopBar
 import dev.j3pf.rp.ui.chat.ChatTopBarActions
 import dev.j3pf.rp.ui.chat.ChatTopBarState
 import dev.j3pf.rp.ui.chat.DeliveryChoice
+import dev.j3pf.rp.ui.chat.ImagePreviewCropDialog
 import dev.j3pf.rp.ui.chat.InfoDialog
 import dev.j3pf.rp.ui.chat.MessageList
 import dev.j3pf.rp.ui.chat.MultitaskGroupingMode
 import dev.j3pf.rp.ui.chat.MultitaskSwitcherOverlay
 import dev.j3pf.rp.ui.chat.TodoBanner
+import dev.j3pf.rp.ui.chat.decodeChatImageBitmap
 import dev.j3pf.rp.ui.components.ConnectionBanner
 import dev.j3pf.rp.ui.components.QuotaDynamicIsland
 import dev.j3pf.rp.ui.components.SyncingBanner
@@ -971,6 +977,34 @@ private fun SharedChatScreen(
     var hideToolCalls by rememberSaveable(agentId) { mutableStateOf(false) }
     var showQuickShortcuts by remember(agentId) { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
+    var viewingMediaBlob by remember(agentId) { mutableStateOf<AttachmentRef?>(null) }
+    val mediaScope = rememberCoroutineScope()
+    val mediaThumbnailCache = remember(agentId) { mutableStateMapOf<String, ImageBitmap>() }
+    val mediaThumbnailOrder = remember(agentId) { ArrayDeque<String>() }
+    val mediaInFlight = remember(agentId) { mutableSetOf<String>() }
+    val requestBlobThumbnail: (String, String?) -> Unit =
+        remember(agentId, appController) {
+            { blobId, sha256 ->
+                if (blobId !in mediaThumbnailCache && mediaInFlight.add(blobId)) {
+                    mediaScope.launch {
+                        try {
+                            val bytes = appController.downloadChatImageBytes(blobId, sha256)
+                            val bmp = bytes?.let { decodeChatImageBitmap(it) }
+                            if (bmp != null) {
+                                mediaThumbnailCache[blobId] = bmp
+                                mediaThumbnailOrder.remove(blobId)
+                                mediaThumbnailOrder.addLast(blobId)
+                                while (mediaThumbnailOrder.size > 48) {
+                                    mediaThumbnailCache.remove(mediaThumbnailOrder.removeFirst())
+                                }
+                            }
+                        } finally {
+                            mediaInFlight.remove(blobId)
+                        }
+                    }
+                }
+            }
+        }
 
     val hasPendingLocalMessage =
         chatState.items.any {
@@ -1224,12 +1258,43 @@ private fun SharedChatScreen(
                     },
                     modifier = Modifier.fillMaxSize(),
                     streaming = chatState.streaming,
+                    resolveAttachmentThumbnail = { blobId -> mediaThumbnailCache[blobId] },
+                    onOpenAttachmentImage = { ref -> viewingMediaBlob = ref },
+                    onRequestBlobThumbnail = requestBlobThumbnail,
                     hasMoreOlder = chatState.hasMoreOlder,
                     loadingOlder = loadingOlder,
                     onLoadOlder = { chatSession.requestLoadOlder() },
                 )
             }
         }
+    }
+
+    val activeMediaBlob = viewingMediaBlob
+    if (activeMediaBlob != null) {
+        val loadedMedia by produceState<Pair<Boolean, ImageBitmap?>>(
+            initialValue = true to mediaThumbnailCache[activeMediaBlob.blobId],
+            key1 = activeMediaBlob.blobId,
+        ) {
+            val cached = mediaThumbnailCache[activeMediaBlob.blobId]
+            if (cached != null) {
+                value = false to cached
+            } else {
+                value = true to null
+                val bytes = appController.downloadChatImageBytes(activeMediaBlob.blobId, activeMediaBlob.sha256)
+                val decoded = bytes?.let { decodeChatImageBitmap(it) }
+                if (decoded != null) mediaThumbnailCache[activeMediaBlob.blobId] = decoded
+                value = false to decoded
+            }
+        }
+        ImagePreviewCropDialog(
+            image = loadedMedia.second,
+            loading = loadedMedia.first,
+            error = if (!loadedMedia.first && loadedMedia.second == null) "No se pudo cargar la imagen" else null,
+            isNewAttachment = false,
+            canCrop = false,
+            onDismiss = { viewingMediaBlob = null },
+            onConfirm = { viewingMediaBlob = null },
+        )
     }
 
     if (showInfo && agent != null) {

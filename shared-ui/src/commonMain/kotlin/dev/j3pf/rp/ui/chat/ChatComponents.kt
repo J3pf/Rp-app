@@ -404,6 +404,8 @@ fun filterChatItems(
                                 block.name?.contains(q, ignoreCase = true) == true ||
                                     run?.result?.contains(q, ignoreCase = true) == true
                             }
+                            is Block.Image ->
+                                block.filename?.contains(q, ignoreCase = true) == true
                         }
                     }
                 blockMatches || item.error?.contains(q, ignoreCase = true) == true
@@ -489,6 +491,7 @@ fun MessageList(
     streaming: AssistantMsg? = null,
     resolveAttachmentThumbnail: (String) -> ImageBitmap? = { null },
     onOpenAttachmentImage: ((AttachmentRef) -> Unit)? = null,
+    onRequestBlobThumbnail: (blobId: String, sha256: String?) -> Unit = { _, _ -> },
     hasMoreOlder: Boolean = false,
     loadingOlder: Boolean = false,
     onLoadOlder: () -> Unit = {},
@@ -912,6 +915,9 @@ fun MessageList(
                                         onAnswerPrompt = onAnswerPrompt,
                                         spacingMode = chatMessageSpacing,
                                         onRetryUserMessage = onRetryUserMessage,
+                                        resolveAttachmentThumbnail = resolveAttachmentThumbnail,
+                                        onOpenAttachmentImage = onOpenAttachmentImage,
+                                        onRequestBlobThumbnail = onRequestBlobThumbnail,
                                     )
                                 }
                             }
@@ -949,6 +955,7 @@ fun MessageList(
                                     onRetryUserMessage = onRetryUserMessage,
                                     resolveAttachmentThumbnail = resolveAttachmentThumbnail,
                                     onOpenAttachmentImage = onOpenAttachmentImage,
+                                    onRequestBlobThumbnail = onRequestBlobThumbnail,
                                 )
                             }
                         }

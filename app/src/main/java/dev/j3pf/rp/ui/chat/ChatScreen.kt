@@ -50,6 +50,7 @@ import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import dev.j3pf.rp.R
 import dev.j3pf.rp.chat.UserMsg
+import dev.j3pf.rp.data.net.ConnState
 import dev.j3pf.rp.data.ports.CloseOutcome
 import dev.j3pf.rp.data.ports.VoiceInputHost
 import dev.j3pf.rp.data.ports.VoiceListener
@@ -58,7 +59,6 @@ import dev.j3pf.rp.platform.AndroidVoiceInputHost
 import dev.j3pf.rp.protocol.Answer
 import dev.j3pf.rp.protocol.AttachmentRef
 import dev.j3pf.rp.protocol.Prompt
-import dev.j3pf.rp.data.net.ConnState
 import dev.j3pf.rp.ui.agents.AgentCloseConfirmationDialog
 import dev.j3pf.rp.ui.components.ConnectionBanner
 import dev.j3pf.rp.ui.components.SyncingBanner
@@ -68,7 +68,9 @@ import dev.j3pf.rp.ui.promptsheet.PromptSheetViewModel
 import kotlinx.coroutines.launch
 import dev.j3pf.rp.data.ports.BiometricAuthResult as AuthResult
 
-private const val MAX_SENT_THUMBNAILS_IN_MEMORY = 32
+private const val MAX_MEDIA_THUMBNAILS_IN_MEMORY = 48
+private const val INLINE_IMAGE_DECODE_DIM = 720
+private const val FULLSCREEN_IMAGE_DECODE_DIM = 2048
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -87,6 +89,8 @@ fun ChatContent(
     onDiscardCameraUri: (Uri) -> Unit = {},
     decodePreviewBitmap: suspend (Uri, Int, Int) -> Bitmap? = { _, _, _ -> null },
     loadSentBlobBitmap: suspend (String, Int) -> Bitmap? = { _, _ -> null },
+    loadChatImageBitmap: suspend (String, Int, String?) -> Bitmap? = { id, maxDim, _ -> loadSentBlobBitmap(id, maxDim) },
+    onShareChatImage: ((AttachmentRef) -> Unit)? = null,
     onRemoveAttachment: (String) -> Unit = {},
     onRetryAttachment: (String) -> Unit = {},
     newCameraTarget: () -> Uri = { Uri.EMPTY },
@@ -128,32 +132,33 @@ fun ChatContent(
     var hideToolCalls by rememberSaveable { mutableStateOf(false) }
     var showQuickShortcuts by rememberSaveable { mutableStateOf(false) }
     var viewingSentBlob by remember { mutableStateOf<AttachmentRef?>(null) }
-    val sentThumbnailCache = remember { mutableStateMapOf<String, ImageBitmap>() }
-    val sentImageBlobIds =
-        remember(ui.chat.items) {
-            buildList {
-                for (item in ui.chat.items) {
-                    if (item is UserMsg) {
-                        for (att in item.attachments) {
-                            if (att.mime.startsWith("image/")) add(att.blobId)
+    val mediaScope = rememberCoroutineScope()
+    val mediaThumbnailCache = remember { mutableStateMapOf<String, ImageBitmap>() }
+    val mediaThumbnailOrder = remember { ArrayDeque<String>() }
+    val mediaInFlight = remember { mutableSetOf<String>() }
+    val requestBlobThumbnail: (String, String?) -> Unit =
+        remember(loadChatImageBitmap) {
+            { blobId, sha256 ->
+                if (blobId !in mediaThumbnailCache && mediaInFlight.add(blobId)) {
+                    mediaScope.launch {
+                        try {
+                            val bmp = loadChatImageBitmap(blobId, INLINE_IMAGE_DECODE_DIM, sha256)
+                            if (bmp != null) {
+                                mediaThumbnailCache[blobId] = bmp.asImageBitmap()
+                                mediaThumbnailOrder.remove(blobId)
+                                mediaThumbnailOrder.addLast(blobId)
+                                while (mediaThumbnailOrder.size > MAX_MEDIA_THUMBNAILS_IN_MEMORY) {
+                                    val evicted = mediaThumbnailOrder.removeFirst()
+                                    mediaThumbnailCache.remove(evicted)
+                                }
+                            }
+                        } finally {
+                            mediaInFlight.remove(blobId)
                         }
                     }
                 }
-            }.distinct().takeLast(MAX_SENT_THUMBNAILS_IN_MEMORY).toSet()
-        }
-    LaunchedEffect(sentImageBlobIds) {
-        sentThumbnailCache.keys
-            .toList()
-            .filterNot { it in sentImageBlobIds }
-            .forEach { sentThumbnailCache.remove(it) }
-        for (blobId in sentImageBlobIds) {
-            if (blobId !in sentThumbnailCache) {
-                loadSentBlobBitmap(blobId, 384)?.let { bmp ->
-                    sentThumbnailCache[blobId] = bmp.asImageBitmap()
-                }
             }
         }
-    }
 
     Scaffold(
         contentWindowInsets =
@@ -274,8 +279,9 @@ fun ChatContent(
                     onAnswerPrompt = onAnswerPrompt,
                     onRetryUserMessage = onRetryUserMessage,
                     listState = listState,
-                    resolveAttachmentThumbnail = { blobId -> sentThumbnailCache[blobId] },
+                    resolveAttachmentThumbnail = { blobId -> mediaThumbnailCache[blobId] },
                     onOpenAttachmentImage = { ref -> viewingSentBlob = ref },
+                    onRequestBlobThumbnail = requestBlobThumbnail,
                     onLoadOlder = onLoadOlder,
                 )
             }
@@ -324,7 +330,7 @@ fun ChatContent(
             key1 = activeSentBlob.blobId,
         ) {
             value = true to null
-            val decoded = loadSentBlobBitmap(activeSentBlob.blobId, 1600)?.asImageBitmap()
+            val decoded = loadChatImageBitmap(activeSentBlob.blobId, FULLSCREEN_IMAGE_DECODE_DIM, activeSentBlob.sha256)?.asImageBitmap()
             value = false to decoded
         }
         ImagePreviewCropDialog(
@@ -333,6 +339,7 @@ fun ChatContent(
             error = if (!loadedSent.first && loadedSent.second == null) "No se pudo cargar la imagen" else null,
             isNewAttachment = false,
             canCrop = false,
+            onShare = onShareChatImage?.let { share -> { share(activeSentBlob) } },
             onDismiss = { viewingSentBlob = null },
             onConfirm = { viewingSentBlob = null },
         )
@@ -488,6 +495,31 @@ fun ChatScreen(
         onDiscardCameraUri = vm::discardTempCameraUri,
         decodePreviewBitmap = vm::decodePreviewBitmap,
         loadSentBlobBitmap = vm::loadSentBlobBitmap,
+        loadChatImageBitmap = vm::loadChatImageBitmap,
+        onShareChatImage = { ref ->
+            scope.launch {
+                val uri = vm.shareChatImage(ref.blobId, ref.name, ref.sha256)
+                if (uri == null) {
+                    snackbar.showSnackbar("No se pudo preparar la imagen para compartir")
+                    return@launch
+                }
+                val ctx = activity ?: applicationContext
+                val shareIntent =
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = ref.mime.ifBlank { "image/*" }
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_TITLE, ref.name)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                val chooser =
+                    Intent.createChooser(shareIntent, "Compartir ${ref.name}").apply {
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        if (activity == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                runCatching { ctx.startActivity(chooser) }
+                    .onFailure { snackbar.showSnackbar("No se pudo abrir el selector para compartir") }
+            }
+        },
         onRemoveAttachment = vm::removeAttachment,
         onRetryAttachment = vm::retryAttachment,
         newCameraTarget = vm::newCameraTarget,
@@ -616,6 +648,7 @@ internal fun MessageList(
             .rememberLazyListState(),
     resolveAttachmentThumbnail: (String) -> ImageBitmap? = { null },
     onOpenAttachmentImage: ((AttachmentRef) -> Unit)? = null,
+    onRequestBlobThumbnail: (blobId: String, sha256: String?) -> Unit = { _, _ -> },
     onLoadOlder: () -> Unit = {},
 ) {
     dev.j3pf.rp.ui.chat.MessageList(
@@ -648,6 +681,7 @@ internal fun MessageList(
         streaming = ui.chat.streaming,
         resolveAttachmentThumbnail = resolveAttachmentThumbnail,
         onOpenAttachmentImage = onOpenAttachmentImage,
+        onRequestBlobThumbnail = onRequestBlobThumbnail,
         hasMoreOlder = ui.chat.hasMoreOlder,
         loadingOlder = ui.loadingOlder,
         onLoadOlder = onLoadOlder,

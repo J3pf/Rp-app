@@ -10,10 +10,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -35,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -113,6 +117,7 @@ fun ChatItemView(
     onRetryUserMessage: ((UserMsg) -> Unit)? = null,
     resolveAttachmentThumbnail: (String) -> ImageBitmap? = { null },
     onOpenAttachmentImage: ((AttachmentRef) -> Unit)? = null,
+    onRequestBlobThumbnail: (blobId: String, sha256: String?) -> Unit = { _, _ -> },
 ) {
     when (item) {
         is UserMsg ->
@@ -122,8 +127,17 @@ fun ChatItemView(
                 onRetry = onRetryUserMessage,
                 resolveAttachmentThumbnail = resolveAttachmentThumbnail,
                 onOpenAttachmentImage = onOpenAttachmentImage,
+                onRequestBlobThumbnail = onRequestBlobThumbnail,
             )
-        is AssistantMsg -> AssistantBubble(item, toolLookup, spacingMode)
+        is AssistantMsg ->
+            AssistantBubble(
+                m = item,
+                toolLookup = toolLookup,
+                spacingMode = spacingMode,
+                resolveAttachmentThumbnail = resolveAttachmentThumbnail,
+                onOpenAttachmentImage = onOpenAttachmentImage,
+                onRequestBlobThumbnail = onRequestBlobThumbnail,
+            )
         is PromptCard -> PromptCardView(item, busyPromptId == item.prompt.promptId, onAnswerPrompt)
         is SystemNote -> SystemNoteView(item, spacingMode)
         is SubagentCardItem -> SubagentCard(item.info, spacingMode = spacingMode)
@@ -137,6 +151,7 @@ private fun UserBubble(
     onRetry: ((UserMsg) -> Unit)? = null,
     resolveAttachmentThumbnail: (String) -> ImageBitmap? = { null },
     onOpenAttachmentImage: ((AttachmentRef) -> Unit)? = null,
+    onRequestBlobThumbnail: (blobId: String, sha256: String?) -> Unit = { _, _ -> },
 ) {
     val hPad =
         when (spacingMode) {
@@ -268,6 +283,9 @@ private fun UserBubble(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         imageRefs.forEach { ref ->
+                            LaunchedEffect(ref.blobId) {
+                                onRequestBlobThumbnail(ref.blobId, ref.sha256)
+                            }
                             val thumb = resolveAttachmentThumbnail(ref.blobId)
                             val clickMod =
                                 if (onOpenAttachmentImage != null) {
@@ -328,6 +346,9 @@ private fun AssistantBubble(
     m: AssistantMsg,
     toolLookup: (String) -> ToolRun?,
     spacingMode: String = "normal",
+    resolveAttachmentThumbnail: (String) -> ImageBitmap? = { null },
+    onOpenAttachmentImage: ((AttachmentRef) -> Unit)? = null,
+    onRequestBlobThumbnail: (blobId: String, sha256: String?) -> Unit = { _, _ -> },
 ) {
     val blockSpacing =
         when (spacingMode) {
@@ -379,7 +400,9 @@ private fun AssistantBubble(
     }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(blockSpacing)) {
-        m.blocks.forEachIndexed { i, b ->
+        var idx = 0
+        while (idx < m.blocks.size) {
+            val b = m.blocks[idx]
             when (b) {
                 is Block.Text -> {
                     if (b.text.isNotBlank()) {
@@ -387,26 +410,45 @@ private fun AssistantBubble(
                             RpMarkdown(b.text, spacingMode = spacingMode, isStreaming = m.streaming)
                         }
                     }
+                    idx++
                 }
 
                 is Block.Thinking -> {
                     if (b.text.isNotBlank()) {
                         ThinkingBlock(
                             text = b.text,
-                            key = "${m.key}-$i",
+                            key = "${m.key}-$idx",
                             spacingMode = spacingMode,
                             isStreaming = m.streaming,
                         )
                     }
+                    idx++
                 }
 
                 is Block.ToolCall -> {
                     ToolCallSlot(
                         block = b,
-                        fallbackId = "${m.key}-$i",
+                        fallbackId = "${m.key}-$idx",
                         streaming = m.streaming,
                         toolLookup = toolLookup,
                         spacingMode = spacingMode,
+                        resolveAttachmentThumbnail = resolveAttachmentThumbnail,
+                        onOpenAttachmentImage = onOpenAttachmentImage,
+                        onRequestBlobThumbnail = onRequestBlobThumbnail,
+                    )
+                    idx++
+                }
+
+                is Block.Image -> {
+                    val runStart = idx
+                    while (idx < m.blocks.size && m.blocks[idx] is Block.Image) idx++
+                    val imageGroup = m.blocks.subList(runStart, idx).filterIsInstance<Block.Image>()
+                    InlineImageGallery(
+                        images = imageGroup,
+                        resolveAttachmentThumbnail = resolveAttachmentThumbnail,
+                        onOpenAttachmentImage = onOpenAttachmentImage,
+                        onRequestBlobThumbnail = onRequestBlobThumbnail,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = vPad),
                     )
                 }
             }
@@ -479,12 +521,161 @@ private fun AssistantBubble(
 }
 
 @Composable
+private fun InlineImageGallery(
+    images: List<Block.Image>,
+    resolveAttachmentThumbnail: (String) -> ImageBitmap?,
+    onOpenAttachmentImage: ((AttachmentRef) -> Unit)?,
+    onRequestBlobThumbnail: (blobId: String, sha256: String?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (images.isEmpty()) return
+    val renderable = images.filter { !it.blobId.isNullOrBlank() }
+    val pendingOnly = images.filter { it.blobId.isNullOrBlank() }
+
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (renderable.size == 1) {
+            val img = renderable.first()
+            val imgW = img.width
+            val imgH = img.height
+            val aspect =
+                if (imgW != null && imgH != null && imgW > 0 && imgH > 0) {
+                    (imgW.toFloat() / imgH.toFloat()).coerceIn(0.55f, 2.2f)
+                } else {
+                    4f / 3f
+                }
+            InlineImageTile(
+                img = img,
+                resolveAttachmentThumbnail = resolveAttachmentThumbnail,
+                onOpenAttachmentImage = onOpenAttachmentImage,
+                onRequestBlobThumbnail = onRequestBlobThumbnail,
+                modifier =
+                    Modifier
+                        .widthIn(max = 320.dp)
+                        .fillMaxWidth(0.88f)
+                        .aspectRatio(aspect),
+            )
+        } else if (renderable.size > 1) {
+            renderable.chunked(2).forEach { rowItems ->
+                Row(
+                    modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    rowItems.forEach { img ->
+                        InlineImageTile(
+                            img = img,
+                            resolveAttachmentThumbnail = resolveAttachmentThumbnail,
+                            onOpenAttachmentImage = onOpenAttachmentImage,
+                            onRequestBlobThumbnail = onRequestBlobThumbnail,
+                            modifier = Modifier.weight(1f).aspectRatio(1f),
+                        )
+                    }
+                    if (rowItems.size == 1) {
+                        Box(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+        pendingOnly.forEach { img ->
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Image,
+                        contentDescription = img.filename ?: "Imagen",
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = img.filename?.takeIf { it.isNotBlank() } ?: "Imagen (${img.mimeType})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InlineImageTile(
+    img: Block.Image,
+    resolveAttachmentThumbnail: (String) -> ImageBitmap?,
+    onOpenAttachmentImage: ((AttachmentRef) -> Unit)?,
+    onRequestBlobThumbnail: (blobId: String, sha256: String?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val blobId = img.blobId ?: return
+    val ref = remember(img) { img.toAttachmentRef() }
+    LaunchedEffect(blobId) {
+        onRequestBlobThumbnail(blobId, img.sha256)
+    }
+    val thumb = resolveAttachmentThumbnail(blobId)
+    val clickMod =
+        if (onOpenAttachmentImage != null && ref != null) {
+            Modifier.clickable { onOpenAttachmentImage(ref) }
+        } else {
+            Modifier
+        }
+    Surface(
+        modifier = modifier.clip(RoundedCornerShape(12.dp)).then(clickMod),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+    ) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            if (thumb != null) {
+                Image(
+                    bitmap = thumb,
+                    contentDescription = img.filename ?: "Imagen",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Image,
+                        contentDescription = img.filename ?: "Cargando imagen",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                        modifier = Modifier.size(26.dp),
+                    )
+                    img.filename?.takeIf { it.isNotBlank() }?.let { name ->
+                        Text(
+                            text = name,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ToolCallSlot(
     block: Block.ToolCall,
     fallbackId: String,
     streaming: Boolean,
     toolLookup: (String) -> ToolRun?,
     spacingMode: String,
+    resolveAttachmentThumbnail: (String) -> ImageBitmap? = { null },
+    onOpenAttachmentImage: ((AttachmentRef) -> Unit)? = null,
+    onRequestBlobThumbnail: (blobId: String, sha256: String?) -> Unit = { _, _ -> },
 ) {
     val lookedUpRun by remember(block.toolCallId, toolLookup) {
         derivedStateOf { block.toolCallId?.let(toolLookup) }
@@ -501,7 +692,13 @@ private fun ToolCallSlot(
     if (sub != null) {
         SubagentCard(sub, spacingMode = spacingMode)
     } else {
-        ToolCard(run, spacingMode = spacingMode)
+        ToolCard(
+            run = run,
+            spacingMode = spacingMode,
+            resolveAttachmentThumbnail = resolveAttachmentThumbnail,
+            onOpenAttachmentImage = onOpenAttachmentImage,
+            onRequestBlobThumbnail = onRequestBlobThumbnail,
+        )
     }
 }
 
@@ -617,6 +814,9 @@ private fun isReadOnlyTool(rawName: String): Boolean {
 fun ToolCard(
     run: ToolRun,
     spacingMode: String = "normal",
+    resolveAttachmentThumbnail: (String) -> ImageBitmap? = { null },
+    onOpenAttachmentImage: ((AttachmentRef) -> Unit)? = null,
+    onRequestBlobThumbnail: (blobId: String, sha256: String?) -> Unit = { _, _ -> },
 ) {
     val (open, setOpen) = rememberSaveable(run.toolCallId) { mutableStateOf(false) }
     val (more, setMore) = rememberSaveable(run.toolCallId + "m") { mutableStateOf(false) }
@@ -738,7 +938,24 @@ fun ToolCard(
                             )
                         }
                     }
+                    if (run.images.isNotEmpty()) {
+                        InlineImageGallery(
+                            images = run.images,
+                            resolveAttachmentThumbnail = resolveAttachmentThumbnail,
+                            onOpenAttachmentImage = onOpenAttachmentImage,
+                            onRequestBlobThumbnail = onRequestBlobThumbnail,
+                        )
+                    }
                 }
+            }
+            if (!open && run.images.any { !it.blobId.isNullOrBlank() }) {
+                InlineImageGallery(
+                    images = run.images.filter { !it.blobId.isNullOrBlank() },
+                    resolveAttachmentThumbnail = resolveAttachmentThumbnail,
+                    onOpenAttachmentImage = onOpenAttachmentImage,
+                    onRequestBlobThumbnail = onRequestBlobThumbnail,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
             }
         }
     }

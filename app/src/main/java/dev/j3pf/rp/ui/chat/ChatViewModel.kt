@@ -152,7 +152,9 @@ class ChatViewModel
 
         private val local = java.util.concurrent.ConcurrentHashMap<String, LocalAttachment>()
         private val attachmentJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
-        private val removedAttachments = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        private val removedAttachments =
+            java.util.concurrent.ConcurrentHashMap
+                .newKeySet<String>()
         private val extra = MutableStateFlow(ChatUiState(readOnly = route.readOnly))
         private var forgetOnDone: ((CloseOutcome) -> Unit)? = null
 
@@ -667,6 +669,18 @@ class ChatViewModel
             blobId: String,
             maxDim: Int = 512,
         ): Bitmap? = attachmentsRepo.loadSentBlobBitmap(blobId, maxDim)
+
+        suspend fun loadChatImageBitmap(
+            blobId: String,
+            maxDim: Int = 720,
+            expectedSha256: String? = null,
+        ): Bitmap? = attachmentsRepo.loadChatImageBitmap(blobId, maxDim, expectedSha256)
+
+        suspend fun shareChatImage(
+            blobId: String,
+            filename: String,
+            expectedSha256: String? = null,
+        ): Uri? = attachmentsRepo.exportCachedImageForShare(blobId, filename, expectedSha256)
 
         private fun replace(
             id: String,

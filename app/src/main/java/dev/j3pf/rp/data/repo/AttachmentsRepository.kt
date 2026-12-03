@@ -89,6 +89,7 @@ class AttachmentsRepository
         private val dir get() = File(context.cacheDir, "attachments").apply { mkdirs() }
         private val cameraDir get() = File(context.cacheDir, "camera").apply { mkdirs() }
         private val sentDir get() = File(context.cacheDir, "sent-blobs").apply { mkdirs() }
+        private val mediaCacheDir get() = File(context.cacheDir, "rp_media_cache").apply { mkdirs() }
         private val compressSemaphore = Semaphore(2)
 
         /** Uri de `FileProvider` para que la cámara escriba la foto (`TakePicture`). */
@@ -243,6 +244,7 @@ class AttachmentsRepository
                 if (!SAFE_BLOB_ID_RE.matches(blobId)) return@withContext null
                 val cached = File(sentDir, "$blobId.jpg")
                 if (cached.exists() && cached.length() > 0L) {
+                    runCatching { cached.setLastModified(System.currentTimeMillis()) }
                     return@withContext decodeOrientedBitmapFromUri(Uri.fromFile(cached), maxDim)
                 }
                 when (api.downloadBlob(blobId, cached, MAX_ATTACHMENT_BYTES)) {
@@ -254,6 +256,98 @@ class AttachmentsRepository
                     else -> null
                 }
             }
+
+        /**
+         * Loads a chat image (sent or agent media) from the bounded 50 MiB LRU disk cache (`rp_media_cache`),
+         * verifying optional [expectedSha256], downloading on cache miss, and decoding downsampled to [maxDim].
+         */
+        suspend fun loadChatImageBitmap(
+            blobId: String,
+            maxDim: Int = 720,
+            expectedSha256: String? = null,
+        ): Bitmap? =
+            withContext(Dispatchers.IO) {
+                val file = ensureChatImageCachedFile(blobId, expectedSha256) ?: return@withContext null
+                decodeOrientedBitmapFromUri(Uri.fromFile(file), maxDim)
+            }
+
+        /** Prepares a shareable `FileProvider` URI for a cached (or downloaded) chat image. */
+        suspend fun exportCachedImageForShare(
+            blobId: String,
+            filename: String,
+            expectedSha256: String? = null,
+        ): Uri? =
+            withContext(Dispatchers.IO) {
+                val cached = ensureChatImageCachedFile(blobId, expectedSha256) ?: return@withContext null
+                val baseName = filename.substringAfterLast('/').substringAfterLast('\\')
+                val safeName = sanitize(baseName).replace("..", "_").trimStart('.').ifBlank { "image.png" }
+                val target = File(dir, "share-${blobId.takeLast(8)}-$safeName")
+                if (target.canonicalFile.parentFile != dir.canonicalFile) return@withContext null
+                runCatching {
+                    cached.copyTo(target, overwrite = true)
+                    contentUriForExport(target)
+                }.getOrNull()
+            }
+
+        private suspend fun ensureChatImageCachedFile(
+            blobId: String,
+            expectedSha256: String?,
+        ): File? {
+            if (!SAFE_BLOB_ID_RE.matches(blobId)) return null
+            val mediaFile = File(mediaCacheDir, "$blobId.bin")
+            val legacySentFile = File(sentDir, "$blobId.jpg")
+            val existing =
+                when {
+                    mediaFile.exists() && mediaFile.length() > 0L -> mediaFile
+                    legacySentFile.exists() && legacySentFile.length() > 0L -> legacySentFile
+                    else -> null
+                }
+            if (existing != null) {
+                val validHash =
+                    expectedSha256.isNullOrBlank() ||
+                        sha256Hex(existing).equals(expectedSha256.trim(), ignoreCase = true)
+                if (validHash) {
+                    runCatching { existing.setLastModified(System.currentTimeMillis()) }
+                    return existing
+                }
+                runCatching { existing.delete() }
+            }
+
+            val tmp = File(mediaCacheDir, "$blobId.tmp-${System.nanoTime()}")
+            return when (api.downloadBlob(blobId, tmp, MAX_ATTACHMENT_BYTES)) {
+                is ApiResult.Ok -> {
+                    val validHash =
+                        expectedSha256.isNullOrBlank() ||
+                            sha256Hex(tmp).equals(expectedSha256.trim(), ignoreCase = true)
+                    if (!validHash || tmp.length() <= 0L) {
+                        runCatching { tmp.delete() }
+                        return null
+                    }
+                    val moved =
+                        if (tmp.renameTo(mediaFile)) {
+                            true
+                        } else {
+                            runCatching {
+                                tmp.copyTo(mediaFile, overwrite = true)
+                                tmp.delete()
+                                true
+                            }.getOrDefault(false)
+                        }
+                    if (!moved) {
+                        runCatching { tmp.delete() }
+                        return null
+                    }
+                    runCatching { mediaFile.setLastModified(System.currentTimeMillis()) }
+                    pruneMediaDiskCache(mediaCacheDir)
+                    mediaFile
+                }
+
+                else -> {
+                    runCatching { tmp.delete() }
+                    null
+                }
+            }
+        }
 
         /** Downloads an exported host file blob into `cacheDir/attachments/` (exposed via FileProvider) and verifies size + SHA-256. */
         suspend fun downloadExportedBlob(
@@ -302,8 +396,7 @@ class AttachmentsRepository
             return digest.digest().joinToString("") { "%02x".format(it) }
         }
 
-        fun contentUriForExport(file: File): Uri =
-            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        fun contentUriForExport(file: File): Uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
 
         private fun pruneSentCache() {
             val files = sentDir.listFiles()?.filter(File::isFile) ?: return
@@ -373,7 +466,9 @@ class AttachmentsRepository
             listOf(dir, cameraDir).forEach { d -> d.listFiles()?.filter { it.lastModified() < limit }?.forEach { it.delete() } }
             val sentLimit = now - max(olderThanMs, SENT_CACHE_MAX_AGE_MS)
             sentDir.listFiles()?.filter { it.lastModified() < sentLimit }?.forEach { it.delete() }
+            mediaCacheDir.listFiles()?.filter { it.lastModified() < sentLimit || it.name.contains(".tmp-") }?.forEach { it.delete() }
             pruneSentCache()
+            pruneMediaDiskCache(mediaCacheDir)
         }
 
         fun clearAll() = clearCache(context)
@@ -661,15 +756,37 @@ class AttachmentsRepository
             private const val MAX_CROP_DECODE_DIM = 4096
             private const val MAX_SENT_CACHE_FILES = 80
             private const val SENT_CACHE_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
+            internal const val MAX_MEDIA_CACHE_BYTES = 50L * 1024 * 1024
+            internal const val MAX_MEDIA_CACHE_FILES = 300
             private val SAFE_BLOB_ID_RE = Regex("^[A-Za-z0-9_-]{8,64}$")
             private val COMPRESSIBLE = setOf("image/jpeg", "image/png", "image/webp", "image/heic", "image/heif")
             private val UNSAFE_FILENAME_REGEX = Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]")
+
+            internal fun pruneMediaDiskCache(
+                cacheDir: File,
+                maxBytes: Long = MAX_MEDIA_CACHE_BYTES,
+                maxFiles: Int = MAX_MEDIA_CACHE_FILES,
+            ) {
+                val files = cacheDir.listFiles()?.filter { it.isFile && !it.name.contains(".tmp-") } ?: return
+                var totalBytes = files.sumOf { it.length() }
+                var remainingCount = files.size
+                if (totalBytes <= maxBytes && remainingCount <= maxFiles) return
+                for (file in files.sortedBy { it.lastModified() }) {
+                    if (totalBytes <= maxBytes && remainingCount <= maxFiles) break
+                    val len = file.length()
+                    if (file.delete()) {
+                        totalBytes -= len
+                        remainingCount--
+                    }
+                }
+            }
 
             fun clearCache(context: Context) {
                 listOf(
                     File(context.cacheDir, "attachments"),
                     File(context.cacheDir, "camera"),
                     File(context.cacheDir, "sent-blobs"),
+                    File(context.cacheDir, "rp_media_cache"),
                 ).forEach { d ->
                     runCatching { d.listFiles()?.forEach { it.delete() } }
                 }

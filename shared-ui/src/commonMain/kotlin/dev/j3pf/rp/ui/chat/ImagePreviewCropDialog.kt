@@ -3,6 +3,8 @@ package dev.j3pf.rp.ui.chat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +23,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RotateRight
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -42,6 +45,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -69,12 +73,15 @@ fun ImagePreviewCropDialog(
     rotationDegrees: Int = 0,
     onRotate90: (() -> Unit)? = null,
     onResetRotation: (() -> Unit)? = null,
+    onShare: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onConfirm: (ImageEditSpec) -> Unit,
 ) {
     var cropMode by remember { mutableStateOf(false) }
     var cropRect by remember { mutableStateOf(NormalizedCropRect.FULL) }
     var stageSize by remember { mutableStateOf(IntSize.Zero) }
+    var zoomScale by remember(image) { mutableStateOf(1f) }
+    var panOffset by remember(image) { mutableStateOf(Offset.Zero) }
     val normalizedRotation = normalizeRotationDegrees(rotationDegrees)
     val hasChanges = normalizedRotation != 0 || !cropRect.isFullImage()
     val density = LocalDensity.current
@@ -130,6 +137,15 @@ fun ImagePreviewCropDialog(
                         color = Color.White,
                         modifier = Modifier.weight(1f).padding(start = 4.dp),
                     )
+                    if (!cropMode && image != null && onShare != null) {
+                        IconButton(onClick = onShare) {
+                            Icon(
+                                Icons.Filled.Share,
+                                contentDescription = "Compartir",
+                                tint = Color.White,
+                            )
+                        }
+                    }
                     if (canCrop && image != null && onRotate90 != null) {
                         IconButton(
                             onClick = {
@@ -217,11 +233,51 @@ fun ImagePreviewCropDialog(
                                     )
                                 }
 
+                            val zoomMod =
+                                if (!cropMode) {
+                                    Modifier
+                                        .pointerInput(image) {
+                                            detectTapGestures(
+                                                onDoubleTap = {
+                                                    if (zoomScale > 1.05f) {
+                                                        zoomScale = 1f
+                                                        panOffset = Offset.Zero
+                                                    } else {
+                                                        zoomScale = 2.5f
+                                                    }
+                                                },
+                                            )
+                                        }.pointerInput(image, stageSize) {
+                                            detectTransformGestures { _, pan, zoom, _ ->
+                                                val nextScale = (zoomScale * zoom).coerceIn(1f, 5f)
+                                                zoomScale = nextScale
+                                                if (nextScale <= 1.01f) {
+                                                    panOffset = Offset.Zero
+                                                } else {
+                                                    val maxX = (stageSize.width * (nextScale - 1f)) / 2f
+                                                    val maxY = (stageSize.height * (nextScale - 1f)) / 2f
+                                                    panOffset =
+                                                        Offset(
+                                                            x = (panOffset.x + pan.x).coerceIn(-maxX, maxX),
+                                                            y = (panOffset.y + pan.y).coerceIn(-maxY, maxY),
+                                                        )
+                                                }
+                                            }
+                                        }.graphicsLayer {
+                                            scaleX = zoomScale
+                                            scaleY = zoomScale
+                                            translationX = panOffset.x
+                                            translationY = panOffset.y
+                                        }
+                                } else {
+                                    Modifier
+                                }
+
                             Image(
                                 bitmap = image,
                                 contentDescription = "Vista previa de imagen",
                                 contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier.fillMaxSize().then(zoomMod),
                             )
 
                             if (cropMode && imageRect.width > 0f && imageRect.height > 0f) {

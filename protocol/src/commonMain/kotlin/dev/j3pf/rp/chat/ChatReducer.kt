@@ -801,6 +801,7 @@ object ChatReducer {
         val prev = s.tools[id] ?: ToolRun(id, e.str("toolName") ?: "?", startedAt = now)
         val result = e["result"]
         val isError = e.bool("isError") ?: result.obj()?.bool("isError") ?: false
+        val newImages = extractImages(result)
         val run =
             prev.copy(
                 name = e.str("toolName") ?: prev.name,
@@ -810,6 +811,7 @@ object ChatReducer {
                 truncated = result.obj()?.bool("truncated") ?: e.bool("truncated") ?: false,
                 partial = null,
                 durationMs = if (prev.startedAt > 0 && now >= prev.startedAt) now - prev.startedAt else prev.durationMs,
+                images = newImages.ifEmpty { prev.images },
             )
         return s.copy(tools = s.tools + (id to run))
     }
@@ -820,7 +822,14 @@ object ChatReducer {
     ): ChatState {
         val id = msg.str("toolCallId") ?: return s
         val prev = s.tools[id]
-        if (prev != null && prev.status != ToolStatus.RUNNING) return s
+        val newImages = extractImages(msg["content"])
+        if (prev != null && prev.status != ToolStatus.RUNNING) {
+            return if (newImages.isNotEmpty() && prev.images.isEmpty()) {
+                s.copy(tools = s.tools + (id to prev.copy(images = newImages)))
+            } else {
+                s
+            }
+        }
         val isError = msg.bool("isError") ?: false
         val run =
             (prev ?: ToolRun(id, msg.str("toolName") ?: "?")).copy(
@@ -828,6 +837,7 @@ object ChatReducer {
                 isError = isError,
                 result = extractText(msg["content"]),
                 partial = null,
+                images = newImages.ifEmpty { prev?.images.orEmpty() },
             )
         return s.copy(tools = s.tools + (id to run))
     }
@@ -871,7 +881,13 @@ object ChatReducer {
     ) {
         val id = msg.str("toolCallId") ?: return
         val prev = tools[id]
-        if (prev != null && prev.status != ToolStatus.RUNNING) return
+        val newImages = extractImages(msg["content"])
+        if (prev != null && prev.status != ToolStatus.RUNNING) {
+            if (newImages.isNotEmpty() && prev.images.isEmpty()) {
+                tools[id] = prev.copy(images = newImages)
+            }
+            return
+        }
         val isError = msg.bool("isError") ?: false
         tools[id] =
             (prev ?: ToolRun(id, msg.str("toolName") ?: "?")).copy(
@@ -879,6 +895,7 @@ object ChatReducer {
                 isError = isError,
                 result = extractText(msg["content"]),
                 partial = null,
+                images = newImages.ifEmpty { prev?.images.orEmpty() },
             )
     }
 
@@ -1000,7 +1017,10 @@ object ChatReducer {
         at: Long,
         previousAttachmentsByKey: Map<String, List<AttachmentRef>> = emptyMap(),
     ) {
-        val (text, images, hasMobileAttachment) = parseUserContent(msg["content"])
+        val parsed = parseUserContent(msg["content"])
+        val text = parsed.text
+        val images = parsed.images
+        val hasMobileAttachment = parsed.hasMobileAttachment
         val trimmed = text.trim()
         val cId = msg.str("clientMsgId")
         val localIdx =
@@ -1030,7 +1050,8 @@ object ChatReducer {
                 (cId != null && items.any { it is UserMsg && (it.clientMsgId == cId || it.key == "local:$cId" || it.key == "ack:$cId") })
         val itemKey = keyOf(msg, "user", fallback)
         val restoredAttachments =
-            prevLocal?.attachments?.takeIf { it.isNotEmpty() }
+            parsed.imageRefs.takeIf { it.isNotEmpty() }
+                ?: prevLocal?.attachments?.takeIf { it.isNotEmpty() }
                 ?: previousAttachmentsByKey[itemKey]
                 ?: emptyList()
         val item =
@@ -1046,7 +1067,16 @@ object ChatReducer {
                 method = prevLocal?.method ?: DeliveryMethod.AUTO,
                 asCommand = prevLocal?.asCommand ?: false,
             )
-        if (item.key in itemKeys) return
+        if (item.key in itemKeys) {
+            if (item.attachments.isNotEmpty()) {
+                val existingIdx = items.indexOfFirst { it.key == item.key }
+                val existing = if (existingIdx >= 0) items[existingIdx] as? UserMsg else null
+                if (existing != null && item.attachments.size > existing.attachments.size) {
+                    items[existingIdx] = existing.copy(attachments = item.attachments, imageCount = maxOf(existing.imageCount, item.imageCount))
+                }
+            }
+            return
+        }
         if (localIdx >= 0) {
             val removed = items.removeAt(localIdx)
             itemKeys.remove(removed.key)
@@ -1067,6 +1097,7 @@ object ChatReducer {
         val text: String,
         val images: Int,
         val hasMobileAttachment: Boolean,
+        val imageRefs: List<AttachmentRef> = emptyList(),
     )
 
     private fun matchesLocalText(
@@ -1086,7 +1117,10 @@ object ChatReducer {
         fallback: String,
         at: Long = 0,
     ): ChatState {
-        val (text, images, hasMobileAttachment) = parseUserContent(msg["content"])
+        val parsed = parseUserContent(msg["content"])
+        val text = parsed.text
+        val images = parsed.images
+        val hasMobileAttachment = parsed.hasMobileAttachment
         val trimmed = text.trim()
         val cId = msg.str("clientMsgId")
         val localIdx =
@@ -1113,7 +1147,10 @@ object ChatReducer {
                 s.localSent.any { matchesLocalText(trimmed, it) } ||
                 (cId != null && s.items.any { it is UserMsg && (it.clientMsgId == cId || it.key == "local:$cId" || it.key == "ack:$cId") })
         val itemKey = keyOf(msg, "user", fallback)
-        val restoredAttachments = prevLocal?.attachments ?: emptyList()
+        val restoredAttachments =
+            parsed.imageRefs.takeIf { it.isNotEmpty() }
+                ?: prevLocal?.attachments
+                ?: emptyList()
         val item =
             UserMsg(
                 key = itemKey,
@@ -1127,7 +1164,20 @@ object ChatReducer {
                 method = prevLocal?.method ?: DeliveryMethod.AUTO,
                 asCommand = prevLocal?.asCommand ?: false,
             )
-        if (s.items.any { it.key == item.key }) return s
+        val existingIdx = s.items.indexOfFirst { it.key == item.key }
+        if (existingIdx >= 0) {
+            val existing = s.items[existingIdx] as? UserMsg
+            return if (existing != null && item.attachments.size > existing.attachments.size) {
+                val updated =
+                    existing.copy(
+                        attachments = item.attachments,
+                        imageCount = maxOf(existing.imageCount, item.imageCount),
+                    )
+                s.copy(items = s.items.toMutableList().also { it[existingIdx] = updated })
+            } else {
+                s
+            }
+        }
         val nextItems =
             if (localIdx >= 0) {
                 s.items.toMutableList().also { list ->
@@ -1174,6 +1224,10 @@ object ChatReducer {
                         blocks.add(
                             Block.ToolCall(o.str("id"), o.str("name"), o["arguments"] ?: o["args"]),
                         )
+                    }
+
+                    "image_ref", "image" -> {
+                        blocks.add(parseImageRef(o))
                     }
                 }
             }
@@ -1260,8 +1314,32 @@ object ChatReducer {
         return parsed.text to parsed.images
     }
 
+    private fun parseImageRef(o: JsonObject): Block.Image =
+        Block.Image(
+            blobId = o.str("blobId")?.takeIf { it.isNotBlank() },
+            mimeType = o.str("mimeType") ?: o.str("mime") ?: "image/png",
+            bytes = o.lenientLong("bytes") ?: o.lenientLong("size") ?: 0L,
+            filename = o.str("filename") ?: o.str("name"),
+            width = o.int("width")?.takeIf { it > 0 },
+            height = o.int("height")?.takeIf { it > 0 },
+            sha256 = o.str("sha256")?.takeIf { it.isNotBlank() },
+        )
+
+    private fun extractImages(el: JsonElement?): List<Block.Image> =
+        when (el) {
+            null, is JsonPrimitive -> emptyList()
+            is JsonArray ->
+                el.mapNotNull { b ->
+                    val o = b.obj() ?: return@mapNotNull null
+                    val t = o.str("type")
+                    if (t == "image_ref" || t == "image") parseImageRef(o) else null
+                }
+            is JsonObject -> extractImages(el["content"])
+        }
+
     private fun parseUserContent(content: JsonElement?): ParsedUserContent {
         var blockImages = 0
+        val imageRefs = mutableListOf<AttachmentRef>()
         val rawText =
             if (content is JsonPrimitive) {
                 content.str() ?: ""
@@ -1278,6 +1356,11 @@ object ChatReducer {
 
                             "image", "image_ref" -> {
                                 blockImages++
+                                parseImageRef(o).toAttachmentRef()?.let { ref ->
+                                    if (imageRefs.none { existing -> existing.blobId == ref.blobId }) {
+                                        imageRefs.add(ref)
+                                    }
+                                }
                                 null
                             }
 
@@ -1314,10 +1397,17 @@ object ChatReducer {
             } else {
                 rawText
             }
+        val totalImages =
+            if (hasMobileAttachment && blockImages > 0 && tagImages > 0) {
+                maxOf(blockImages, tagImages)
+            } else {
+                blockImages + tagImages
+            }
         return ParsedUserContent(
             text = cleanedText,
-            images = blockImages + tagImages,
+            images = totalImages,
             hasMobileAttachment = hasMobileAttachment,
+            imageRefs = imageRefs,
         )
     }
 
