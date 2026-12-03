@@ -231,6 +231,21 @@ Dirty `iosApp/iosApp.xcodeproj/project.pbxproj` before the rebase, exact minimal
   and the delegated task disagree, the task does not win by fiat; the scope line is corrected first and
   the task is re-issued unchanged.
 
+- T27 OPEN — **the next session's FIRST unit, ahead of any feature work.** A suite that passes and
+  then refuses to exit. Observed on this tree: `:app:testDirectDebugUnitTest` recorded all 556 tests,
+  `OnboardingParityTest` 6/6, no `<failure>` element in any XML — and the worker JVM never terminated,
+  so Gradle killed the task at its configured 30m timeout (`OnboardingParityTest` local run, 31m28s).
+  Consequence: a green run and a hung run are indistinguishable until half an hour passes, the whole
+  suite's evidence is lost to one blocked thread, and the blame lands on whatever change is nearby.
+  Hypothesis to TEST, not to assume: per-test DataStore instances created on the harness's shared
+  `Dispatchers.IO` scope (non-daemon threads) are never closed, so the tests finish and the JVM does
+  not. The first act is a measurement — thread dump at the end of the run, or a single-test run that
+  exits — not a fix.
+- L35 The 60s ceiling in `OnboardingParityTest` is a DIAGNOSTIC, not a fix: it fails fast and names the
+  store. `556f143` removed it on sound reasoning and was a net loss, reverted in `b18a176`. The lesson
+  recorded with the revert: a guard that looks like a workaround can be load-bearing for a problem
+  nobody has named yet, and removing it is only safe once that problem is understood.
+
 ## Native review of the integration slice (gate verdict: one blocker, disproven)
 
 DUE, not self-initiated: `assess` returned `reviewDue: true` with `reviewDueReason: high_risk`, native `risk: high`, and the escalated Task Size item 2 (security) applied. So this one counts as a gate verdict, and its outcome is **one blocker, disproven**.
