@@ -520,9 +520,10 @@ fun ChatTopBar(
                                 onOpenLiveTerminal()
                             },
                         )
-                    } else if (canPeekTerminal) {
+                    }
+                    if (canPeekTerminal) {
                         DropdownMenuItem(
-                            text = { Text("Terminal en vivo (/term)") },
+                            text = { Text("Snapshot terminal (/term)") },
                             onClick = {
                                 menu = false
                                 showTerminalBar = true

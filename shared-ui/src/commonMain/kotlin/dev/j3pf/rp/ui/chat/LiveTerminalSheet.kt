@@ -223,7 +223,15 @@ fun LiveTerminalSheet(
                                 sending = true
                                 scope.launch {
                                     onInput(null, listOf(keyToken))
-                                        .onFailure { err -> error = err.message ?: "Error al enviar tecla" }
+                                        .onSuccess { res ->
+                                            if (res.ok) {
+                                                error = null
+                                            } else {
+                                                error = res.error ?: "No se pudo enviar tecla"
+                                            }
+                                        }.onFailure { err ->
+                                            error = err.message ?: "Error al enviar tecla"
+                                        }
                                     sending = false
                                     delay(120L)
                                     fetchSnapshot()

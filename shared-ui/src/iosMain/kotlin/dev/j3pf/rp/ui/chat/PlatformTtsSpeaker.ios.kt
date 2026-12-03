@@ -18,6 +18,7 @@ private class IosPlatformTtsSpeaker : PlatformTtsSpeaker {
     private val synthesizer = AVSpeechSynthesizer()
     private var released = false
     private var activeOnDone: (() -> Unit)? = null
+    private var activeUtterance: AVSpeechUtterance? = null
 
     private val delegate =
         object : NSObject(), AVSpeechSynthesizerDelegateProtocol {
@@ -26,7 +27,8 @@ private class IosPlatformTtsSpeaker : PlatformTtsSpeaker {
                 synthesizer: AVSpeechSynthesizer,
                 didFinishSpeechUtterance: AVSpeechUtterance,
             ) {
-                if (released) return
+                if (released || didFinishSpeechUtterance !== activeUtterance) return
+                activeUtterance = null
                 val cb = activeOnDone
                 activeOnDone = null
                 speakingState.value = false
@@ -38,7 +40,8 @@ private class IosPlatformTtsSpeaker : PlatformTtsSpeaker {
                 synthesizer: AVSpeechSynthesizer,
                 didCancelSpeechUtterance: AVSpeechUtterance,
             ) {
-                if (released) return
+                if (released || didCancelSpeechUtterance !== activeUtterance) return
+                activeUtterance = null
                 activeOnDone = null
                 speakingState.value = false
             }
@@ -57,13 +60,15 @@ private class IosPlatformTtsSpeaker : PlatformTtsSpeaker {
     ) {
         if (released || text.isBlank()) return
         stop()
+        val utterance = AVSpeechUtterance(string = text)
+        activeUtterance = utterance
         activeOnDone = onDone
         speakingState.value = true
-        val utterance = AVSpeechUtterance(string = text)
         synthesizer.speakUtterance(utterance)
     }
 
     override fun stop() {
+        activeUtterance = null
         activeOnDone = null
         speakingState.value = false
         if (!released && synthesizer.speaking) {
@@ -74,6 +79,7 @@ private class IosPlatformTtsSpeaker : PlatformTtsSpeaker {
     override fun release() {
         if (released) return
         released = true
+        activeUtterance = null
         activeOnDone = null
         speakingState.value = false
         synthesizer.stopSpeakingAtBoundary(AVSpeechBoundary.AVSpeechBoundaryImmediate)

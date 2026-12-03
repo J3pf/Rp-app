@@ -37,6 +37,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.j3pf.rp.protocol.HostFileEntry
 import dev.j3pf.rp.protocol.HostFileReadResult
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -71,17 +73,18 @@ fun extractAtMentionQuery(text: String): String? {
     return tail
 }
 
-/** Replaces the trailing `@query` mention in [text] with `@filePath `. */
+/** Replaces the trailing active `@query` mention in [text] with `@filePath `, or appends `@filePath ` otherwise. */
 fun applyAtMention(
     text: String,
     filePath: String,
 ): String {
-    val atIdx = text.lastIndexOf('@')
-    if (atIdx < 0) {
-        val prefix = if (text.isEmpty() || text.last().isWhitespace()) text else "$text "
-        return "$prefix@$filePath "
+    val activeQuery = extractAtMentionQuery(text)
+    if (activeQuery != null) {
+        val atIdx = text.length - activeQuery.length - 1
+        return text.substring(0, atIdx) + "@$filePath "
     }
-    return text.substring(0, atIdx) + "@$filePath "
+    val prefix = if (text.isEmpty() || text.last().isWhitespace()) text else "$text "
+    return "$prefix@$filePath "
 }
 
 private fun formatFileSize(bytes: Long?): String {
@@ -114,6 +117,14 @@ fun FileBrowserSheet(
     var loadingFile by remember { mutableStateOf(false) }
     var fileResult by remember { mutableStateOf<HostFileReadResult?>(null) }
     var fileError by remember { mutableStateOf<String?>(null) }
+    var readJob by remember { mutableStateOf<Job?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            readJob?.cancel()
+            readJob = null
+        }
+    }
 
     LaunchedEffect(query) {
         if (query.isNotEmpty()) delay(180)
@@ -150,7 +161,10 @@ fun FileBrowserSheet(
                 ) {
                     IconButton(
                         onClick = {
+                            readJob?.cancel()
+                            readJob = null
                             selectedPath = null
+                            loadingFile = false
                             fileResult = null
                             fileError = null
                         },
@@ -350,20 +364,26 @@ fun FileBrowserSheet(
                                         },
                                         modifier =
                                             Modifier.clickable {
+                                                readJob?.cancel()
                                                 selectedPath = entry.path
                                                 loadingFile = true
                                                 fileResult = null
                                                 fileError = null
-                                                scope.launch {
-                                                    onReadFile(entry.path)
-                                                        .onSuccess {
-                                                            fileResult = it
-                                                            loadingFile = false
-                                                        }.onFailure {
-                                                            fileError = it.message ?: "Error al leer archivo"
-                                                            loadingFile = false
-                                                        }
-                                                }
+                                                readJob =
+                                                    scope.launch {
+                                                        onReadFile(entry.path)
+                                                            .onSuccess {
+                                                                if (selectedPath == entry.path) {
+                                                                    fileResult = it
+                                                                    loadingFile = false
+                                                                }
+                                                            }.onFailure {
+                                                                if (selectedPath == entry.path) {
+                                                                    fileError = it.message ?: "Error al leer archivo"
+                                                                    loadingFile = false
+                                                                }
+                                                            }
+                                                    }
                                             },
                                     )
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))

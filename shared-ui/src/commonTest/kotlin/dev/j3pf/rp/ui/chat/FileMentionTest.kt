@@ -20,5 +20,28 @@ class FileMentionTest {
         assertEquals("revisa @src/ChatScreen.kt ", applyAtMention("revisa @Chat", "src/ChatScreen.kt"))
         assertEquals("@README.md ", applyAtMention("@", "README.md"))
         assertEquals("hola @README.md ", applyAtMention("hola", "README.md"))
+        assertEquals("@README.md ", applyAtMention("", "README.md"))
+        assertEquals("hola @README.md ", applyAtMention("hola ", "README.md"))
+        assertEquals("mira (@src/App.kt ", applyAtMention("mira (@src/App", "src/App.kt"))
+    }
+
+    @Test
+    fun applyAtMentionPreservesPriorMentionsAndEmailsWhenNoActiveTrailingMention() {
+        assertEquals(
+            "revisa @a.kt y compara @b.kt ",
+            applyAtMention("revisa @a.kt y compara", "b.kt"),
+        )
+        assertEquals(
+            "revisa @a.kt @b.kt ",
+            applyAtMention("revisa @a.kt ", "b.kt"),
+        )
+        assertEquals(
+            "contact user@example.com @b.kt ",
+            applyAtMention("contact user@example.com", "b.kt"),
+        )
+        assertEquals(
+            "revisa @a.kt y @Chat.kt ",
+            applyAtMention("revisa @a.kt y @Ch", "Chat.kt"),
+        )
     }
 }
