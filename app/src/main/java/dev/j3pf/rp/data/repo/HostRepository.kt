@@ -137,8 +137,9 @@ class HostRepository
             paneId: String,
             backend: String?,
             lines: Int,
+            ifNoneMatch: String?,
         ): HostResult<HostTermSnapshotResult> =
-            ask(MsgType.HOST_TERM_SNAPSHOT, HostTermSnapshot(machineId, paneId, backend, lines), timeoutMs = 8_000) {
+            ask(MsgType.HOST_TERM_SNAPSHOT, HostTermSnapshot(machineId, paneId, backend, lines, ifNoneMatch), timeoutMs = 8_000) {
                 it.body<HostTermSnapshotResult>()
             }
 

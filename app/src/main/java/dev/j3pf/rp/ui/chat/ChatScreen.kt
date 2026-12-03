@@ -116,8 +116,9 @@ fun ChatContent(
     onDownloadFile: ((String) -> Unit)? = null,
     onListFiles: (suspend (String?) -> Result<List<HostFileEntry>>)? = null,
     onReadFile: (suspend (String) -> Result<HostFileReadResult>)? = null,
-    onTermSnapshot: (suspend (String, String?) -> Result<HostTermSnapshotResult>)? = null,
+    onTermSnapshot: (suspend (String, String?, String?) -> Result<HostTermSnapshotResult>)? = null,
     onTermInput: (suspend (String, String?, String?, List<String>?) -> Result<HostTermInputResult>)? = null,
+    onClearTermUnlock: () -> Unit = {},
     onOpenDevPort: ((Int) -> Unit)? = null,
     onSendTerminalCommand: ((String) -> Unit)? = null,
     onSwitchAgent: (String) -> Unit = {},
@@ -417,9 +418,13 @@ fun ChatContent(
     if (showLiveTerminal && liveTerminalTarget != null && onTermSnapshot != null && onTermInput != null) {
         LiveTerminalSheet(
             paneId = liveTerminalTarget.paneId,
-            onSnapshot = { onTermSnapshot(liveTerminalTarget.paneId, liveTerminalTarget.backend) },
+            onSnapshot = { etag -> onTermSnapshot(liveTerminalTarget.paneId, liveTerminalTarget.backend, etag) },
             onInput = { inputText, keys -> onTermInput(liveTerminalTarget.paneId, liveTerminalTarget.backend, inputText, keys) },
-            onDismiss = { showLiveTerminal = false },
+            onDismiss = {
+                onClearTermUnlock()
+                showLiveTerminal = false
+            },
+            onClearUnlock = onClearTermUnlock,
         )
     }
 
@@ -660,8 +665,9 @@ fun ChatScreen(
         onDownloadFile = handleDownloadFile,
         onListFiles = vm::listAgentFiles,
         onReadFile = vm::readAgentFile,
-        onTermSnapshot = { paneId, backend -> vm.termSnapshot(paneId, backend) },
+        onTermSnapshot = { paneId, backend, etag -> vm.termSnapshot(paneId, backend, ifNoneMatch = etag) },
         onTermInput = { paneId, backend, inputText, keys -> vm.termInput(paneId, backend, inputText, keys) },
+        onClearTermUnlock = vm::clearTermUnlock,
         onOpenDevPort = { port ->
             scope.launch {
                 vm

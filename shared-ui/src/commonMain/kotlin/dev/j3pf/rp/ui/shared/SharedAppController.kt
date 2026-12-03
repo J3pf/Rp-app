@@ -1718,11 +1718,18 @@ class SharedAppController(
         }
     }
 
+    private val termUnlock = dev.j3pf.rp.ui.chat.TermUnlockWindow()
+
+    fun clearTermUnlock() {
+        termUnlock.clear()
+    }
+
     suspend fun termSnapshot(
         agent: AgentSummary?,
         paneId: String,
         backend: String? = null,
         lines: Int = 120,
+        ifNoneMatch: String? = null,
     ): Result<HostTermSnapshotResult> {
         val target = agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
         if (!target.online || target.redacted) return Result.failure(IllegalStateException("Terminal no disponible"))
@@ -1731,7 +1738,7 @@ class SharedAppController(
                 wsClient.request(
                     Envelope.of(
                         MsgType.HOST_TERM_SNAPSHOT,
-                        HostTermSnapshot(target.machineId, paneId, backend, lines),
+                        HostTermSnapshot(target.machineId, paneId, backend, lines, ifNoneMatch),
                         id = newId(),
                     ),
                     timeoutMs = 8_000L,
@@ -1754,14 +1761,16 @@ class SharedAppController(
     ): Result<HostTermInputResult> {
         val target = agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
         if (!target.online || target.redacted) return Result.failure(IllegalStateException("Terminal no disponible"))
-        when (biometricAuthorizer.authenticate("Enviar entrada de terminal", "Esta acción envía teclas o texto directo a la terminal")) {
-            BiometricAuthResult.OK -> {}
-            BiometricAuthResult.UNAVAILABLE ->
-                return Result.failure(
-                    IllegalStateException("Configura un bloqueo de pantalla para enviar entrada de terminal"),
-                )
-            BiometricAuthResult.FAILED ->
-                return Result.failure(IllegalStateException("Desbloqueo cancelado"))
+        if (!termUnlock.isUnlocked(target.agentId, paneId)) {
+            when (biometricAuthorizer.authenticate("Enviar entrada de terminal", "Desbloqueo válido por 60 s para esta terminal")) {
+                BiometricAuthResult.OK -> termUnlock.grant(target.agentId, paneId)
+                BiometricAuthResult.UNAVAILABLE ->
+                    return Result.failure(
+                        IllegalStateException("Configura un bloqueo de pantalla para enviar entrada de terminal"),
+                    )
+                BiometricAuthResult.FAILED ->
+                    return Result.failure(IllegalStateException("Desbloqueo cancelado"))
+            }
         }
         return when (
             val reply =

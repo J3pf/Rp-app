@@ -707,14 +707,21 @@ class ChatViewModel
             }
         }
 
+        private val termUnlock = TermUnlockWindow()
+
+        fun clearTermUnlock() {
+            termUnlock.clear()
+        }
+
         suspend fun termSnapshot(
             paneId: String,
             backend: String? = null,
             lines: Int = 120,
+            ifNoneMatch: String? = null,
         ): Result<HostTermSnapshotResult> {
             val agent = state.value.agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
             if (!agent.online || agent.redacted) return Result.failure(IllegalStateException("Terminal no disponible"))
-            return when (val r = hostRepo.termSnapshot(agent.machineId, paneId, backend, lines)) {
+            return when (val r = hostRepo.termSnapshot(agent.machineId, paneId, backend, lines, ifNoneMatch)) {
                 is HostResult.Ok -> Result.success(r.value)
                 is HostResult.Failed -> Result.failure(IllegalStateException(r.message))
             }
@@ -728,14 +735,16 @@ class ChatViewModel
         ): Result<HostTermInputResult> {
             val agent = state.value.agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
             if (!agent.online || agent.redacted) return Result.failure(IllegalStateException("Terminal no disponible"))
-            when (gate.authenticate("Enviar entrada de terminal", "Esta acción envía teclas o texto directo a la terminal")) {
-                dev.j3pf.rp.data.ports.BiometricAuthResult.OK -> {}
-                dev.j3pf.rp.data.ports.BiometricAuthResult.UNAVAILABLE ->
-                    return Result.failure(
-                        IllegalStateException("Configura un bloqueo de pantalla para enviar entrada de terminal"),
-                    )
-                dev.j3pf.rp.data.ports.BiometricAuthResult.FAILED ->
-                    return Result.failure(IllegalStateException("Desbloqueo cancelado"))
+            if (!termUnlock.isUnlocked(agent.agentId, paneId)) {
+                when (gate.authenticate("Enviar entrada de terminal", "Desbloqueo válido por 60 s para esta terminal")) {
+                    dev.j3pf.rp.data.ports.BiometricAuthResult.OK -> termUnlock.grant(agent.agentId, paneId)
+                    dev.j3pf.rp.data.ports.BiometricAuthResult.UNAVAILABLE ->
+                        return Result.failure(
+                            IllegalStateException("Configura un bloqueo de pantalla para enviar entrada de terminal"),
+                        )
+                    dev.j3pf.rp.data.ports.BiometricAuthResult.FAILED ->
+                        return Result.failure(IllegalStateException("Desbloqueo cancelado"))
+                }
             }
             return when (val r = hostRepo.termInput(agent.machineId, paneId, backend, text, keys)) {
                 is HostResult.Ok -> Result.success(r.value)

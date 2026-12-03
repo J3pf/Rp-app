@@ -296,6 +296,7 @@ data class HostTermSnapshot(
     val paneId: String,
     val backend: String? = null,
     val lines: Int? = null,
+    val ifNoneMatch: String? = null,
 )
 
 @Serializable
@@ -304,6 +305,8 @@ data class HostTermSnapshotResult(
     val content: String = "",
     val ok: Boolean = false,
     val truncated: Boolean = false,
+    val etag: String? = null,
+    val unchanged: Boolean = false,
     val error: String? = null,
 )
 

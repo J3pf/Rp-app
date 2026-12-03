@@ -1418,9 +1418,15 @@ private fun SharedChatScreen(
     if (showLiveTerminal && liveTerminalTarget != null && agent != null) {
         LiveTerminalSheet(
             paneId = liveTerminalTarget.paneId,
-            onSnapshot = { appController.termSnapshot(agent, liveTerminalTarget.paneId, liveTerminalTarget.backend) },
+            onSnapshot = { etag ->
+                appController.termSnapshot(agent, liveTerminalTarget.paneId, liveTerminalTarget.backend, ifNoneMatch = etag)
+            },
             onInput = { inputText, keys -> appController.termInput(agent, liveTerminalTarget.paneId, liveTerminalTarget.backend, inputText, keys) },
-            onDismiss = { showLiveTerminal = false },
+            onDismiss = {
+                appController.clearTermUnlock()
+                showLiveTerminal = false
+            },
+            onClearUnlock = appController::clearTermUnlock,
         )
     }
 

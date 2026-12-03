@@ -76,6 +76,7 @@ interface HostGateway {
         paneId: String,
         backend: String? = null,
         lines: Int = 120,
+        ifNoneMatch: String? = null,
     ): HostResult<HostTermSnapshotResult> = HostResult.Failed("Terminal en vivo no soportada")
 
     suspend fun termInput(
