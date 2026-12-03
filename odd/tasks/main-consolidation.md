@@ -1,6 +1,6 @@
 # Feature: main consolidation + production onboarding (Rp-app)
 Branch: starts from `feat/modo-directo` @ `b2686eb`; target `origin/main` @ `b3e9ce9`.
-Phase 1 (this document's state) = discovery only: the only write allowed is this file. Third and last repo in the integration order (Rp-relay → Rp-plugin → Rp-app).
+Phase 1 (discovery) is **closed**, and Phase 5 (production onboarding) plus the E2E channel repair work below are **authorized for implementation**. Third and last repo in the integration order (Rp-relay → Rp-plugin → Rp-app).
 
 ## Specs
 
@@ -215,6 +215,21 @@ Dirty `iosApp/iosApp.xcodeproj/project.pbxproj` before the rebase, exact minimal
   that outcome in view, the force-back that erases `aa16241` from `main`; the harness safety policy
   blocks a force push from an agent, so the force is executed by the owner. `aa16241` stays reachable
   on `integ/t18-caps` either way, so nothing is lost — only `main`'s line changes.
+
+- L29 Authorization for implementation. Phase 1 discovery is closed. The owner authorized implementing
+  the E2E channel repair (T20–T22) and Phase 5 onboarding in this repository; this supersedes the
+  earlier "discovery only: the only write allowed is this file" state of this document. Any worker that
+  reads an older copy and stops on the conflict is behaving correctly — update the document rather than
+  overriding the worker.
+- L30 Handoff rule, sharpened once and only once: the `## Allowed edit surfaces` section ends at a
+  Markdown heading, so the next thing after the path list is `## Something`, never a sentence. Prose
+  immediately after the list invalidates it and every line after it. This cost three stopped worker
+  launches, and the harness had already printed the rule in its error message each time: the failure was
+  reading past a complete diagnostic in favour of a more interesting theory, which no better
+  instrumentation fixes.
+- L31 A worker that stops on a stale document is right, and the fix is the document. When the scope line
+  and the delegated task disagree, the task does not win by fiat; the scope line is corrected first and
+  the task is re-issued unchanged.
 
 ## Native review of the integration slice (gate verdict: one blocker, disproven)
 
