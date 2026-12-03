@@ -22,6 +22,68 @@ S8 ARCHIVE means documented and retained: the branch is never deleted, local or 
 
 S9 Nothing is discarded in Phase 1: the stash, the dirty `iosApp/iosApp.xcodeproj/project.pbxproj` and every archived branch stay where they are until the owner authorizes a specific action.
 
+## Finding E2E-1 — the sealed channel is unreachable in production
+
+Recorded 2026-12-03, verified independently at `aa16241`. This block exists because the finding
+lived only in a chat message, and it outranks every task in this document.
+
+**The one sentence.** `E2eContentHub.resolve(type, body, id)` is the only entry point that feeds the
+machine and agent key directory — `E2eContentHub.kt:76-77` runs `active.observe(type, body)` and then
+`active.unsealEnvelope(...)`. Nothing in production calls it. A grep for `resolve(` across
+`app/src/main`, `shared-ui/src`, `relay-client/src` and `data-core/src/commonMain` returns only
+`SlashCommandCatalogs.resolve(agent)`, an unrelated function; `unsealEnvelope(` appears only at
+`E2eContentHub.kt:77` and in tests.
+
+**Why that matters, consequence by consequence.**
+- `sealForAgent` seals only when `agents[agentId]` and `machineKeys[...]` were populated by `observe`
+  (`E2eContent.kt:205`). They never are, so it returns `TextOrSealed.Clear` **on Android too**, even
+  though `ChatRepository.kt:401` passes the sealing lambda. The lambda is present; its precondition
+  is unreachable.
+- `advertisedCaps()` returns `["enc1"]` whenever `codec != null`, i.e. whenever an identity exists —
+  so this app tells the relay it can open sealed content while it cannot. That is not only a false
+  claim: the relay routes sealed prompts to a device that will drop them, so the user's own prompt
+  disappears. **This does not ship.**
+- `PushRouter.kt:79` decrypts push payloads through `current()?.contentKey(keyId)` against the same
+  never-fed directory, so the sealed-push path cannot decrypt either.
+
+**The surfaces that leak, none of which a fix scoped to `UserMessage.text` would cover.**
+- `UserMessage.text` on the iOS surface: `MainViewController.kt:9` -> `RemotePiApp.kt:1155` ->
+  `SharedAppController.kt:1475/1514` -> `ChatSession.kt:181/189` -> the policy at
+  `SharedAppController.kt:484-493`, built without `sealText`, falling back to the `Clear` default at
+  `ChatDeliveryPolicy.kt:39-40`. The same instance replays the outbox at `:673`.
+- `UserMessage.text` on Android goes through the sealing lambda, but see above: it degrades to
+  `Clear` for want of a directory.
+- **Prompt free-text answers are plaintext on both platforms**: `Answer.text: String?`
+  (`protocol/.../Models.kt:352-355`), sent from `SharedAppController.kt:1372` and `:1389-1396`, and
+  by the Android `AnswerWorker`.
+- **`AttachmentRef` metadata** (filename, MIME, blobId) travels unsealed inside the same
+  `UserMessage`. Dormant on iOS only because its pickers are no-ops (`RemotePiApp.kt:1148-1150`).
+- `PromptActionReceiver.kt:187` (Android notification reply) is the one path that attempts to seal,
+  and it too degrades to `Clear` for want of a directory.
+
+**What the outbox holds**, because it decides where a fix belongs: a built `UserMessage`, sealed or
+`Clear` at enqueue time (`ChatDeliveryPolicy.kt:58-68`, `:109`). On iOS the outbox is an in-memory
+map (`SharedAppController.kt:350`, written `:406`), so nothing persists across a restart and there
+are no plaintext rows in an iOS database. Android writes real rows
+(`data-core/.../db/Entities.kt:122-130`, written `ChatRepository.kt:144-152`); a row written `Clear`
+replays `Clear`, and sealing before `putOutbox` is the only placement that covers new sends, the
+queue and the replay at once.
+
+**How this was verified, and a correction owed to the record.** An independent verifier audited the
+whole claim from the code and returned CONFIRMED, hop by hop. I had written "Android seals" before
+that audit; it was true of the wiring and false of the effect, because I verified the presence of a
+call instead of the reachability of its precondition. The same error had already produced a wrong
+claim earlier in this session, caught that time by a check that actually ran.
+
+**Release consequences, in the two sentences the notes must carry.**
+- The channel is **not** end-to-end today, on either surface, and the notes must not say otherwise.
+- The app will not claim `enc1` until it can actually open sealed content; until then the honest
+  advertisement is none.
+
+**Status.** HOLD. `aa16241` does not land as it stands. The release-shape decision — wire the
+directory and then seal as one gated unit, wire first and delay the tag, or ship the honest `enc1`
+gate alone — belongs to the owner and is not decided here.
+
 ## Phase 5 — production onboarding (spec only, not implemented)
 
 Numbering note: the orchestrator asked for "S13+"; this document holds S1–S9, so the onboarding specs are **S10–S17**. No numbers are skipped.
