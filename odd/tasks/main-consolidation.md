@@ -301,6 +301,29 @@ Dirty `iosApp/iosApp.xcodeproj/project.pbxproj` before the rebase, exact minimal
   the real `ios.yml` workflow — "compiles for the simulator" is not "installs and launches". The
   v0.11.0 decision waits until S12/T13 and S13/T14 exist; onboarding is not described as complete.
 
+- T29 OPEN — **the lint standard is not enforced in CI.** `grep -n ktlint .github/workflows/ci.yml` returns
+  nothing: the workflow has no ktlint task. So `main` did not "go bad on lint"; it was never checked, and
+  the violations below are only visible because a local gate happens to run the task. One merge's worth
+  of debt is a fixed amount; an unenforced standard means every future merge accrues the same and nobody
+  finds out. Fix: add the ktlint tasks to the workflow (or a `lint` job that runs them), and decide
+  whether existing debt is fixed or baselined.
+- T30 OPEN — lint debt that arrived with `Merge branch 'feat/remote-control-suite'` (`53825cc`, Luis
+  Eduardo Chacón Wilches). Not ours and **not touched**: another developer's files, another developer's
+  decision. `:shared-ui:ktlintCommonMainSourceSetCheck` fails on:
+  `shared-ui/src/commonMain/kotlin/dev/j3pf/rp/ui/chat/ChatComposer.kt:3:1` (imports must be ordered);
+  `shared-ui/src/commonMain/kotlin/dev/j3pf/rp/ui/chat/LiveTerminalSheet.kt:68:29`, `:68:37`, `:68:45`
+  (expected newline before `?.`); `shared-ui/src/commonMain/kotlin/dev/j3pf/rp/ui/newagent/NewAgentContent.kt:217:38`,
+  `:217:71` (argument should be on a separate line).
+- L38 Gate exclusion, written down rather than silent: the onboarding landing ran **without**
+  `:shared-ui:ktlintCheck`, because that task is red on `main` **before** this branch existed, on the
+  files listed in T30. The exclusion is scoped to that one command; every other check ran.
+- L39 T28 is not ours. `main`'s own CI is RED on `ChatRepositoryTest > resync cancels previous timeout
+  timer…` at their merge `53825cc` (496 → `494 tests completed, 1 failed, 3 skipped`), while our branch
+  run on the same code passed and my re-run of our earlier failure passed too. Two failures and three
+  passes of one test across three trees is a real unknown-cause flake sitting on the shared branch.
+  Note also the count difference: 494 Android tests on their tree versus 552 on the merged line —
+  explainable or not, it should be explained rather than noticed later.
+
 ## Native review of the integration slice (gate verdict: one blocker, disproven)
 
 DUE, not self-initiated: `assess` returned `reviewDue: true` with `reviewDueReason: high_risk`, native `risk: high`, and the escalated Task Size item 2 (security) applied. So this one counts as a gate verdict, and its outcome is **one blocker, disproven**.
