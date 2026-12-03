@@ -274,6 +274,17 @@ Dirty `iosApp/iosApp.xcodeproj/project.pbxproj` before the rebase, exact minimal
 - L37 C2 (iOS `sealText`, required sealing parameter) is NOT done. The app advertises `enc1` because it
   can open sealed inbound content; iOS uploads remain clear. Report it as not done.
 
+- L33 Authorised extension, 2026-12-03, for S12/T13 and S13/T14. Reason, in the owner's words: the
+  request was a complete guided flow with a production checklist, and an onboarding without failure
+  states, project selection, persistence and first-chat routing is not a complete flow with named
+  gaps, it is half a feature whose gaps the user meets in the first ninety seconds. Surfaces added:
+  `RemotePiApp.kt`, `SharedAppController.kt`, `AppSettings.kt`, `SettingsPort.kt`,
+  `DataStoreSettingsStore.kt`, `KeyValueSettingsStore.kt` and the two named test files.
+  **Boundary of the grant:** an ADDITIVE settings change is authorised; changing a persisted key, a
+  default, or the stored shape is a migration, which is high-risk item 1 and needs its own unit,
+  its own tests and its own story. `SettingsKeys` pins the production key names verbatim and
+  `SettingsContractIdentityTest` is the guard, so any rename is a defect, not a choice.
+
 ## Native review of the integration slice (gate verdict: one blocker, disproven)
 
 DUE, not self-initiated: `assess` returned `reviewDue: true` with `reviewDueReason: high_risk`, native `risk: high`, and the escalated Task Size item 2 (security) applied. So this one counts as a gate verdict, and its outcome is **one blocker, disproven**.
