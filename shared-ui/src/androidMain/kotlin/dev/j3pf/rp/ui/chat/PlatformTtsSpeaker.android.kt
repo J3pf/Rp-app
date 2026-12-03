@@ -24,6 +24,7 @@ private class AndroidPlatformTtsSpeaker(
     private var ready = false
     private var released = false
     private var pendingText: String? = null
+    private var pendingRate: Float = 1.0f
     private var pendingOnDone: (() -> Unit)? = null
     private var activeUtteranceId: String? = null
     private var activeOnDone: (() -> Unit)? = null
@@ -39,14 +40,17 @@ private class AndroidPlatformTtsSpeaker(
                 if (ready) {
                     runCatching { tts.language = Locale.getDefault() }
                     val queued = pendingText
+                    val queuedRate = pendingRate
                     val queuedDone = pendingOnDone
                     pendingText = null
+                    pendingRate = 1.0f
                     pendingOnDone = null
                     if (!queued.isNullOrBlank()) {
-                        speakInternal(queued, queuedDone)
+                        speakInternal(queued, queuedRate, queuedDone)
                     }
                 } else {
                     pendingText = null
+                    pendingRate = 1.0f
                     pendingOnDone = null
                 }
             }
@@ -100,24 +104,29 @@ private class AndroidPlatformTtsSpeaker(
 
     override fun speak(
         text: String,
+        rate: Float,
         onDone: (() -> Unit)?,
     ) {
         if (released || text.isBlank()) return
+        val clampedRate = rate.coerceIn(0.75f, 1.75f)
         if (!ready) {
             pendingText = text
+            pendingRate = clampedRate
             pendingOnDone = onDone
             return
         }
-        speakInternal(text, onDone)
+        speakInternal(text, clampedRate, onDone)
     }
 
     private fun speakInternal(
         text: String,
+        rate: Float,
         onDone: (() -> Unit)?,
     ) {
         val utteranceId = "rp-tts-${counter.incrementAndGet()}"
         activeUtteranceId = utteranceId
         activeOnDone = onDone
+        runCatching { tts.setSpeechRate(rate.coerceIn(0.75f, 1.75f)) }
         val result = runCatching { tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId) }.getOrDefault(TextToSpeech.ERROR)
         if (result != TextToSpeech.SUCCESS) {
             activeUtteranceId = null
@@ -128,6 +137,7 @@ private class AndroidPlatformTtsSpeaker(
 
     override fun stop() {
         pendingText = null
+        pendingRate = 1.0f
         pendingOnDone = null
         activeUtteranceId = null
         activeOnDone = null

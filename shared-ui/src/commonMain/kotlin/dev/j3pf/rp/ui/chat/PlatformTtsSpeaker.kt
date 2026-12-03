@@ -1,5 +1,17 @@
 package dev.j3pf.rp.ui.chat
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -7,6 +19,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import dev.j3pf.rp.chat.AssistantMsg
 import dev.j3pf.rp.chat.ChatItem
 import dev.j3pf.rp.chat.PromptCard
@@ -19,6 +35,7 @@ interface PlatformTtsSpeaker {
 
     fun speak(
         text: String,
+        rate: Float = 1.0f,
         onDone: (() -> Unit)? = null,
     )
 
@@ -31,6 +48,91 @@ interface PlatformTtsSpeaker {
 expect fun rememberPlatformTtsSpeaker(): PlatformTtsSpeaker
 
 /**
+ * Compact bar rendered below [ChatTopBar] while Hands-Free Voice Mode is enabled.
+ * Provides TTS speed cycling, stop-speaking control, optional auto-send opt-in,
+ * and a cancellable auto-send countdown indicator.
+ */
+@Composable
+fun HandsFreeControlBar(
+    speechRate: Float,
+    onCycleSpeechRate: () -> Unit,
+    isSpeaking: Boolean,
+    onStopSpeaking: () -> Unit,
+    autoSendSupported: Boolean = false,
+    autoSendEnabled: Boolean = false,
+    onToggleAutoSend: (() -> Unit)? = null,
+    autoSendCountdownSec: Int? = null,
+    onCancelAutoSend: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val statusLabel =
+                when {
+                    autoSendCountdownSec != null -> "Enviando en ${autoSendCountdownSec}s…"
+                    isSpeaking -> "Hablando…"
+                    else -> "Manos libres"
+                }
+            Text(
+                text = statusLabel,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (autoSendCountdownSec != null && onCancelAutoSend != null) {
+                TextButton(
+                    onClick = onCancelAutoSend,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier.height(30.dp),
+                ) {
+                    Text("Cancelar", style = MaterialTheme.typography.labelMedium)
+                }
+            } else if (isSpeaking) {
+                TextButton(
+                    onClick = onStopSpeaking,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier.height(30.dp),
+                ) {
+                    Text("Parar", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            AssistChip(
+                onClick = onCycleSpeechRate,
+                label = {
+                    Text(
+                        text = formatHandsFreeSpeechRate(speechRate),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                },
+                modifier = Modifier.height(28.dp),
+            )
+            if (autoSendSupported && onToggleAutoSend != null) {
+                FilterChip(
+                    selected = autoSendEnabled,
+                    onClick = onToggleAutoSend,
+                    label = {
+                        Text(
+                            text = "Auto-enviar",
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    },
+                    modifier = Modifier.height(28.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
  * Watches chat items while [enabled] is true, speaking newly settled assistant replies
  * and newly opened agent prompts without re-reading historical messages.
  */
@@ -41,9 +143,11 @@ fun HandsFreeVoiceEffect(
     working: Boolean,
     items: List<ChatItem>,
     speaker: PlatformTtsSpeaker,
+    speechRate: Float = 1.0f,
     onSpeechFinished: (() -> Unit)? = null,
 ) {
     val currentOnFinished by rememberUpdatedState(onSpeechFinished)
+    val currentSpeechRate by rememberUpdatedState(speechRate)
     var lastAssistantKey by remember(agentId) { mutableStateOf<String?>(null) }
     var lastPromptKey by remember(agentId) { mutableStateOf<String?>(null) }
     var initializedForToggle by remember(agentId, enabled) { mutableStateOf(false) }
@@ -76,7 +180,7 @@ fun HandsFreeVoiceEffect(
                     options = latestPrompt.prompt.options.map { it.label },
                 )
             if (speech.isNotBlank()) {
-                speaker.speak(speech) { currentOnFinished?.invoke() }
+                speaker.speak(speech, rate = currentSpeechRate) { currentOnFinished?.invoke() }
             }
             return@LaunchedEffect
         }
@@ -85,7 +189,7 @@ fun HandsFreeVoiceEffect(
             lastAssistantKey = latestAssistant.key
             val speech = sanitizeForSpeech(latestAssistant.plainText)
             if (speech.isNotBlank()) {
-                speaker.speak(speech) { currentOnFinished?.invoke() }
+                speaker.speak(speech, rate = currentSpeechRate) { currentOnFinished?.invoke() }
             }
         }
     }

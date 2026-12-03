@@ -38,6 +38,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -73,7 +74,9 @@ import dev.j3pf.rp.ui.chat.ChatTopBarActions
 import dev.j3pf.rp.ui.chat.ChatTopBarState
 import dev.j3pf.rp.ui.chat.DeliveryChoice
 import dev.j3pf.rp.ui.chat.FileBrowserSheet
+import dev.j3pf.rp.ui.chat.HandsFreeControlBar
 import dev.j3pf.rp.ui.chat.HandsFreeVoiceEffect
+import dev.j3pf.rp.ui.chat.nextHandsFreeSpeechRate
 import dev.j3pf.rp.ui.chat.ImagePreviewCropDialog
 import dev.j3pf.rp.ui.chat.InfoDialog
 import dev.j3pf.rp.ui.chat.LiveTerminalSheet
@@ -1033,6 +1036,7 @@ private fun SharedChatScreen(
     var handsFreeVoice by rememberSaveable(agentId) { mutableStateOf(false) }
     val ttsSpeaker = rememberPlatformTtsSpeaker()
     val isSpeaking by ttsSpeaker.isSpeaking.collectAsState()
+    var handsFreeSpeechRate by rememberSaveable(agentId) { mutableFloatStateOf(1.0f) }
     var refreshing by remember { mutableStateOf(false) }
     var viewingMediaBlob by remember(agentId) { mutableStateOf<AttachmentRef?>(null) }
     val uriHandler = LocalUriHandler.current
@@ -1087,6 +1091,7 @@ private fun SharedChatScreen(
         working = working,
         items = chatState.items,
         speaker = ttsSpeaker,
+        speechRate = handsFreeSpeechRate,
     )
     val effectiveReadOnly = readOnly || agent?.online == false
     val canBrowseFiles = !effectiveReadOnly && agent?.online == true && !agent.redacted && !agent.cwd.isNullOrBlank()
@@ -1231,6 +1236,14 @@ private fun SharedChatScreen(
                                 },
                         ),
                 )
+                if (handsFreeVoice) {
+                    HandsFreeControlBar(
+                        speechRate = handsFreeSpeechRate,
+                        onCycleSpeechRate = { handsFreeSpeechRate = nextHandsFreeSpeechRate(handsFreeSpeechRate) },
+                        isSpeaking = isSpeaking,
+                        onStopSpeaking = { ttsSpeaker.stop() },
+                    )
+                }
             }
         },
         bottomBar = {

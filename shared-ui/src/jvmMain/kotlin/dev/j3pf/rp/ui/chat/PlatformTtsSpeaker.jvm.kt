@@ -13,6 +13,7 @@ private object NoOpPlatformTtsSpeaker : PlatformTtsSpeaker {
 
     override fun speak(
         text: String,
+        rate: Float,
         onDone: (() -> Unit)?,
     ) = Unit
 
