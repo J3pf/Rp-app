@@ -60,8 +60,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlin.coroutines.CoroutineContext
 import kotlinx.serialization.encodeToString
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -110,8 +110,20 @@ class SharedAppControllerHardeningTest {
                     AgentArchivedList(
                         agents =
                             listOf(
-                                ArchivedAgentSummary(agentId = "m1:a1", machineId = "m1", machineName = "Mac", archivedAt = 200L, lastSeenAt = 200L),
-                                ArchivedAgentSummary(agentId = "m1:a2", machineId = "m1", machineName = "Mac", archivedAt = 100L, lastSeenAt = 100L),
+                                ArchivedAgentSummary(
+                                    agentId = "m1:a1",
+                                    machineId = "m1",
+                                    machineName = "Mac",
+                                    archivedAt = 200L,
+                                    lastSeenAt = 200L,
+                                ),
+                                ArchivedAgentSummary(
+                                    agentId = "m1:a2",
+                                    machineId = "m1",
+                                    machineName = "Mac",
+                                    archivedAt = 100L,
+                                    lastSeenAt = 100L,
+                                ),
                             ),
                         nextBefore = 100L,
                     ),
@@ -139,8 +151,20 @@ class SharedAppControllerHardeningTest {
                     AgentArchivedList(
                         agents =
                             listOf(
-                                ArchivedAgentSummary(agentId = "m1:a2", machineId = "m1", machineName = "Mac", archivedAt = 100L, lastSeenAt = 100L),
-                                ArchivedAgentSummary(agentId = "m1:a3", machineId = "m1", machineName = "Mac", archivedAt = 50L, lastSeenAt = 50L),
+                                ArchivedAgentSummary(
+                                    agentId = "m1:a2",
+                                    machineId = "m1",
+                                    machineName = "Mac",
+                                    archivedAt = 100L,
+                                    lastSeenAt = 100L,
+                                ),
+                                ArchivedAgentSummary(
+                                    agentId = "m1:a3",
+                                    machineId = "m1",
+                                    machineName = "Mac",
+                                    archivedAt = 50L,
+                                    lastSeenAt = 50L,
+                                ),
                             ),
                         nextBefore = null,
                     ),
@@ -190,9 +214,10 @@ class SharedAppControllerHardeningTest {
     fun appLockStartsLockedOnColdLaunchAndNeverFailsOpenOnUnavailable() {
         val scope = CoroutineScope(Dispatchers.Unconfined)
         val secrets = EncryptedKeyValueSecretStore(InMemorySecretKeyValueBacking()).apply { save(sampleSession()) }
-        val settingsBacking = InMemorySecretKeyValueBacking().apply {
-            putString(SettingsKeys.K_APP_LOCK, "true")
-        }
+        val settingsBacking =
+            InMemorySecretKeyValueBacking().apply {
+                putString(SettingsKeys.K_APP_LOCK, "true")
+            }
         val settingsStore = KeyValueSettingsStore(backing = settingsBacking)
         var authResult = BiometricAuthResult.UNAVAILABLE
         val controller =
@@ -439,7 +464,12 @@ class SharedAppControllerHardeningTest {
             )
         firstResponse.complete(ApiResult.Ok(RelayHttpResponse(200, RpJson.encodeToString(snapAll))))
 
-        assertEquals(listOf("m2:a1"), controller.meshState.value.snapshot?.nodes?.map { it.agentId })
+        assertEquals(
+            listOf("m2:a1"),
+            controller.meshState.value.snapshot
+                ?.nodes
+                ?.map { it.agentId },
+        )
 
         // Navigating away from MeshRoute must send MESH_UNSUBSCRIBE
         sentEnvelopes.clear()
@@ -985,8 +1015,7 @@ class SharedAppControllerHardeningTest {
                 override suspend fun executeBinary(
                     request: RelayHttpRequest,
                     maxBytes: Long,
-                ): ApiResult<RelayHttpBinaryResponse> =
-                    ApiResult.Ok(RelayHttpBinaryResponse(200, fileBytes, "text/plain"))
+                ): ApiResult<RelayHttpBinaryResponse> = ApiResult.Ok(RelayHttpBinaryResponse(200, fileBytes, "text/plain"))
             }
         controller =
             SharedAppController(
