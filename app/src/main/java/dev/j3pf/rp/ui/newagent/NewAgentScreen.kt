@@ -31,6 +31,9 @@ fun NewAgentScreen(
         onSetName = vm::setName,
         onSetPrompt = vm::setPrompt,
         onCreate = vm::create,
+        onSetUseWorktree = vm::setUseWorktree,
+        onSetWorktreeBranch = vm::setWorktreeBranch,
+        onSetWorktreeBaseRef = vm::setWorktreeBaseRef,
         herdrSection = {
             HerdrPlacementSection(
                 ui = ui,

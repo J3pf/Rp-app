@@ -26,6 +26,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -58,6 +59,10 @@ import dev.j3pf.rp.data.repo.UploadState
 import dev.j3pf.rp.platform.AndroidVoiceInputHost
 import dev.j3pf.rp.protocol.Answer
 import dev.j3pf.rp.protocol.AttachmentRef
+import dev.j3pf.rp.protocol.HostFileEntry
+import dev.j3pf.rp.protocol.HostFileReadResult
+import dev.j3pf.rp.protocol.HostTermInputResult
+import dev.j3pf.rp.protocol.HostTermSnapshotResult
 import dev.j3pf.rp.protocol.Prompt
 import dev.j3pf.rp.ui.agents.AgentCloseConfirmationDialog
 import dev.j3pf.rp.ui.components.ConnectionBanner
@@ -109,6 +114,11 @@ fun ChatContent(
     onRetryUserMessage: (UserMsg) -> Unit = {},
     onOpenDiff: () -> Unit = {},
     onDownloadFile: ((String) -> Unit)? = null,
+    onListFiles: (suspend (String?) -> Result<List<HostFileEntry>>)? = null,
+    onReadFile: (suspend (String) -> Result<HostFileReadResult>)? = null,
+    onTermSnapshot: (suspend (String, String?) -> Result<HostTermSnapshotResult>)? = null,
+    onTermInput: (suspend (String, String?, String?, List<String>?) -> Result<HostTermInputResult>)? = null,
+    onOpenDevPort: ((Int) -> Unit)? = null,
     onSendTerminalCommand: ((String) -> Unit)? = null,
     onSwitchAgent: (String) -> Unit = {},
     onOpenPrompt: ((String) -> Unit)? = null,
@@ -131,6 +141,35 @@ fun ChatContent(
     var activeSearchMatchIndex by remember { mutableStateOf(0) }
     var hideToolCalls by rememberSaveable { mutableStateOf(false) }
     var showQuickShortcuts by rememberSaveable { mutableStateOf(false) }
+    var showFileBrowser by remember { mutableStateOf(false) }
+    var showLiveTerminal by remember(agent?.agentId) { mutableStateOf(false) }
+    val liveTerminalTarget = remember(agent) { resolveLiveTerminalTarget(agent) }
+    var fileSuggestions by remember { mutableStateOf<List<HostFileEntry>>(emptyList()) }
+    var handsFreeVoice by rememberSaveable(agent?.agentId) { mutableStateOf(false) }
+    var autoListenSignal by remember { mutableIntStateOf(0) }
+    val ttsSpeaker = rememberPlatformTtsSpeaker()
+    val isSpeaking by ttsSpeaker.isSpeaking.collectAsState()
+    HandsFreeVoiceEffect(
+        agentId = agent?.agentId,
+        enabled = handsFreeVoice,
+        working = working,
+        items = ui.chat.items,
+        speaker = ttsSpeaker,
+        onSpeechFinished = {
+            if (handsFreeVoice && !ui.readOnly && isVoiceInputAvailable) {
+                autoListenSignal++
+            }
+        },
+    )
+    val atMentionQuery = remember(text) { extractAtMentionQuery(text) }
+    LaunchedEffect(atMentionQuery, ui.agent?.online, ui.agent?.redacted, onListFiles) {
+        if (atMentionQuery == null || onListFiles == null || ui.agent?.online != true || ui.agent.redacted) {
+            fileSuggestions = emptyList()
+            return@LaunchedEffect
+        }
+        kotlinx.coroutines.delay(150)
+        fileSuggestions = onListFiles(atMentionQuery.ifEmpty { null }).getOrDefault(emptyList())
+    }
     var viewingSentBlob by remember { mutableStateOf<AttachmentRef?>(null) }
     val mediaScope = rememberCoroutineScope()
     val mediaThumbnailCache = remember { mutableStateMapOf<String, ImageBitmap>() }
@@ -185,6 +224,8 @@ fun ChatContent(
                         otherActiveAgents = ui.otherActiveAgents,
                         showQuickShortcuts = showQuickShortcuts,
                         showBackButton = showBackButton,
+                        handsFreeVoice = handsFreeVoice,
+                        isSpeaking = isSpeaking,
                     ),
                 actions =
                     ChatTopBarActions(
@@ -221,6 +262,24 @@ fun ChatContent(
                                 null
                             },
                         onDownloadFile = onDownloadFile,
+                        onBrowseFiles = if (onListFiles != null && onReadFile != null) ({ showFileBrowser = true }) else null,
+                        onToggleHandsFreeVoice =
+                            if (ttsSpeaker.isAvailable) {
+                                {
+                                    handsFreeVoice = !handsFreeVoice
+                                    if (!handsFreeVoice) ttsSpeaker.stop()
+                                }
+                            } else {
+                                null
+                            },
+                        onStopSpeaking = { ttsSpeaker.stop() },
+                        onOpenLiveTerminal =
+                            if (liveTerminalTarget != null && onTermSnapshot != null && onTermInput != null) {
+                                { showLiveTerminal = true }
+                            } else {
+                                null
+                            },
+                        onOpenDevPort = onOpenDevPort,
                     ),
             )
         },
@@ -311,13 +370,23 @@ fun ChatContent(
                     onRemoveAttachment = onRemoveAttachment,
                     onRetryAttachment = onRetryAttachment,
                     newCameraTarget = newCameraTarget,
-                    onSend = onSend,
+                    onSend = {
+                        ttsSpeaker.stop()
+                        onSend()
+                    },
                     onAbort = onAbort,
                     showShortcuts = showQuickShortcuts,
                     onDismissShortcuts = { showQuickShortcuts = false },
                     onSendTerminalCommand = onSendTerminalCommand,
                     voiceInputHost = voiceInputHost,
                     isVoiceInputAvailable = isVoiceInputAvailable,
+                    fileSuggestions = fileSuggestions,
+                    onSelectFileSuggestion = { path ->
+                        onText(applyAtMention(text, path))
+                        fileSuggestions = emptyList()
+                    },
+                    autoListenSignal = autoListenSignal,
+                    onVoiceInteraction = { ttsSpeaker.stop() },
                 )
             }
         }
@@ -342,6 +411,26 @@ fun ChatContent(
             onShare = onShareChatImage?.let { share -> { share(activeSentBlob) } },
             onDismiss = { viewingSentBlob = null },
             onConfirm = { viewingSentBlob = null },
+        )
+    }
+
+    if (showLiveTerminal && liveTerminalTarget != null && onTermSnapshot != null && onTermInput != null) {
+        LiveTerminalSheet(
+            paneId = liveTerminalTarget.paneId,
+            onSnapshot = { onTermSnapshot(liveTerminalTarget.paneId, liveTerminalTarget.backend) },
+            onInput = { inputText, keys -> onTermInput(liveTerminalTarget.paneId, liveTerminalTarget.backend, inputText, keys) },
+            onDismiss = { showLiveTerminal = false },
+        )
+    }
+
+    if (showFileBrowser && onListFiles != null && onReadFile != null) {
+        FileBrowserSheet(
+            cwd = agent?.cwd.orEmpty(),
+            onListFiles = onListFiles,
+            onReadFile = onReadFile,
+            onMentionFile = { path -> onText(applyAtMention(text, path)) },
+            onDownloadFile = onDownloadFile,
+            onDismiss = { showFileBrowser = false },
         )
     }
 
@@ -569,6 +658,27 @@ fun ChatScreen(
         onRetryUserMessage = vm::retryUserMessage,
         onOpenDiff = vm::openDiffSheet,
         onDownloadFile = handleDownloadFile,
+        onListFiles = vm::listAgentFiles,
+        onReadFile = vm::readAgentFile,
+        onTermSnapshot = { paneId, backend -> vm.termSnapshot(paneId, backend) },
+        onTermInput = { paneId, backend, inputText, keys -> vm.termInput(paneId, backend, inputText, keys) },
+        onOpenDevPort = { port ->
+            scope.launch {
+                vm
+                    .openDevPortPreview(port)
+                    .onSuccess { url ->
+                        val ctx = activity ?: applicationContext
+                        val viewIntent =
+                            Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                if (activity == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                        runCatching { ctx.startActivity(viewIntent) }
+                            .onFailure { snackbar.showSnackbar("No se pudo abrir el navegador para $url") }
+                    }.onFailure { err ->
+                        snackbar.showSnackbar(err.message ?: "No se pudo abrir preview del puerto $port")
+                    }
+            }
+        },
         onSendTerminalCommand = vm::sendTerminalCommand,
         onSwitchAgent = onSwitchAgent,
         onOpenPrompt = onOpenPrompt,
@@ -726,6 +836,10 @@ internal fun Composer(
     onSendTerminalCommand: ((String) -> Unit)? = null,
     voiceInputHost: VoiceInputHost? = null,
     isVoiceInputAvailable: Boolean = false,
+    fileSuggestions: List<HostFileEntry> = emptyList(),
+    onSelectFileSuggestion: ((String) -> Unit)? = null,
+    autoListenSignal: Int = 0,
+    onVoiceInteraction: () -> Unit = {},
 ) {
     var cameraTarget by remember { mutableStateOf<Uri?>(null) }
     var previewTarget by remember { mutableStateOf<ImagePreviewTarget?>(null) }
@@ -803,6 +917,7 @@ internal fun Composer(
                 onText(prefix + final)
             },
         )
+    val context = LocalContext.current
     val recordAudioPermission =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) {
@@ -810,6 +925,19 @@ internal fun Composer(
                 voiceInput.startListening()
             }
         }
+    LaunchedEffect(autoListenSignal) {
+        if (autoListenSignal > 0 && isVoiceInputAvailable && !voiceInput.isListening) {
+            val granted =
+                androidx.core.content.ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO,
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                baseVoiceText = text
+                voiceInput.startListening()
+            }
+        }
+    }
 
     ChatComposer(
         state =
@@ -846,6 +974,7 @@ internal fun Composer(
                 voiceListeningText = stringResource(R.string.voice_listening),
                 voiceInputDescription = stringResource(R.string.action_voice_input),
                 showShortcuts = showShortcuts,
+                fileSuggestions = fileSuggestions,
             ),
         actions =
             ChatComposerActions(
@@ -873,6 +1002,7 @@ internal fun Composer(
                 },
                 onSend = onSend,
                 onVoiceToggle = {
+                    onVoiceInteraction()
                     baseVoiceText = text
                     recordAudioPermission.launch(Manifest.permission.RECORD_AUDIO)
                 },
@@ -880,6 +1010,7 @@ internal fun Composer(
                 onAbort = onAbort,
                 onDismissShortcuts = onDismissShortcuts,
                 onSendTerminalCommand = onSendTerminalCommand,
+                onSelectFileSuggestion = onSelectFileSuggestion,
             ),
     )
 

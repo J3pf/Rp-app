@@ -202,6 +202,12 @@ data class HerdrTarget(
 )
 
 @Serializable
+data class HostWorktreeSpec(
+    val branch: String,
+    val baseRef: String? = null,
+)
+
+@Serializable
 data class HostSpawn(
     val machineId: String,
     val cwd: String,
@@ -211,6 +217,7 @@ data class HostSpawn(
     val herdrTarget: HerdrTarget? = null,
     val initialPrompt: String? = null,
     val sessionId: String? = null,
+    val worktree: HostWorktreeSpec? = null,
 )
 
 @Serializable
@@ -220,6 +227,8 @@ data class HostSpawned(
     val herdr: HerdrSpawnLoc? = null,
     val tmuxSession: String? = null,
     val rex: RexSpawnLoc? = null,
+    val worktreePath: String? = null,
+    val worktreeBranch: String? = null,
 )
 
 @Serializable
@@ -240,3 +249,150 @@ data class RexSpawnLoc(
     val windowId: String? = null,
     val blockId: String? = null,
 )
+
+@Serializable
+data class HostFilesList(
+    val machineId: String,
+    val cwd: String,
+    val query: String? = null,
+    val limit: Int? = null,
+)
+
+@Serializable
+data class HostFileEntry(
+    val path: String,
+    @Serializable(with = LenientLongSerializer::class)
+    val size: Long? = null,
+)
+
+@Serializable
+data class HostFilesListResult(
+    val cwd: String = "",
+    val files: List<HostFileEntry> = emptyList(),
+    val truncated: Boolean = false,
+)
+
+@Serializable
+data class HostFileRead(
+    val machineId: String,
+    val cwd: String,
+    val path: String,
+    val maxBytes: Int? = null,
+)
+
+@Serializable
+data class HostFileReadResult(
+    val path: String,
+    val content: String = "",
+    @Serializable(with = LenientLongSerializer::class)
+    val size: Long = 0L,
+    val truncated: Boolean = false,
+    val binary: Boolean = false,
+)
+
+@Serializable
+data class HostTermSnapshot(
+    val machineId: String,
+    val paneId: String,
+    val backend: String? = null,
+    val lines: Int? = null,
+)
+
+@Serializable
+data class HostTermSnapshotResult(
+    val paneId: String,
+    val content: String = "",
+    val ok: Boolean = false,
+    val truncated: Boolean = false,
+    val error: String? = null,
+)
+
+@Serializable
+data class HostTermInput(
+    val machineId: String,
+    val paneId: String,
+    val backend: String? = null,
+    val text: String? = null,
+    val keys: List<String>? = null,
+)
+
+@Serializable
+data class HostTermInputResult(
+    val ok: Boolean = false,
+    val error: String? = null,
+)
+
+@Serializable
+data class HostPreviewOpen(
+    val machineId: String,
+    val agentId: String,
+    val port: Int,
+)
+
+@Serializable
+data class HostPreviewOpened(
+    val url: String = "",
+    val path: String = "",
+    val port: Int = 0,
+    @Serializable(with = LenientLongSerializer::class)
+    val expiresAt: Long = 0L,
+)
+
+private fun extractHttpHost(url: String): String? {
+    val afterScheme =
+        when {
+            url.startsWith("https://") -> url.removePrefix("https://")
+            url.startsWith("http://") -> url.removePrefix("http://")
+            else -> return null
+        }
+    val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+    val hostPort = authority.substringAfterLast('@')
+    if (hostPort.startsWith("[")) {
+        val end = hostPort.indexOf(']')
+        return if (end > 0) hostPort.substring(1, end).lowercase() else null
+    }
+    return hostPort.substringBefore(':').lowercase()
+}
+
+private fun isLoopbackHttpUrl(url: String): Boolean {
+    val host = extractHttpHost(url) ?: return false
+    return host == "127.0.0.1" || host == "localhost" || host == "::1"
+}
+
+/**
+ * Resolves a safe HTTP(S) preview URL from a relay [HostPreviewOpened] response.
+ * Rejects non-HTTP(S) schemes so untrusted URLs can never launch arbitrary intents.
+ */
+fun resolvePreviewUrl(
+    opened: HostPreviewOpened,
+    relayBaseUrl: String?,
+): String? {
+    val rawUrl = opened.url.trim()
+    val rawPath =
+        opened.path.trim().ifEmpty {
+            if (rawUrl.startsWith("https://") || rawUrl.startsWith("http://")) {
+                val afterScheme =
+                    if (rawUrl.startsWith("https://")) {
+                        rawUrl.removePrefix("https://")
+                    } else {
+                        rawUrl.removePrefix("http://")
+                    }
+                val slashIdx = afterScheme.indexOf('/')
+                if (slashIdx >= 0) afterScheme.substring(slashIdx) else ""
+            } else {
+                rawUrl
+            }
+        }
+    val base = relayBaseUrl?.trim()?.trimEnd('/')
+    val validBase = base != null && (base.startsWith("https://") || base.startsWith("http://"))
+
+    if (rawUrl.startsWith("https://") || rawUrl.startsWith("http://")) {
+        if (isLoopbackHttpUrl(rawUrl) && validBase && !isLoopbackHttpUrl(base) && rawPath.startsWith("/preview/")) {
+            return base + rawPath
+        }
+        return rawUrl
+    }
+    if (!rawPath.startsWith("/preview/")) return null
+    if (!validBase) return null
+    return base + rawPath
+}

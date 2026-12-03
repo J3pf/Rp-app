@@ -1,0 +1,38 @@
+package dev.j3pf.rp.protocol
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+class PreviewContractTest {
+    @Test
+    fun resolvesAbsoluteOrRelayRelativePreviewUrlAndRejectsUnsafeSchemes() {
+        val abs = HostPreviewOpened(url = "https://relay.example.com/preview/abc/", path = "/preview/abc/", port = 5173)
+        assertEquals("https://relay.example.com/preview/abc/", resolvePreviewUrl(abs, "https://other.example.com"))
+
+        val rel = HostPreviewOpened(url = "/preview/deadbeef/", path = "/preview/deadbeef/", port = 3000)
+        assertEquals("https://relay.example.com/preview/deadbeef/", resolvePreviewUrl(rel, "https://relay.example.com/"))
+
+        val badScheme = HostPreviewOpened(url = "javascript:alert(1)", path = "/evil", port = 3000)
+        assertNull(resolvePreviewUrl(badScheme, "https://relay.example.com"))
+
+        val missingBase = HostPreviewOpened(url = "/preview/deadbeef/", path = "/preview/deadbeef/", port = 3000)
+        assertNull(resolvePreviewUrl(missingBase, null))
+    }
+
+    @Test
+    fun fallsBackToNonLoopbackRelayBaseUrlWhenOpenedUrlIsLoopback() {
+        val loopbackIpv4 = HostPreviewOpened(url = "http://127.0.0.1:8787/preview/abc/", path = "/preview/abc/", port = 5173)
+        assertEquals("https://relay.example.com/preview/abc/", resolvePreviewUrl(loopbackIpv4, "https://relay.example.com/"))
+
+        val loopbackLocalhost = HostPreviewOpened(url = "http://localhost:8787/preview/abc/", path = "", port = 5173)
+        assertEquals("https://relay.example.com/preview/abc/", resolvePreviewUrl(loopbackLocalhost, "https://relay.example.com"))
+
+        val loopbackIpv6 = HostPreviewOpened(url = "http://[::1]:8787/preview/abc/", path = "/preview/abc/", port = 5173)
+        assertEquals("http://192.168.1.10:8787/preview/abc/", resolvePreviewUrl(loopbackIpv6, "http://192.168.1.10:8787/"))
+
+        // If relayBaseUrl is also loopback or absent, keep the opened loopback URL
+        assertEquals("http://127.0.0.1:8787/preview/abc/", resolvePreviewUrl(loopbackIpv4, "http://127.0.0.1:8787"))
+        assertEquals("http://127.0.0.1:8787/preview/abc/", resolvePreviewUrl(loopbackIpv4, null))
+    }
+}

@@ -55,10 +55,13 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.j3pf.rp.protocol.AgentSummary
+import dev.j3pf.rp.ui.theme.RpShapes
 import dev.j3pf.rp.protocol.Delivery
+import dev.j3pf.rp.protocol.HostFileEntry
 import dev.j3pf.rp.ui.components.horizontalEdgeFade
 
 /** Platform-neutral attachment state shown by the shared composer. */
@@ -97,6 +100,7 @@ data class ChatComposerState(
     val voiceListeningText: String,
     val voiceInputDescription: String,
     val showShortcuts: Boolean = false,
+    val fileSuggestions: List<HostFileEntry> = emptyList(),
 )
 
 @Immutable
@@ -116,6 +120,7 @@ data class ChatComposerActions(
     val onDismissShortcuts: () -> Unit = {},
     val onPreviewAttachment: (String) -> Unit = {},
     val onSendTerminalCommand: ((String) -> Unit)? = null,
+    val onSelectFileSuggestion: ((String) -> Unit)? = null,
 )
 
 @Composable
@@ -238,6 +243,33 @@ fun ChatComposer(
                 .padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (state.fileSuggestions.isNotEmpty() && actions.onSelectFileSuggestion != null) {
+                val fileSuggestionsScroll = rememberScrollState()
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(fileSuggestionsScroll),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    state.fileSuggestions.take(12).forEach { entry ->
+                        Surface(
+                            shape = RpShapes.pill,
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier.clickable { actions.onSelectFileSuggestion.invoke(entry.path) },
+                        ) {
+                            Text(
+                                text = "@${entry.path}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
+            }
             if (attachments.isNotEmpty()) {
                 val attachmentsScroll = rememberScrollState()
                 Row(

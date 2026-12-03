@@ -65,6 +65,18 @@ import dev.j3pf.rp.protocol.HerdrTarget
 import dev.j3pf.rp.protocol.HostDirs
 import dev.j3pf.rp.protocol.HostFileExport
 import dev.j3pf.rp.protocol.HostFileExportResult
+import dev.j3pf.rp.protocol.HostFileEntry
+import dev.j3pf.rp.protocol.HostFileRead
+import dev.j3pf.rp.protocol.HostFileReadResult
+import dev.j3pf.rp.protocol.HostFilesList
+import dev.j3pf.rp.protocol.HostFilesListResult
+import dev.j3pf.rp.protocol.HostPreviewOpen
+import dev.j3pf.rp.protocol.HostPreviewOpened
+import dev.j3pf.rp.protocol.HostTermInput
+import dev.j3pf.rp.protocol.HostTermInputResult
+import dev.j3pf.rp.protocol.HostTermSnapshot
+import dev.j3pf.rp.protocol.HostTermSnapshotResult
+import dev.j3pf.rp.protocol.resolvePreviewUrl
 import dev.j3pf.rp.protocol.HostGitDiff
 import dev.j3pf.rp.protocol.HostGitDiffResult
 import dev.j3pf.rp.protocol.HostGitDiscard
@@ -72,6 +84,7 @@ import dev.j3pf.rp.protocol.HostInfo
 import dev.j3pf.rp.protocol.HostListDirs
 import dev.j3pf.rp.protocol.HostMachineRef
 import dev.j3pf.rp.protocol.HostSpawn
+import dev.j3pf.rp.protocol.HostWorktreeSpec
 import dev.j3pf.rp.protocol.HostsUpdate
 import dev.j3pf.rp.protocol.MachinePatch
 import dev.j3pf.rp.protocol.MachinePrefs
@@ -1653,6 +1666,157 @@ class SharedAppController(
             else -> null
         }
 
+    suspend fun listAgentFiles(
+        agent: AgentSummary?,
+        query: String? = null,
+    ): Result<List<HostFileEntry>> {
+        val target = agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
+        if (!target.online || target.redacted) return Result.failure(IllegalStateException("Explorador no disponible"))
+        val cwd = target.cwd?.takeIf { it.isNotBlank() } ?: return Result.failure(IllegalStateException("Carpeta no disponible"))
+        return when (
+            val reply =
+                wsClient.request(
+                    Envelope.of(
+                        MsgType.HOST_FILES_LIST,
+                        HostFilesList(target.machineId, cwd, query?.takeIf { it.isNotBlank() }, 60),
+                        id = newId(),
+                    ),
+                    timeoutMs = 12_000L,
+                )
+        ) {
+            is WsReply.Ok ->
+                runCatching { reply.envelope.body<HostFilesListResult>().files }
+                    .fold(onSuccess = { Result.success(it) }, onFailure = { Result.failure(it) })
+            is WsReply.Error -> Result.failure(IllegalStateException(reply.message.ifBlank { reply.code }))
+            else -> Result.failure(IllegalStateException("Sin respuesta del host"))
+        }
+    }
+
+    suspend fun readAgentFile(
+        agent: AgentSummary?,
+        path: String,
+    ): Result<HostFileReadResult> {
+        val target = agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
+        if (!target.online || target.redacted) return Result.failure(IllegalStateException("Lectura no disponible"))
+        val cwd = target.cwd?.takeIf { it.isNotBlank() } ?: return Result.failure(IllegalStateException("Carpeta no disponible"))
+        return when (
+            val reply =
+                wsClient.request(
+                    Envelope.of(
+                        MsgType.HOST_FILE_READ,
+                        HostFileRead(target.machineId, cwd, path, 65_536),
+                        id = newId(),
+                    ),
+                    timeoutMs = 12_000L,
+                )
+        ) {
+            is WsReply.Ok ->
+                runCatching { reply.envelope.body<HostFileReadResult>() }
+                    .fold(onSuccess = { Result.success(it) }, onFailure = { Result.failure(it) })
+            is WsReply.Error -> Result.failure(IllegalStateException(reply.message.ifBlank { reply.code }))
+            else -> Result.failure(IllegalStateException("Sin respuesta del host"))
+        }
+    }
+
+    suspend fun termSnapshot(
+        agent: AgentSummary?,
+        paneId: String,
+        backend: String? = null,
+        lines: Int = 120,
+    ): Result<HostTermSnapshotResult> {
+        val target = agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
+        if (!target.online || target.redacted) return Result.failure(IllegalStateException("Terminal no disponible"))
+        return when (
+            val reply =
+                wsClient.request(
+                    Envelope.of(
+                        MsgType.HOST_TERM_SNAPSHOT,
+                        HostTermSnapshot(target.machineId, paneId, backend, lines),
+                        id = newId(),
+                    ),
+                    timeoutMs = 8_000L,
+                )
+        ) {
+            is WsReply.Ok ->
+                runCatching { reply.envelope.body<HostTermSnapshotResult>() }
+                    .fold(onSuccess = { Result.success(it) }, onFailure = { Result.failure(it) })
+            is WsReply.Error -> Result.failure(IllegalStateException(reply.message.ifBlank { reply.code }))
+            else -> Result.failure(IllegalStateException("Sin respuesta del host"))
+        }
+    }
+
+    suspend fun termInput(
+        agent: AgentSummary?,
+        paneId: String,
+        backend: String? = null,
+        text: String? = null,
+        keys: List<String>? = null,
+    ): Result<HostTermInputResult> {
+        val target = agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
+        if (!target.online || target.redacted) return Result.failure(IllegalStateException("Terminal no disponible"))
+        when (biometricAuthorizer.authenticate("Enviar entrada de terminal", "Esta acción envía teclas o texto directo a la terminal")) {
+            BiometricAuthResult.OK -> {}
+            BiometricAuthResult.UNAVAILABLE ->
+                return Result.failure(
+                    IllegalStateException("Configura un bloqueo de pantalla para enviar entrada de terminal"),
+                )
+            BiometricAuthResult.FAILED ->
+                return Result.failure(IllegalStateException("Desbloqueo cancelado"))
+        }
+        return when (
+            val reply =
+                wsClient.request(
+                    Envelope.of(
+                        MsgType.HOST_TERM_INPUT,
+                        HostTermInput(target.machineId, paneId, backend, text, keys),
+                        id = newId(),
+                    ),
+                    timeoutMs = 8_000L,
+                )
+        ) {
+            is WsReply.Ok ->
+                runCatching { reply.envelope.body<HostTermInputResult>() }
+                    .fold(onSuccess = { Result.success(it) }, onFailure = { Result.failure(it) })
+            is WsReply.Error -> Result.failure(IllegalStateException(reply.message.ifBlank { reply.code }))
+            else -> Result.failure(IllegalStateException("Sin respuesta del host"))
+        }
+    }
+
+    suspend fun openDevPortPreview(
+        agent: AgentSummary?,
+        port: Int,
+    ): Result<String> {
+        val target = agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
+        if (!target.online || target.redacted) return Result.failure(IllegalStateException("Preview no disponible"))
+        return when (
+            val reply =
+                wsClient.request(
+                    Envelope.of(
+                        MsgType.HOST_PREVIEW_OPEN,
+                        HostPreviewOpen(target.machineId, target.agentId, port),
+                        id = newId(),
+                    ),
+                    timeoutMs = 10_000L,
+                )
+        ) {
+            is WsReply.Ok ->
+                runCatching { reply.envelope.body<HostPreviewOpened>() }
+                    .fold(
+                        onSuccess = { opened ->
+                            val url = resolvePreviewUrl(opened, secrets.current()?.relayUrl)
+                            if (url != null) {
+                                Result.success(url)
+                            } else {
+                                Result.failure(IllegalStateException("URL de preview inválida"))
+                            }
+                        },
+                        onFailure = { Result.failure(it) },
+                    )
+            is WsReply.Error -> Result.failure(IllegalStateException(reply.message.ifBlank { reply.code }))
+            else -> Result.failure(IllegalStateException("Sin respuesta del host"))
+        }
+    }
+
     fun exportFile(
         agent: AgentSummary?,
         path: String,
@@ -1869,6 +2033,15 @@ class SharedAppController(
                 } else {
                     null
                 }
+            val worktree =
+                if (f.useWorktree && f.worktreeBranch.isNotBlank()) {
+                    HostWorktreeSpec(
+                        branch = f.worktreeBranch.trim(),
+                        baseRef = f.worktreeBaseRef.trim().ifEmpty { null },
+                    )
+                } else {
+                    null
+                }
             val reply =
                 wsClient.request(
                     Envelope.of(
@@ -1881,6 +2054,7 @@ class SharedAppController(
                             backend = effectiveBackend,
                             herdrTarget = target,
                             initialPrompt = f.initialPrompt.trim().ifEmpty { null },
+                            worktree = worktree,
                         ),
                         id = newId(),
                     ),

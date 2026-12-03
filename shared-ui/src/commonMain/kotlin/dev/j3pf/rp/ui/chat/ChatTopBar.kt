@@ -20,6 +20,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -117,6 +119,8 @@ data class ChatTopBarState(
     val otherActiveAgents: List<AgentSummary> = emptyList(),
     val showQuickShortcuts: Boolean = false,
     val showBackButton: Boolean = true,
+    val handsFreeVoice: Boolean = false,
+    val isSpeaking: Boolean = false,
 )
 
 @Immutable
@@ -138,6 +142,11 @@ data class ChatTopBarActions(
     val onToggleQuickShortcuts: (() -> Unit)? = null,
     val onOpenMultitaskSwitcher: (() -> Unit)? = null,
     val onDownloadFile: ((String) -> Unit)? = null,
+    val onBrowseFiles: (() -> Unit)? = null,
+    val onToggleHandsFreeVoice: (() -> Unit)? = null,
+    val onStopSpeaking: (() -> Unit)? = null,
+    val onOpenLiveTerminal: (() -> Unit)? = null,
+    val onOpenDevPort: ((Int) -> Unit)? = null,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -246,6 +255,13 @@ fun ChatTopBar(
     val onToggleQuickShortcuts = actions.onToggleQuickShortcuts
     val onOpenMultitaskSwitcher = actions.onOpenMultitaskSwitcher
     val onDownloadFile = actions.onDownloadFile
+    val onBrowseFiles = actions.onBrowseFiles
+    val handsFreeVoice = state.handsFreeVoice
+    val isSpeaking = state.isSpeaking
+    val onToggleHandsFreeVoice = actions.onToggleHandsFreeVoice
+    val onStopSpeaking = actions.onStopSpeaking
+    val onOpenLiveTerminal = actions.onOpenLiveTerminal
+    val onOpenDevPort = actions.onOpenDevPort
 
     var showQuitDialog by remember { mutableStateOf(false) }
     var showDownloadFileDialog by remember { mutableStateOf(false) }
@@ -389,6 +405,38 @@ fun ChatTopBar(
                         modifier = Modifier.padding(end = 4.dp),
                     )
                 }
+                if (onToggleHandsFreeVoice != null) {
+                    IconButton(
+                        onClick = {
+                            if (isSpeaking && onStopSpeaking != null) {
+                                onStopSpeaking()
+                            } else {
+                                onToggleHandsFreeVoice()
+                            }
+                        },
+                    ) {
+                        Icon(
+                            imageVector =
+                                if (handsFreeVoice) {
+                                    Icons.AutoMirrored.Filled.VolumeUp
+                                } else {
+                                    Icons.AutoMirrored.Filled.VolumeOff
+                                },
+                            contentDescription =
+                                when {
+                                    isSpeaking -> "Detener lectura en voz alta"
+                                    handsFreeVoice -> "Desactivar modo manos libres (voz)"
+                                    else -> "Activar modo manos libres (voz)"
+                                },
+                            tint =
+                                when {
+                                    isSpeaking -> MaterialTheme.colorScheme.tertiary
+                                    handsFreeVoice -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                        )
+                    }
+                }
                 if (onOpenMultitaskSwitcher != null) {
                     IconButton(onClick = onOpenMultitaskSwitcher) {
                         Icon(
@@ -429,6 +477,32 @@ fun ChatTopBar(
                             },
                         )
                     }
+                    if (onToggleHandsFreeVoice != null) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (handsFreeVoice) {
+                                        "Desactivar manos libres (voz)"
+                                    } else {
+                                        "Modo manos libres (voz)"
+                                    },
+                                )
+                            },
+                            onClick = {
+                                menu = false
+                                onToggleHandsFreeVoice()
+                            },
+                        )
+                    }
+                    if (!readOnly && onBrowseFiles != null && agent?.online == true && !agent.redacted) {
+                        DropdownMenuItem(
+                            text = { Text("Explorar archivos…") },
+                            onClick = {
+                                menu = false
+                                onBrowseFiles()
+                            },
+                        )
+                    }
                     if (!readOnly && onDownloadFile != null && agent?.online == true && !agent.redacted) {
                         DropdownMenuItem(
                             text = { Text("Descargar archivo de la PC…") },
@@ -438,9 +512,18 @@ fun ChatTopBar(
                             },
                         )
                     }
+                    if (!readOnly && onOpenLiveTerminal != null && agent?.online == true && !agent.redacted) {
+                        DropdownMenuItem(
+                            text = { Text("Terminal en vivo") },
+                            onClick = {
+                                menu = false
+                                onOpenLiveTerminal()
+                            },
+                        )
+                    }
                     if (canPeekTerminal) {
                         DropdownMenuItem(
-                            text = { Text("Terminal en vivo (/term)") },
+                            text = { Text("Snapshot terminal (/term)") },
                             onClick = {
                                 menu = false
                                 showTerminalBar = true
@@ -755,6 +838,15 @@ fun ChatTopBar(
                                 expanded = portMenuExpanded,
                                 onDismissRequest = { portMenuExpanded = false },
                             ) {
+                                if (onOpenDevPort != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Abrir preview remoto (túnel)") },
+                                        onClick = {
+                                            portMenuExpanded = false
+                                            onOpenDevPort(devPort.port)
+                                        },
+                                    )
+                                }
                                 DropdownMenuItem(
                                     text = { Text("Copiar $localUrl") },
                                     onClick = {

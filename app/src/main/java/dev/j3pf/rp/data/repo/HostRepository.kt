@@ -14,6 +14,10 @@ import dev.j3pf.rp.protocol.HerdrTarget
 import dev.j3pf.rp.protocol.HostDirs
 import dev.j3pf.rp.protocol.HostFileExport
 import dev.j3pf.rp.protocol.HostFileExportResult
+import dev.j3pf.rp.protocol.HostFileRead
+import dev.j3pf.rp.protocol.HostFileReadResult
+import dev.j3pf.rp.protocol.HostFilesList
+import dev.j3pf.rp.protocol.HostFilesListResult
 import dev.j3pf.rp.protocol.HostGitDiff
 import dev.j3pf.rp.protocol.HostGitDiffResult
 import dev.j3pf.rp.protocol.HostGitDiscard
@@ -21,8 +25,14 @@ import dev.j3pf.rp.protocol.HostGitDiscardResult
 import dev.j3pf.rp.protocol.HostInfo
 import dev.j3pf.rp.protocol.HostListDirs
 import dev.j3pf.rp.protocol.HostMachineRef
+import dev.j3pf.rp.protocol.HostPreviewOpen
+import dev.j3pf.rp.protocol.HostPreviewOpened
 import dev.j3pf.rp.protocol.HostSpawn
 import dev.j3pf.rp.protocol.HostSpawned
+import dev.j3pf.rp.protocol.HostTermInput
+import dev.j3pf.rp.protocol.HostTermInputResult
+import dev.j3pf.rp.protocol.HostTermSnapshot
+import dev.j3pf.rp.protocol.HostTermSnapshotResult
 import dev.j3pf.rp.protocol.HostsUpdate
 import dev.j3pf.rp.protocol.MsgType
 import dev.j3pf.rp.protocol.Ulid
@@ -101,6 +111,58 @@ class HostRepository
             ask(MsgType.HOST_FILE_EXPORT, HostFileExport(machineId, cwd, path), timeoutMs = 45_000) {
                 it.body<HostFileExportResult>()
             }
+
+        override suspend fun listFiles(
+            machineId: String,
+            cwd: String,
+            query: String?,
+            limit: Int,
+        ): HostResult<HostFilesListResult> =
+            ask(MsgType.HOST_FILES_LIST, HostFilesList(machineId, cwd, query?.takeIf { it.isNotBlank() }, limit)) {
+                it.body<HostFilesListResult>()
+            }
+
+        override suspend fun readFile(
+            machineId: String,
+            cwd: String,
+            path: String,
+            maxBytes: Int,
+        ): HostResult<HostFileReadResult> =
+            ask(MsgType.HOST_FILE_READ, HostFileRead(machineId, cwd, path, maxBytes)) {
+                it.body<HostFileReadResult>()
+            }
+
+        override suspend fun termSnapshot(
+            machineId: String,
+            paneId: String,
+            backend: String?,
+            lines: Int,
+        ): HostResult<HostTermSnapshotResult> =
+            ask(MsgType.HOST_TERM_SNAPSHOT, HostTermSnapshot(machineId, paneId, backend, lines), timeoutMs = 8_000) {
+                it.body<HostTermSnapshotResult>()
+            }
+
+        override suspend fun termInput(
+            machineId: String,
+            paneId: String,
+            backend: String?,
+            text: String?,
+            keys: List<String>?,
+        ): HostResult<HostTermInputResult> =
+            ask(MsgType.HOST_TERM_INPUT, HostTermInput(machineId, paneId, backend, text, keys), timeoutMs = 8_000) {
+                it.body<HostTermInputResult>()
+            }
+
+        override suspend fun openPreview(
+            machineId: String,
+            agentId: String,
+            port: Int,
+        ): HostResult<HostPreviewOpened> =
+            ask(MsgType.HOST_PREVIEW_OPEN, HostPreviewOpen(machineId, agentId, port), timeoutMs = 10_000) {
+                it.body<HostPreviewOpened>()
+            }
+
+        fun currentRelayUrl(): String? = connection.currentRelayUrl()
 
         override suspend fun resumeAgent(agent: AgentSummary): HostResult<HostSpawned> {
             val sessionId = agent.agentId.substringAfter(':')

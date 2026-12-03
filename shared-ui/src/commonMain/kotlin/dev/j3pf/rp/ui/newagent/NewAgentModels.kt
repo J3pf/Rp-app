@@ -26,6 +26,9 @@ data class NewAgentForm(
     val direction: String = "right",
     val name: String = "",
     val initialPrompt: String = "",
+    val useWorktree: Boolean = false,
+    val worktreeBranch: String = "",
+    val worktreeBaseRef: String = "",
     val spawning: Boolean = false,
     val error: String? = null,
     val created: Boolean = false,
@@ -58,6 +61,7 @@ data class NewAgentUi(
             form.machineId != null &&
                 form.path.isNotBlank() &&
                 !form.spawning &&
+                (!form.useWorktree || form.worktreeBranch.isNotBlank()) &&
                 (
                     effectiveBackend != "herdr" ||
                         form.placement == HerdrPlacement.NEW_WORKSPACE ||
