@@ -14,6 +14,7 @@ import dev.j3pf.rp.data.repo.MachinesRepository
 import dev.j3pf.rp.data.repo.PromptsRepository
 import dev.j3pf.rp.data.secure.SecretStore
 import dev.j3pf.rp.di.AppScope
+import dev.j3pf.rp.protocol.ContentCodec
 import dev.j3pf.rp.push.NotificationChannels
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -57,6 +58,15 @@ class RpApp :
         // Modo directo: a partir de aquí los campos sellados llegan ya descifrados a los repositorios.
         // Sin par de claves (o sin clave de la máquina todavía) la app sigue funcionando en claro.
         E2eContentHub.install(secrets) { secrets.current()?.fingerprint }
+        // Un solo punto de enganche: `Envelope.parse` pasa cada cuerpo por aquí antes de que lo vea
+        // ningún consumidor, así que esto alimenta el directorio de claves (`app.welcome`,
+        // `machines.update`, `agents.update`) y descifra el contenido en la misma pasada.
+        //
+        // Debe asignarse SIEMPRE, fuera de cualquier rama de éxito: si un mensaje no se puede abrir,
+        // el directorio tiene que seguir aprendiendo las claves que lo arreglarían en el siguiente.
+        // Si alguien mueve esto dentro de un `if (ok)`, el canal deja de auto-repararse y vuelve a caer
+        // en silencio al modo claro.
+        ContentCodec.unseal = E2eContentHub::resolve
         // Los repositorios escuchan el bus de mensajes del relay y mantienen Room al día.
         machines.start()
         agents.start()
