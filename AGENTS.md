@@ -36,6 +36,9 @@ Android and Kotlin Multiplatform (KMP) client for the RemotePi system. Provides 
 # Run all unit and Compose tests for Android direct flavor
 ./gradlew :app:testDirectDebugUnitTest
 
+# Diagnose a suite that passes and then never exits (detector, not a gate)
+./scripts/test-hang-probe.sh :app:testDirectDebugUnitTest
+
 # Verify (or record) Roborazzi screenshot goldens when UI changes
 ./gradlew :app:verifyRoborazziDirectDebug
 
@@ -62,6 +65,8 @@ Android and Kotlin Multiplatform (KMP) client for the RemotePi system. Provides 
    - Never commit `app/google-services.json` or `keystore.properties`.
 4. **Git Diff Viewer**:
    - Diff viewing in `ChatScreen` / `DiffSheet` uses structured file chunks and provides user-driven discard confirmation dialogs before invoking `host.git_discard`.
+5. **Test hang diagnosis**:
+   - `scripts/test-hang-probe.sh` is a detector, not a fix: it runs a module and, when the suite finishes while the JVM stays alive, dumps `jps`/`jstack` into `build/hang-probe/` and exits 3. It never raises a timeout, never turns a hang into a green run, and is not part of CI. `--self-check` proves the detector itself.
 
 ## Verification Before Turn End
 

@@ -251,12 +251,29 @@ Dirty `iosApp/iosApp.xcodeproj/project.pbxproj` before the rebase, exact minimal
     of test time, `BUILD SUCCESSFUL in 49s`, process exited, rc 0.
   - M2 `:app:testDirectDebugUnitTest` — 100 suites, 556 tests, 0 failures, 0 errors, 2 skipped,
     `BUILD SUCCESSFUL in 8m 15s` (501 s wall), process exited, rc 0.
-  No run hung, so no thread dump exists and the DataStore / `Dispatchers.IO` hypothesis is **untested —
-  neither confirmed nor refuted**, because no failure exercised it. What this does establish: the hang
+  - M3, the probe's own smoke run (`:app:testDirectDebugUnitTest --rerun --tests
+    '*OnboardingParityTest*'`), did **not** hang either and **failed**: `OB-5 permissions screen exposes
+    notification and battery state and Continue persists completion` blocked **60.815 s** inside
+    `androidx.datastore.core`'s flow collection, the test's own 60 s `withTimeout` fired, and the JVM
+    exited on its own. Two of five class runs today hit that block; the other three took 13.296 s,
+    11.566 s and 11.177 s. The same test failed again on the immediate re-run (70.914 s), then passed
+    twice.
+  No run hung, so no thread dump exists and the DataStore / `Dispatchers.IO` hypothesis is **untested as
+  a hang — neither confirmed nor refuted** by M1 or M2. M3 is the first empirical support for the
+  mechanism T27 named: a DataStore collector can stay silent for 60 s on this tree, roughly two runs in
+  five, and the guard added in L35 is what turns that silence into a named failure instead of a lost
+  half hour. Whether that block and the 30-minute non-exit share one cause is **unproven**; what is
+  proven is that the silent collector exists and that it costs 60 s each time it appears. What this does establish: the hang
   is not deterministic on this tree, with this JDK and this load, and the earlier 31m28s observation
   was not a property of the code alone. Two green runs are not proof of absence.
-  **Next step is capture, not fix:** when it recurs, the same sampler ships the `jstack` of the frozen
-  test worker, that artifact names the blocked thread, and only then does a fix get written. Do not
+  **The detector is an artefact now, not scratch:** `scripts/test-hang-probe.sh <gradle task> [args]`
+  runs the module, watches only the result files it wrote after its own start (a stamp file plus
+  `find -newer`, so a previous run's 556 XMLs cannot fake a frozen count), dumps `jps` + `jstack` for
+  every JVM the moment the count freezes while Gradle is still alive, and exits `3` naming the artefact
+  directory. It is a detector: it raises no timeout, hides no hang, and is deliberately **not** in CI.
+  `--self-check` proves the detector itself with a fake Gradle that writes its XML and never exits.
+  **Next step is capture, not fix:** when it recurs, run the probe and read the `jstack` it leaves in
+  `build/hang-probe/`; that artifact names the blocked thread, and only then does a fix get written. Do not
   remove the load-bearing guard in L35 while waiting.
 - L35 The 60s ceiling in `OnboardingParityTest` is a DIAGNOSTIC, not a fix: it fails fast and names the
   store. `556f143` removed it on sound reasoning and was a net loss, reverted in `b18a176`. The lesson
@@ -367,6 +384,18 @@ Dirty `iosApp/iosApp.xcodeproj/project.pbxproj` before the rebase, exact minimal
   from relay's `packages/protocol/fixtures/`. **Open risk, not fixed here:** the `protocol` job in
   `.github/workflows/ci.yml` clones relay `main`, so the contract gate is not immutable — a push to
   relay `main` changes the reference without anyone deciding it. Pinning the tag is its own unit.
+
+- L42 T27's detector is promoted from scratch to the repository: `scripts/test-hang-probe.sh`, with
+  `--self-check` inside the script and the invariants stated in the script, in `AGENTS.md` and here —
+  detector only, no timeout raised, no hang masked, never a CI gate. `--self-check` passes (a fake
+  Gradle writes its XML and never exits; the probe dumps `jstack` and exits 3). The real smoke run
+  against `:app:testDirectDebugUnitTest --rerun --tests '*OnboardingParityTest*'` reported
+  `EXITED rc=1` and no false positive — the stamp file is what removes that risk, because the previous
+  run had left 556 XMLs behind and a naive counter would have declared a hang 45 s into compilation.
+  The `rc=1` was real and is recorded in T27's M3: `OB-5` blocked 60.815 s in DataStore's flow collection,
+  the test's 60 s guard fired, and the JVM exited — twice in five class runs today. So the detector's
+  first real outing distinguished a failing-but-exiting run from a hang, which is the distinction T27
+  exists to make.
 
 ## Native review of the integration slice (gate verdict: one blocker, disproven)
 
