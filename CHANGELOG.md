@@ -3,9 +3,10 @@
 All notable changes to **Rp-app** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.11.0] - 2026-12-04
 
-### Added
+### Delivered by the E2E and sealing workstream
+
 - **Cifrado activo de extremo a extremo (`enc1`)**: el teléfono crea su par P-256 con la criptografía de la plataforma (JCA en Android, `Security.framework` en iOS) y lo guarda en el almacén cifrado del dispositivo. El identidad de la máquina se aprende de `machines.update`/`agents.update`, y `contentKey` sólo deriva la clave si el `pubkey` de esa máquina reproduce **la huella fijada por el QR**: una clave sustituida no puede leer ni escribir.
 - **Contenido entrante descifrado en un solo punto**: `ContentCodec` en `:protocol` es un gancho sin claves; `Envelope.parse` lo aplica y `E2eContent` abre `prompt.open` (título, mensaje, etiquetas y preguntas), `prompt.settled`, `agent.event` y los previews de `agent.snapshot`, con el AAD (`tipo`, `id`) que fija el contrato. Lo que no se puede autenticar se deja tal cual: nunca se muestra texto inventado.
 - **Contenido saliente sellado**: `user.message.text` pasa a `TextOrSealed` (cadena en claro o `{s,k,n,c}`, exactamente lo que define el contrato) y `ChatDeliveryPolicy` recibe un gancho de sellado, así que el chat y la respuesta desde la notificación salen cifrados cuando el par tiene claves. Un cliente v1 sigue leyendo una cadena.
@@ -14,6 +15,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and adhe
 - **Emparejamiento con QR v2 y pinning del endpoint**: la app lee `rp://pair?u=&c=[&k=relay|direct][&f=<huella>][&n=<nombre>]`. Un QR v1 sigue funcionando y se lee como relay; un `k=direct` **exige** `f` (22 caracteres base64url) y, si falta o no cuadra, el emparejamiento se rechaza en vez de degradar a claro. `Session` gana `endpointKind` y `fingerprint`, persistidos en los almacenes seguros de Android e iOS (una sesión escrita antes de v2 se lee como relay sin huella).
 - **`Sha256` y `EndpointIdentity` en `:data-core`**: SHA-256 en Kotlin puro (misma regla que `Aes256Gcm`: sin criptografía nativa propia en commonMain) y la huella `keyId` = 22 caracteres de base64url(SHA-256(SPKI DER)), verificada contra el mismo vector que la máquina y el relay.
 - **Un solo parser de QR** (`PairingQrParser` en `:data-core`) para Android, iOS y deep links, en lugar de dos implementaciones divergentes.
+
+### Delivered by other contributors on `main` (merged before this tag)
+
+- **Voz manos libres**: control de velocidad del TTS y cuenta atrás opcional de 2 s para enviar la transcripción, con el envío pendiente limpiado cuando el guardián de auto-envío salta a mitad de cuenta.
+- **Terminal**: sondeo por `ETag` sin cambios y ventana biométrica de 60 s con alcance.
+- **Agentes y protocolo**: limpieza opcional del worktree de git al cerrar un agente.
+- **WebSocket**: se evitan sockets de primer plano duplicados al volver la red durante el arranque, con su prueba de concurrencia.
+
+### Known limits in this release
+
+- **`enc1` no se promete completo.** El sellado saliente exige ya una decisión explícita (el compilador no deja construir el envío sin ella) y el stub de iOS desapareció, pero `E2eContent.sealForAgent` todavía confunde "el par nunca anunció `enc1`" con "lo anunció y falta la clave o cambió la huella": en ese segundo estado el texto puede salir en claro. Es el bloqueante de la unidad G4, anotado en `odd/tasks/pending-handoff.md`.
+- **iOS no está verificado en ejecución**, sólo compilado; el flujo real por `ios.yml` no se ha probado con este tag.
+- **La suite de pruebas de Android tiene un fallo intermitente conocido y sin causa**: `OnboardingParityTest.OB-5` falla aproximadamente 1 de cada 3 corridas con un bloqueo de 60 s dentro de DataStore, y la tasa depende del orden de ejecución. Esta etiqueta se verificó con dos corridas completas (556 pruebas, 0 fallos) más dos corridas de módulos, no con una sola.
 
 ## [0.10.1] - 2026-12-02
 

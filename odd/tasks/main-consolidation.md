@@ -141,8 +141,16 @@ S17 **The production checklist is a set of checks, not aspirations.** Each line 
   count unseal failures, and prove each corrected key with a sealed body.
 - T21 — C3 of Finding E2E-1: monotone directory retention, `advertisedCaps()` on last-known-good,
   re-announcement on the empty→usable transition (once per connection), HTTP-first directory feed.
-- T22 — C2 of Finding E2E-1: sealing lambda required on `ChatDeliveryPolicy`, iOS `sealText`, and
-  wire assertions (WS, HTTP fallback, outbox replay) on the absence of plaintext.
+- T22 **LANDED — C2 of Finding E2E-1:** `ChatDeliveryPolicy.sealText` is a required constructor
+  parameter (no default, not nullable, no in-policy degrade); both composition roots pass the same
+  `E2eContentHub.current()?.sealForAgent(agentId, text, "user.message", clientMsgId) ?: TextOrSealed.Clear(text)`
+  expression (Android `ChatRepository.kt:398`, shared-ui/iOS `SharedAppController.kt:509`); and one wire
+  test per path (WS, HTTP fallback, outbox replay) asserts the transport receives the sealed variant
+  with the plain string absent from the serialized bytes. Proof: the compiler refuses a construction
+  without the lambda (`No value passed for parameter 'sealText'`) and `:relay-client:jvmTest` 112,
+  `:shared-ui:jvmTest` 190, `:data-core:jvmTest` 92 and `:app:testDirectDebugUnitTest` 556 tests are
+  green with 0 failures. **What C2 does not do:** it does not stop iOS from sending clear text in the
+  promised-but-unsealable state — that is G4 below, and G4 blocks the tag.
 
 ## Dispositions
 
@@ -231,7 +239,8 @@ Dirty `iosApp/iosApp.xcodeproj/project.pbxproj` before the rebase, exact minimal
   and the delegated task disagree, the task does not win by fiat; the scope line is corrected first and
   the task is re-issued unchanged.
 
-- T27 OPEN — **the next session's FIRST unit, ahead of any feature work.** A suite that passes and
+- T27 OPEN — measured 2026-12-03, **not reproduced** (see the measurement block below). **The next
+  session's FIRST unit, ahead of any feature work.** A suite that passes and
   then refuses to exit. Observed on this tree: `:app:testDirectDebugUnitTest` recorded all 556 tests,
   `OnboardingParityTest` 6/6, no `<failure>` element in any XML — and the worker JVM never terminated,
   so Gradle killed the task at its configured 30m timeout (`OnboardingParityTest` local run, 31m28s).
@@ -241,6 +250,65 @@ Dirty `iosApp/iosApp.xcodeproj/project.pbxproj` before the rebase, exact minimal
   `Dispatchers.IO` scope (non-daemon threads) are never closed, so the tests finish and the JVM does
   not. The first act is a measurement — thread dump at the end of the run, or a single-test run that
   exits — not a fix.
+  **Measurement, 2026-12-03, branch `fix/t27-jvm-hang` @ `857108a`** (the same code the observation
+  came from: `origin/main` already contains every commit of `feat/onboarding-production`). JDK
+  Temurin 21.0.13, macOS 26.7.3, Gradle 9.8.2, `--rerun` on every run, one run at a time, each
+  wrapped in a sampler that dumps `jstack` for every JVM as soon as the XML test count stops moving
+  while the Gradle process is still alive:
+  - M1 `:app:testDirectDebugUnitTest --tests '*OnboardingParityTest*'` — 6 tests, 0 failures, 13.296 s
+    of test time, `BUILD SUCCESSFUL in 49s`, process exited, rc 0.
+  - M2 `:app:testDirectDebugUnitTest` — 100 suites, 556 tests, 0 failures, 0 errors, 2 skipped,
+    `BUILD SUCCESSFUL in 8m 15s` (501 s wall), process exited, rc 0.
+  - M3, the probe's own smoke run (`:app:testDirectDebugUnitTest --rerun --tests
+    '*OnboardingParityTest*'`), did **not** hang either and **failed**: `OB-5 permissions screen exposes
+    notification and battery state and Continue persists completion` blocked **60.815 s** inside
+    `androidx.datastore.core`'s flow collection, the test's own 60 s `withTimeout` fired, and the JVM
+    exited on its own. Two of five class runs today hit that block; the other three took 13.296 s,
+    11.566 s and 11.177 s. The same test failed again on the immediate re-run (70.914 s), then passed
+    twice.
+  No run hung, so no thread dump exists and the DataStore / `Dispatchers.IO` hypothesis is **untested as
+  a hang — neither confirmed nor refuted** by M1 or M2. M3 is the first empirical support for the
+  mechanism T27 named: a DataStore collector can stay silent for 60 s on this tree, roughly two runs in
+  five, and the guard added in L35 is what turns that silence into a named failure instead of a lost
+  half hour. Whether that block and the 30-minute non-exit share one cause is **unproven**; what is
+  proven is that the silent collector exists and that it costs 60 s each time it appears. What this does establish: the hang
+  is not deterministic on this tree, with this JDK and this load, and the earlier 31m28s observation
+  was not a property of the code alone. Two green runs are not proof of absence.
+  **T27b, 2026-12-03 — the write completes and the subscriber still misses it.** Three things were
+  measured, and three candidate causes died:
+  - *Divergent caches across two DataStore instances on one file (the last proposed cause): refuted,
+    by construction and by instrumentation.* `PairViewModel(sessionRepo, settings)` is built with the
+    harness's own `SettingsRepository`; the harness creates exactly one
+    `PreferenceDataStoreFactory.create` over one temp file; and a temporary trace printed
+    `System.identityHashCode` of the store on every subscription and every write — **the reading and
+    the writing store are the same object in every run** (0 of 6 runs crossed instances).
+  - *A write that never lands: refuted.* In failing runs the trace reads, in order,
+    `launch-scheduled -> launch-body -> edit-enter store=X -> read-subscribe store=X -> edit-exit
+    store=X -> write-returned -> job-complete cause=null`. The edit finished normally on the same
+    instance the reader had already subscribed to.
+  - *A late subscriber losing the emission: refuted as a fix.* A pre-subscription barrier (collect,
+    await the first emission, then click) was proposed with a claim of 5/5 green; an independent
+    five-run gate on that diff produced **2 failures** (122 s and 105 s) and 3 passes.
+  What is left is narrower and less comfortable: a collector subscribed to `store.data` on instance X,
+  with the write on X completing after that subscription, never observes the new value for 60 s, and
+  no thread is ever inside DataStore. Measured rates today: instrumented and isolated, `OB-5` fails
+  **6 of 6**; uninstrumented and isolated, **2 of 3** (92 s, 70 s, then one 10 s pass); at class level
+  about 1 run in 3; and the whole suite (556 tests) passed twice. The rate depends on run context, so
+  the honest word is *order-sensitive*, not *random*.
+  **T27b stays OPEN as a capture task, and its next step is the library's source, not another timing
+  probe:** read `DataStoreImpl.data`, `readAndInit` and `inMemoryCache` in the resolved DataStore
+  version and show where a write that completed can leave a StateFlow collector without an emission.
+  Until that is answered no fix is written, and `withTimeout(60_000)` stays exactly as it is.
+
+  **The detector is an artefact now, not scratch:** `scripts/test-hang-probe.sh <gradle task> [args]`
+  runs the module, watches only the result files it wrote after its own start (a stamp file plus
+  `find -newer`, so a previous run's 556 XMLs cannot fake a frozen count), dumps `jps` + `jstack` for
+  every JVM the moment the count freezes while Gradle is still alive, and exits `3` naming the artefact
+  directory. It is a detector: it raises no timeout, hides no hang, and is deliberately **not** in CI.
+  `--self-check` proves the detector itself with a fake Gradle that writes its XML and never exits.
+  **Next step is capture, not fix:** when it recurs, run the probe and read the `jstack` it leaves in
+  `build/hang-probe/`; that artifact names the blocked thread, and only then does a fix get written. Do not
+  remove the load-bearing guard in L35 while waiting.
 - L35 The 60s ceiling in `OnboardingParityTest` is a DIAGNOSTIC, not a fix: it fails fast and names the
   store. `556f143` removed it on sound reasoning and was a net loss, reverted in `b18a176`. The lesson
   recorded with the revert: a guard that looks like a workaround can be load-bearing for a problem
@@ -324,6 +392,81 @@ Dirty `iosApp/iosApp.xcodeproj/project.pbxproj` before the rebase, exact minimal
   Note also the count difference: 494 Android tests on their tree versus 552 on the merged line —
   explainable or not, it should be explained rather than noticed later.
 
+- L40 T27 measured, **not reproduced** (branch `fix/t27-jvm-hang` @ `857108a`, JDK 21.0.13, Gradle
+  9.8.2, `--rerun`, sampler armed): M1 single class 6/6 in 13.296 s, `BUILD SUCCESSFUL in 49s`, rc 0;
+  M2 full suite 100 suites / 556 tests / 0 failures / 0 errors / 2 skipped, `BUILD SUCCESSFUL in
+  8m 15s`, rc 0. Both processes exited on their own; no `jstack` was needed because nothing hung.
+  Recorded as evidence of absence of a *deterministic* hang, nothing more: the DataStore /
+  `Dispatchers.IO` hypothesis never got exercised, so it is untested rather than disproven, and T27
+  stays open as a capture task. No source was changed by this unit.
+- L41 Relay contract facts, verified in relay source by the relay agent and recorded here before C2
+  leans on them (no app code touched). (a) `caps` is read **only** on `app.hello`:
+  `Rp-relay/src/ws/appGateway.ts:133` sets `this.conn.enc1 = (d.caps ?? []).includes("enc1")`, kept in
+  connection memory at `src/ws/conn.ts:49` and never persisted; `AgentHello` does not declare it
+  (`packages/protocol/src/agent.ts:20`). T18 already targets `AppHello`
+  (`packages/protocol/src/app.ts:86,91`; validator `Capability = "enc1" | string(1..32)`, `Caps`
+  `maxItems 16` at `packages/protocol/src/e2e.ts:33-35`), so T18 needs no correction. (b) With
+  `sealedFor` declared, only the targeted device's connection **with** `enc1` receives the sealed body;
+  every other connection receives `title: agentLabel ?? ""`, `message: null`, `options: []`,
+  `questions: null`, `redacted: true` (`src/domain/prompts.ts:239-241`) — an empty shape, not silence.
+  Sealed without `sealedFor`: nobody can open it and everyone gets that shape. Push ignores `caps`; the
+  sealed body travels per device in `payload.push` (`src/push/dispatcher.ts:455-464`). That is the wire
+  contract T22/C2 must assert on. (c) Pinning: relay `git diff v0.10.0..main` is one file and one line,
+  its ODD doc; `packages/protocol/fixtures` (146 files) is byte-identical between tag and `main`, so
+  what must be pinned is the immutable tag `v0.10.0` (`d1bb912`), not `main`. Path correction:
+  `protocol/src/test/resources/fixtures/relay` and `scripts/sync-fixtures.sh` live in Rp-app and copy
+  from relay's `packages/protocol/fixtures/`. **Open risk, not fixed here:** the `protocol` job in
+  `.github/workflows/ci.yml` clones relay `main`, so the contract gate is not immutable — a push to
+  relay `main` changes the reference without anyone deciding it. Pinning the tag is its own unit.
+
+- L42 T27's detector is promoted from scratch to the repository: `scripts/test-hang-probe.sh`, with
+  `--self-check` inside the script and the invariants stated in the script, in `AGENTS.md` and here —
+  detector only, no timeout raised, no hang masked, never a CI gate. `--self-check` passes (a fake
+  Gradle writes its XML and never exits; the probe dumps `jstack` and exits 3). The real smoke run
+  against `:app:testDirectDebugUnitTest --rerun --tests '*OnboardingParityTest*'` reported
+  `EXITED rc=1` and no false positive — the stamp file is what removes that risk, because the previous
+  run had left 556 XMLs behind and a naive counter would have declared a hang 45 s into compilation.
+  The `rc=1` was real and is recorded in T27's M3: `OB-5` blocked 60.815 s in DataStore's flow collection,
+  the test's 60 s guard fired, and the JVM exited — twice in five class runs today. So the detector's
+  first real outing distinguished a failing-but-exiting run from a hang, which is the distinction T27
+  exists to make.
+- L43 T27b, the narrowed facts (temporary instrumentation, reverted; only this document changed).
+  (a) The reading and the writing DataStore are the same object over the same temp file in every run
+  (`System.identityHashCode` traced on subscribe and on edit; 0 of 6 runs crossed instances), so the
+  divergent-cache hypothesis is dead. (b) The write completes: `edit-exit`, `write-returned` and a
+  normal `job-complete` all appear in failing runs, so "the write never landed" is dead. (c) A
+  pre-subscription barrier did not fix it: an independent five-run gate gave 2 failures (122 s, 105 s).
+  (d) Rates: instrumented isolated `OB-5` 6/6 red; uninstrumented isolated 2/3 red (92 s, 70 s, 10 s);
+  class level about 1 in 3; the full suite green twice (556 tests, 0 failures, 0 errors, 2 skipped).
+  (e) Isolation recipe for the next session: `./gradlew --console=plain :app:testDirectDebugUnitTest
+  --rerun --tests 'dev.j3pf.rp.ui.onboarding.OnboardingParityTest.OB-5*'` turns the class-level 1-in-3
+  into 2-of-3 (and 6-of-6 with instrumentation), which is how this was measured.
+  Nothing speculative was committed; the only change is this entry and the T27b block above.
+
+- L44 C2 landed as a compile-time guarantee plus a wire proof, with its limit stated instead of implied.
+  RED first: the three new wire tests failed on the old policy — `22 tests completed, 3 failed`, rc 1 in
+  3 s (`websocketWireSealsUserText`, `httpFallbackWireSealsUserText`,
+  `outboxReplayWirePreservesSealedUserText`) — and rule 1's RED is the compiler: deleting one argument
+  produced `e: ...ChatDeliveryPolicyTest.kt:240:17 No value passed for parameter 'sealText'`, compile
+  rc 1. Green: relay-client 112 tests (15 suites), shared-ui 190 (29), data-core 92 (19), app 556 (100
+  suites, 2 skipped), 0 failures and 0 errors everywhere. The app suite ran **once**, 8 m 18 s, and the
+  known OB-5 flake did not appear, so this unit has one clean app run and not two. The sealing lambda
+  kept its three-argument shape: the worker drafted a fourth `purpose` parameter and it was reverted,
+  because a policy that hardcodes "user.message" for every caller is indirection with no behaviour
+  behind it. iOS: `SharedAppController` now passes the expression Android passes, over `E2eContentHub`
+  from data-core commonMain, so the stub is gone and the module compiles only with a sealing lambda.
+  **Not** proven: iOS runtime behaviour, because no iOS test runs here, and the sealed branch needs a
+  populated hub that the shared module cannot install (`E2eContentHub.installForTest` is data-core
+  internal). No differential check was needed: the only shared signature touched is the policy
+  constructor, and its call sites are the two roots and the three test files named above.
+- G4 — **tag blocker, its own unit, approved by the owner after C2.** `E2eContent.sealForAgent` collapses
+  two different states into the same `TextOrSealed.Clear(plain)`: "the machine never announced `enc1`"
+  (where clear text is honest and the UI must not claim E2E) and "the machine announced `enc1` but we
+  have no key for it, or the pinned fingerprint changed" (where clear text is a confidentiality breach
+  with no signal). The unit must separate those two states, fail closed in the second with a visible,
+  truthful error and a re-pair path — "no key for this device, pair again" is not "the key changed" —
+  and assert on the wire that no plaintext leaves in that state on any of the three paths.
+
 ## Native review of the integration slice (gate verdict: one blocker, disproven)
 
 DUE, not self-initiated: `assess` returned `reviewDue: true` with `reviewDueReason: high_risk`, native `risk: high`, and the escalated Task Size item 2 (security) applied. So this one counts as a gate verdict, and its outcome is **one blocker, disproven**.
@@ -341,7 +484,7 @@ DUE, not self-initiated: `assess` returned `reviewDue: true` with `reviewDueReas
 ### Pre-existing reds found while verifying (both approved as separate units)
 - `AndroidPlatformInfoTest.reportsDirectFlavorBuildConfigValues` asserted `"direct"` as a literal, is byte-identical to `origin/main` (`git diff --stat origin/main -- <file>` → empty), so `./gradlew test` was un-greenable on main: the `fcm` test task always failed. Fixed on main as commit `d673cef` by asserting `BuildConfig.FLAVOR`, the flavour the task was compiled for; not a skip, because a skip hides the next breakage in the file.
 - `:shared-ui:ktlintCheck`: **30 violations, all in `SharedAppControllerHardeningTest.kt`, none on the lines this consolidation changed** (its own edits are lines 265-268 and 387-391; the violations sit on 3, 113, 114, 142, 143, 193). Correction to my own first claim ("all 30 in the test file"): `ktlintFormat` also re-sorted two import lines in `SharedAppController.kt`, so the hygiene commit `4986b87` touches that one production file too — imports only, no statement changed. Correction to the earlier premise: the 8 violations named for `AgentCard.kt`/`AgentsContent.kt`/`ChatTopBar.kt`/`StatusChip.kt` are **gone from main** (`grep` count 0). Hygiene unit lands on main as its own commit before the tag.
-- `OnboardingParityTest :: OB-5` is **intermittent, not green**: `TimeoutCancellationException: Timed out waiting for 60000 ms` inside `DataStoreSettingsStore.first()` in one full run, passing inside the next full run and alone in 18 s. Hypothesis: three concurrent heavy builds on this host. The timeout was not raised and the test was not skipped.
+- `OnboardingParityTest :: OB-5` is **intermittent, not green**: `TimeoutCancellationException: Timed out waiting for 60000 ms` inside `DataStoreSettingsStore.first()` in one full run, passing inside the next full run and alone in 18 s. Historical hypothesis: three concurrent heavy builds on this host (unconfirmed; T27b does not establish this cause). The timeout was not raised and the test was not skipped.
 
 ## Direct-mode contract gaps found after landing (not yet fixed)
 

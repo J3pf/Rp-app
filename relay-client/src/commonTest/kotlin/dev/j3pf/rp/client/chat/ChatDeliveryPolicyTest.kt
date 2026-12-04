@@ -13,6 +13,7 @@ import dev.j3pf.rp.protocol.Delivery
 import dev.j3pf.rp.protocol.DeliveryMethod
 import dev.j3pf.rp.protocol.Envelope
 import dev.j3pf.rp.protocol.ErrorCodes
+import dev.j3pf.rp.protocol.RpJson
 import dev.j3pf.rp.protocol.TextOrSealed
 import dev.j3pf.rp.protocol.UserMessage
 import dev.j3pf.rp.protocol.UserMessageAck
@@ -27,6 +28,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
@@ -109,6 +111,126 @@ class ChatDeliveryPolicyTest {
     }
 
     @Test
+    fun websocketWireSealsUserText() =
+        runTest {
+            val platform = TestChatPlatform()
+            val state = MutableStateFlow(ChatState())
+            val plaintext = "ws plaintext marker"
+            var wire: String? = null
+            val policy =
+                ChatDeliveryPolicy(
+                    scope = this,
+                    platform = platform,
+                    isWsConnected = { true },
+                    requestWs = { env ->
+                        wire = env.encode()
+                        val ack = UserMessageAck(clientMsgId = "msg-1", disposition = "accepted")
+                        WsReply.Ok(Envelope.of("ack", ack, re = env.id))
+                    },
+                    httpSendMessage = { ApiResult.Ok(JsonObject(emptyMap())) },
+                    newId = { "msg-1" },
+                    now = { 1000L },
+                    sealText = { _, _, _ -> dev.j3pf.rp.protocol.TextOrSealed.Sealed("key-1", "nonce-1", "ciphertext-1") },
+                )
+
+            val result =
+                policy.send(
+                    agentId = "agent-1",
+                    getState = { state.value },
+                    updateState = { transform -> state.update(transform) },
+                    text = plaintext,
+                )
+
+            assertTrue(result is SendResult.Delivered)
+            assertSealedWireContainsNoPlaintext(wire.orEmpty(), "WebSocket", plaintext)
+        }
+
+    @Test
+    fun httpFallbackWireSealsUserText() =
+        runTest {
+            val platform = TestChatPlatform()
+            val state = MutableStateFlow(ChatState())
+            val plaintext = "http plaintext marker"
+            var wire: String? = null
+            val policy =
+                ChatDeliveryPolicy(
+                    scope = this,
+                    platform = platform,
+                    isWsConnected = { false },
+                    requestWs = { WsReply.NotConnected },
+                    httpSendMessage = { msg ->
+                        wire = RpJson.encodeToString(UserMessage.serializer(), msg)
+                        ApiResult.Ok(JsonObject(emptyMap()))
+                    },
+                    newId = { "msg-1" },
+                    now = { 1000L },
+                    sealText = { _, _, _ -> dev.j3pf.rp.protocol.TextOrSealed.Sealed("key-1", "nonce-1", "ciphertext-1") },
+                )
+
+            val result =
+                policy.send(
+                    agentId = "agent-1",
+                    getState = { state.value },
+                    updateState = { transform -> state.update(transform) },
+                    text = plaintext,
+                )
+
+            assertTrue(result is SendResult.Delivered)
+            assertSealedWireContainsNoPlaintext(wire.orEmpty(), "HTTP fallback", plaintext)
+        }
+
+    @Test
+    fun outboxReplayWirePreservesSealedUserText() =
+        runTest {
+            val platform = TestChatPlatform()
+            val state = MutableStateFlow(ChatState())
+            val plaintext = "outbox plaintext marker"
+            val wires = mutableListOf<String>()
+            var attempts = 0
+            val policy =
+                ChatDeliveryPolicy(
+                    scope = this,
+                    platform = platform,
+                    isWsConnected = { false },
+                    requestWs = { WsReply.NotConnected },
+                    httpSendMessage = { msg ->
+                        wires += RpJson.encodeToString(UserMessage.serializer(), msg)
+                        attempts += 1
+                        if (attempts == 1) ApiResult.Network(IllegalStateException("offline")) else ApiResult.Ok(JsonObject(emptyMap()))
+                    },
+                    newId = { "msg-1" },
+                    now = { 1000L },
+                    sealText = { _, _, _ -> dev.j3pf.rp.protocol.TextOrSealed.Sealed("key-1", "nonce-1", "ciphertext-1") },
+                )
+
+            val result =
+                policy.send(
+                    agentId = "agent-1",
+                    getState = { state.value },
+                    updateState = { transform -> state.update(transform) },
+                    text = plaintext,
+                )
+
+            assertEquals(SendResult.Queued, result)
+            assertTrue(policy.flushOutbox())
+            assertEquals(2, wires.size)
+            assertEquals(wires.first(), wires.last())
+            assertSealedWireContainsNoPlaintext(wires.last(), "Outbox replay", plaintext)
+            assertTrue(platform.outbox.isEmpty())
+        }
+
+    private fun assertSealedWireContainsNoPlaintext(
+        wire: String,
+        route: String,
+        plaintext: String,
+    ) {
+        assertTrue(
+            wire.contains("\"s\":1") && wire.contains("\"c\":\"ciphertext-1\"") && !wire.contains(plaintext),
+            "$route wire must contain sealed ciphertext and omit plaintext; wire=$wire",
+        )
+    }
+
+    @Test
     fun failsSendIfNoActiveSession() =
         runTest {
             val platform = TestChatPlatform(session = null)
@@ -123,6 +245,7 @@ class ChatDeliveryPolicyTest {
                     httpSendMessage = { ApiResult.Ok(JsonObject(emptyMap())) },
                     newId = { "msg-1" },
                     now = { 1000L },
+                    sealText = { _, text, _ -> dev.j3pf.rp.protocol.TextOrSealed.Clear(text) },
                 )
 
             val result =
@@ -155,6 +278,7 @@ class ChatDeliveryPolicyTest {
                     httpSendMessage = { ApiResult.Ok(JsonObject(emptyMap())) },
                     newId = { "msg-1" },
                     now = { 1000L },
+                    sealText = { _, text, _ -> dev.j3pf.rp.protocol.TextOrSealed.Clear(text) },
                 )
 
             val result =
@@ -187,6 +311,7 @@ class ChatDeliveryPolicyTest {
                     httpSendMessage = { ApiResult.Ok(JsonObject(emptyMap())) },
                     newId = { "msg-1" },
                     now = { 1000L },
+                    sealText = { _, text, _ -> dev.j3pf.rp.protocol.TextOrSealed.Clear(text) },
                 )
 
             val result =
@@ -217,6 +342,7 @@ class ChatDeliveryPolicyTest {
                     httpSendMessage = { ApiResult.Ok(JsonObject(emptyMap())) },
                     newId = { "msg-1" },
                     now = { 1000L },
+                    sealText = { _, text, _ -> dev.j3pf.rp.protocol.TextOrSealed.Clear(text) },
                 )
 
             val result =
@@ -252,6 +378,7 @@ class ChatDeliveryPolicyTest {
                     httpSendMessage = { ApiResult.Ok(JsonObject(emptyMap())) },
                     newId = { "msg-1" },
                     now = { 1000L },
+                    sealText = { _, text, _ -> dev.j3pf.rp.protocol.TextOrSealed.Clear(text) },
                 )
 
             val result =
@@ -286,6 +413,7 @@ class ChatDeliveryPolicyTest {
                     },
                     newId = { "msg-1" },
                     now = { 1000L },
+                    sealText = { _, text, _ -> dev.j3pf.rp.protocol.TextOrSealed.Clear(text) },
                 )
 
             val result =
@@ -316,6 +444,7 @@ class ChatDeliveryPolicyTest {
                     httpSendMessage = { ApiResult.Http(404, "not found") },
                     newId = { "msg-1" },
                     now = { 1000L },
+                    sealText = { _, text, _ -> dev.j3pf.rp.protocol.TextOrSealed.Clear(text) },
                 )
 
             val result =
@@ -346,6 +475,7 @@ class ChatDeliveryPolicyTest {
                     httpSendMessage = { ApiResult.Http(500, "server error") },
                     newId = { "msg-1" },
                     now = { 1000L },
+                    sealText = { _, text, _ -> dev.j3pf.rp.protocol.TextOrSealed.Clear(text) },
                 )
 
             val result =
@@ -382,6 +512,7 @@ class ChatDeliveryPolicyTest {
                     httpSendMessage = { ApiResult.Ok(JsonObject(emptyMap())) },
                     newId = { "original-id" },
                     now = { 1000L },
+                    sealText = { _, text, _ -> dev.j3pf.rp.protocol.TextOrSealed.Clear(text) },
                 )
 
             // Seed outbox
@@ -424,6 +555,7 @@ class ChatDeliveryPolicyTest {
                     },
                     newId = { "id" },
                     now = { 1000L },
+                    sealText = { _, text, _ -> dev.j3pf.rp.protocol.TextOrSealed.Clear(text) },
                 )
 
             val allDone = policy.flushOutbox("relay-1")
@@ -460,6 +592,7 @@ class ChatDeliveryPolicyTest {
                     httpSendMessage = { ApiResult.Ok(JsonObject(emptyMap())) },
                     newId = { "retry-att-id" },
                     now = { 1000L },
+                    sealText = { _, text, _ -> dev.j3pf.rp.protocol.TextOrSealed.Clear(text) },
                 )
 
             val att = AttachmentRef(blobId = "b-1", name = "photo.png", mime = "image/png", size = 1234L)
@@ -511,6 +644,7 @@ class ChatDeliveryPolicyTest {
                     httpSendMessage = { ApiResult.Ok(JsonObject(emptyMap())) },
                     newId = { "msg-http-ok" },
                     now = { fakeNow },
+                    sealText = { _, text, _ -> dev.j3pf.rp.protocol.TextOrSealed.Clear(text) },
                 )
 
             val result =
@@ -555,6 +689,7 @@ class ChatDeliveryPolicyTest {
                     httpSendMessage = { ApiResult.Ok(JsonObject(emptyMap())) },
                     newId = { "msg-ws-null-ack" },
                     now = { fakeNow },
+                    sealText = { _, text, _ -> dev.j3pf.rp.protocol.TextOrSealed.Clear(text) },
                 )
 
             val result =
@@ -595,6 +730,7 @@ class ChatDeliveryPolicyTest {
                     httpSendMessage = { ApiResult.Network(RuntimeException("offline")) },
                     newId = { "msg-queued-1" },
                     now = { 1_000L },
+                    sealText = { _, text, _ -> dev.j3pf.rp.protocol.TextOrSealed.Clear(text) },
                 )
 
             val firstRes =
@@ -670,6 +806,7 @@ class ChatDeliveryPolicyTest {
                     httpSendMessage = { ApiResult.Http(500, "temporary") },
                     newId = { "unused" },
                     now = { fakeNow },
+                    sealText = { _, text, _ -> dev.j3pf.rp.protocol.TextOrSealed.Clear(text) },
                 )
 
             fakeNow = 50_000L
@@ -725,6 +862,7 @@ class ChatDeliveryPolicyTest {
                     },
                     newId = { "msg-http-rej" },
                     now = { 1_000L },
+                    sealText = { _, text, _ -> dev.j3pf.rp.protocol.TextOrSealed.Clear(text) },
                 )
 
             val result =
@@ -768,6 +906,7 @@ class ChatDeliveryPolicyTest {
                     },
                     newId = { "msg-http-ack" },
                     now = { 1_000L },
+                    sealText = { _, text, _ -> dev.j3pf.rp.protocol.TextOrSealed.Clear(text) },
                 )
 
             val result =
@@ -805,6 +944,7 @@ class ChatDeliveryPolicyTest {
                     },
                     newId = { "msg-cancelled" },
                     now = { 1_000L },
+                    sealText = { _, text, _ -> dev.j3pf.rp.protocol.TextOrSealed.Clear(text) },
                 )
 
             var caughtCancellation = false
@@ -849,6 +989,7 @@ class ChatDeliveryPolicyTest {
                     httpSendMessage = { ApiResult.Http(500, "permanent server blowup") },
                     newId = { "id" },
                     now = { 1_000L },
+                    sealText = { _, text, _ -> dev.j3pf.rp.protocol.TextOrSealed.Clear(text) },
                     bumpOutboxAttempt = {
                         bumpCalls++
                         bumpCalls
