@@ -35,7 +35,7 @@ Ambas versiones están publicadas y fijadas por etiqueta. Este archivo no lleva 
 ## Limits of this release, stated plainly
 
 - **`enc1` is not a complete promise.** Sealing now cannot be omitted by accident — the delivery policy refuses to compile without an explicit sealing lambda, and the iOS composition no longer ships a clear-text stub — but `E2eContent.sealForAgent` still conflates "the peer never advertised `enc1`" with "it advertised it and the key is missing or the pinned fingerprint changed". In that second state the text can still leave in clear. This is the open G4 unit and it is recorded as a blocker for the next tag.
-- **iOS is compiled, not verified in runtime.** The iOS flow has not been exercised through the real `ios.yml` workflow with this tag, so "it builds" is the whole claim.
+- **iOS builds, installs and launches; the flow itself has not been walked on a device.** `ios.yml` passed in full against the tagged sha `187cea4` (43 m 47 s: compile, install, launch, screenshot uploaded), so the gate *was* exercised. What remains unproven is the part a CI job cannot prove: the onboarding flow has not been walked by hand on an iPhone, and sealing on a real device has not been verified in runtime. A green CI run is not that, and this release does not claim it.
 - **The Android test suite has a known, unexplained flake.** `OnboardingParityTest.OB-5` fails roughly one run in three with a 60 s block inside DataStore, and the rate depends on execution order. This release was gated with two full app-suite runs (556 tests, 0 failures each) plus two module runs; it was not gated by a single lucky green.
 
 ## Install / upgrade

@@ -116,13 +116,19 @@ Rate is context-dependent, not random: isolated and instrumented `OB-5` fails 6/
   unreproduced. Do not invent a cause; measure on a loaded runner.
 - **T29/T30** — `ci.yml` has no ktlint task, so the lint standard is unenforced; five violations arrived with
   a foreign merge and were deliberately left alone.
-- **Contract gate is not immutable** — the `protocol` job of `ci.yml` clones relay **main**, not the tag.
-  Pin `v0.10.0` (`d1bb912`). Today `main` and the tag are equivalent for the contract (1 line of docs
-  differ) and the 146 fixtures are byte-identical, so pinning breaks nothing.
-- **`release.yml` hardcodes `body_path: docs/RELEASE_NOTES_v0.9.0.md`** — any newer tag would publish the
-  v0.9.0 notes. Fix it in the same unit that bumps the version.
+- **Contract gate is not immutable — fixed in `13fd059`.** The `protocol` job of `ci.yml` used to clone
+  relay **main**; it now clones the contract tag (`v0.11.0` by default, `RELAY_CONTRACT_TAG` overrides it)
+  and the synced fixtures were verified byte-identical against that tag (171 files, no diff). Nothing
+  pending here.
+- **`release.yml` published the wrong notes for any tag after v0.9.0 — fixed in `b831abf`.** It used to
+  hardcode `body_path: docs/RELEASE_NOTES_v0.9.0.md`; today the file is derived from the tag
+  (`docs/RELEASE_NOTES_${GITHUB_REF_NAME}.md`, lines 105-122) and the step fails if that file does not
+  exist, so a newer tag cannot silently publish older notes. Nothing pending here.
 - **Onboarding partials** — S12/T13 failure states and S13/T14 project selection not implemented; six
-  screenshot baselines not regenerated; iOS flow never proven through the real `ios.yml`.
+  screenshot baselines not regenerated. `ios.yml` **did** pass in full on the v0.11.0 tag
+  (`187cea4`, run 47380982019, 43 m 47 s: compile, install, launch, screenshot), so the gate is proven;
+  what is not proven is walking the onboarding flow by hand on an iPhone and sealing in runtime on a
+  device. Do not turn the CI green into more than it is.
 
 ## Release state
 
