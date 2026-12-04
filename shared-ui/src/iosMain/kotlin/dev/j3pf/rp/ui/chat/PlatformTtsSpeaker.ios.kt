@@ -11,6 +11,9 @@ import platform.AVFAudio.AVSpeechBoundary
 import platform.AVFAudio.AVSpeechSynthesizer
 import platform.AVFAudio.AVSpeechSynthesizerDelegateProtocol
 import platform.AVFAudio.AVSpeechUtterance
+import platform.AVFAudio.AVSpeechUtteranceDefaultSpeechRate
+import platform.AVFAudio.AVSpeechUtteranceMaximumSpeechRate
+import platform.AVFAudio.AVSpeechUtteranceMinimumSpeechRate
 import platform.darwin.NSObject
 
 private class IosPlatformTtsSpeaker : PlatformTtsSpeaker {
@@ -56,11 +59,14 @@ private class IosPlatformTtsSpeaker : PlatformTtsSpeaker {
 
     override fun speak(
         text: String,
+        rate: Float,
         onDone: (() -> Unit)?,
     ) {
         if (released || text.isBlank()) return
         stop()
         val utterance = AVSpeechUtterance(string = text)
+        val scaled = AVSpeechUtteranceDefaultSpeechRate * rate.coerceIn(0.75f, 1.75f)
+        utterance.rate = scaled.coerceIn(AVSpeechUtteranceMinimumSpeechRate, AVSpeechUtteranceMaximumSpeechRate)
         activeUtterance = utterance
         activeOnDone = onDone
         speakingState.value = true

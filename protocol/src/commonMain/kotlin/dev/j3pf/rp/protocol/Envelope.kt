@@ -110,6 +110,7 @@ object MsgType {
     const val HOST_TERM_SNAPSHOT = "host.term.snapshot"
     const val HOST_TERM_INPUT = "host.term.input"
     const val HOST_PREVIEW_OPEN = "host.preview.open"
+    const val HOST_WORKTREE_REMOVE = "host.worktree.remove"
     const val MESH_SUBSCRIBE = "mesh.subscribe"
     const val MESH_UNSUBSCRIBE = "mesh.unsubscribe"
 
@@ -138,6 +139,7 @@ object MsgType {
     const val HOST_TERM_SNAPSHOT_RESULT = "host.term.snapshot.result"
     const val HOST_TERM_INPUT_RESULT = "host.term.input.result"
     const val HOST_PREVIEW_OPENED = "host.preview.opened"
+    const val HOST_WORKTREE_REMOVE_RESULT = "host.worktree.remove.result"
     const val AGENT_ARCHIVED_LIST = "agent.archived.list"
     const val AGENT_CLOSED = "agent.closed"
     const val MESH_SNAPSHOT = "mesh.snapshot"

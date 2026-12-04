@@ -40,8 +40,8 @@ class ReconnectingSocketPolicy<Request, Socket>(
             if (running) return@withLock
             running = true
             attempt = 0
-            onStart()
             connectLoop(immediate = true)
+            onStart()
         }
 
     fun stop() =
@@ -92,20 +92,28 @@ class ReconnectingSocketPolicy<Request, Socket>(
 
     private fun connectLoop(immediate: Boolean) {
         job?.cancel()
+        val loopGen = ++generation
+        if (immediate) {
+            mutableState.value = ConnState.Connecting
+        }
         job =
             scope.launch {
                 if (!immediate) delay(lock.withLock { backoffMs() })
-                if (!lock.withLock { running }) return@launch
+                if (!lock.withLock { running && loopGen == generation }) return@launch
                 val request = requestProvider()
                 lock.withLock {
-                    if (!running) return@withLock
+                    if (!running || loopGen != generation) return@withLock
                     if (request == null) {
                         mutableState.value = ConnState.Disconnected
                         return@withLock
                     }
                     mutableState.value = ConnState.Connecting
-                    val gen = ++generation
-                    socket = driver.connect(request, Listener(gen))
+                    val prev = socket
+                    socket = null
+                    if (prev != null) {
+                        driver.cancel(prev)
+                    }
+                    socket = driver.connect(request, Listener(loopGen))
                 }
             }
     }

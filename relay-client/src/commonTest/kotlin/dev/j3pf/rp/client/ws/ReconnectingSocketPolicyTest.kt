@@ -225,4 +225,30 @@ class ReconnectingSocketPolicyTest {
             runCurrent()
             assertEquals(listOf("current session"), driver.requests)
         }
+
+    @Test
+    fun immediateAvailabilityCallbackDuringStartDoesNotOpenDuplicateSocket() =
+        runTest {
+            val driver = FakeSocketDriver()
+            lateinit var policy: ReconnectingSocketPolicy<String, Int>
+            policy =
+                ReconnectingSocketPolicy(
+                    scope = backgroundScope,
+                    driver = driver,
+                    requestProvider = { "request" },
+                    onSocketOpen = {},
+                    onSocketText = {},
+                    onStart = {
+                        // Simulates Android ConnectivityManager firing onAvailable() right on registration
+                        policy.retryNow(force = false)
+                    },
+                )
+            policy.start()
+            // Also simulate a non-forced retry arriving before the coroutine dispatches
+            policy.retryNow(force = false)
+            runCurrent()
+            assertEquals(1, driver.requests.size)
+            assertEquals(ConnState.Connecting, policy.state.value)
+            policy.stop()
+        }
 }

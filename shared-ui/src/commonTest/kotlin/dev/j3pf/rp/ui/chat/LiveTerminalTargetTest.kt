@@ -4,7 +4,9 @@ import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.HerdrInfo
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class LiveTerminalTargetTest {
     @Test
@@ -44,5 +46,28 @@ class LiveTerminalTargetTest {
                 spawnedByHost = false,
             )
         assertNull(resolveLiveTerminalTarget(localPi))
+    }
+
+    @Test
+    fun termUnlockWindowScopesToAgentAndPaneExpiresAndClears() {
+        var now = 1_000L
+        val window = TermUnlockWindow(ttlMs = 60_000L, nowMs = { now })
+
+        assertFalse(window.isUnlocked("a1", "pane-1"))
+        window.grant("a1", "pane-1")
+        assertTrue(window.isUnlocked("a1", "pane-1"))
+        assertFalse(window.isUnlocked("a1", "pane-2"))
+        assertFalse(window.isUnlocked("a2", "pane-1"))
+
+        now = 60_999L
+        assertTrue(window.isUnlocked("a1", "pane-1"))
+
+        now = 61_000L
+        assertFalse(window.isUnlocked("a1", "pane-1"))
+
+        window.grant("a1", "pane-1")
+        assertTrue(window.isUnlocked("a1", "pane-1"))
+        window.clear()
+        assertFalse(window.isUnlocked("a1", "pane-1"))
     }
 }

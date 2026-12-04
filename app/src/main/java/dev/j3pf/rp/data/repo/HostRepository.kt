@@ -33,6 +33,8 @@ import dev.j3pf.rp.protocol.HostTermInput
 import dev.j3pf.rp.protocol.HostTermInputResult
 import dev.j3pf.rp.protocol.HostTermSnapshot
 import dev.j3pf.rp.protocol.HostTermSnapshotResult
+import dev.j3pf.rp.protocol.HostWorktreeRemove
+import dev.j3pf.rp.protocol.HostWorktreeRemoveResult
 import dev.j3pf.rp.protocol.HostsUpdate
 import dev.j3pf.rp.protocol.MsgType
 import dev.j3pf.rp.protocol.Ulid
@@ -137,8 +139,9 @@ class HostRepository
             paneId: String,
             backend: String?,
             lines: Int,
+            ifNoneMatch: String?,
         ): HostResult<HostTermSnapshotResult> =
-            ask(MsgType.HOST_TERM_SNAPSHOT, HostTermSnapshot(machineId, paneId, backend, lines), timeoutMs = 8_000) {
+            ask(MsgType.HOST_TERM_SNAPSHOT, HostTermSnapshot(machineId, paneId, backend, lines, ifNoneMatch), timeoutMs = 8_000) {
                 it.body<HostTermSnapshotResult>()
             }
 
@@ -160,6 +163,15 @@ class HostRepository
         ): HostResult<HostPreviewOpened> =
             ask(MsgType.HOST_PREVIEW_OPEN, HostPreviewOpen(machineId, agentId, port), timeoutMs = 10_000) {
                 it.body<HostPreviewOpened>()
+            }
+
+        override suspend fun removeWorktree(
+            machineId: String,
+            path: String,
+            force: Boolean,
+        ): HostResult<HostWorktreeRemoveResult> =
+            ask(MsgType.HOST_WORKTREE_REMOVE, HostWorktreeRemove(machineId, path, force = force), timeoutMs = 15_000) {
+                it.body<HostWorktreeRemoveResult>()
             }
 
         fun currentRelayUrl(): String? = connection.currentRelayUrl()

@@ -34,6 +34,7 @@ import dev.j3pf.rp.protocol.HostFileEntry
 import dev.j3pf.rp.protocol.HostFileReadResult
 import dev.j3pf.rp.protocol.HostTermInputResult
 import dev.j3pf.rp.protocol.HostTermSnapshotResult
+import dev.j3pf.rp.protocol.isManagedWorktreePath
 import dev.j3pf.rp.protocol.resolvePreviewUrl
 import dev.j3pf.rp.protocol.HostGitDiffResult
 import dev.j3pf.rp.protocol.Prompt
@@ -161,7 +162,7 @@ class ChatViewModel
             java.util.concurrent.ConcurrentHashMap
                 .newKeySet<String>()
         private val extra = MutableStateFlow(ChatUiState(readOnly = route.readOnly))
-        private var forgetOnDone: ((CloseOutcome) -> Unit)? = null
+        private var forgetOnDone: ((CloseOutcome, String?) -> Unit)? = null
 
         private val otherActiveAgentsFlow: StateFlow<List<AgentSummary>> =
             agentsRepo.agents
@@ -352,6 +353,10 @@ class ChatViewModel
 
         /** Solicita confirmación antes de cerrar el agente o archivar su historial. */
         fun forget(onDone: (CloseOutcome) -> Unit) {
+            forgetWithNotice { outcome, _ -> onDone(outcome) }
+        }
+
+        fun forgetWithNotice(onDone: (CloseOutcome, String?) -> Unit) {
             forgetOnDone = onDone
             extra.update { it.copy(showForgetConfirmation = true) }
         }
@@ -361,12 +366,29 @@ class ChatViewModel
             extra.update { it.copy(showForgetConfirmation = false) }
         }
 
-        fun confirmForget() {
+        fun confirmForget(removeWorktree: Boolean = false) {
             if (!extra.value.showForgetConfirmation) return
+            val targetAgent = state.value.agent
             extra.update { it.copy(showForgetConfirmation = false) }
             viewModelScope.launch {
                 when (val outcome = agentsRepo.close(agentId)) {
-                    CloseOutcome.Closed, CloseOutcome.Archived -> forgetOnDone?.invoke(outcome)
+                    CloseOutcome.Closed, CloseOutcome.Archived -> {
+                        val wtNotice =
+                            if (removeWorktree && targetAgent != null && isManagedWorktreePath(targetAgent.cwd)) {
+                                when (val wt = hostRepo.removeWorktree(targetAgent.machineId, targetAgent.cwd.orEmpty(), force = false)) {
+                                    is HostResult.Ok ->
+                                        when {
+                                            wt.value.ok -> "Worktree eliminado"
+                                            wt.value.dirty -> "Worktree conservado: tiene cambios sin commitear"
+                                            else -> wt.value.error ?: "No se pudo eliminar el worktree"
+                                        }
+                                    is HostResult.Failed -> "Worktree conservado: ${wt.message}"
+                                }
+                            } else {
+                                null
+                            }
+                        forgetOnDone?.invoke(outcome, wtNotice)
+                    }
                     is CloseOutcome.Failed -> extra.update { it.copy(message = outcome.message) }
                 }
                 forgetOnDone = null
@@ -707,14 +729,21 @@ class ChatViewModel
             }
         }
 
+        private val termUnlock = TermUnlockWindow()
+
+        fun clearTermUnlock() {
+            termUnlock.clear()
+        }
+
         suspend fun termSnapshot(
             paneId: String,
             backend: String? = null,
             lines: Int = 120,
+            ifNoneMatch: String? = null,
         ): Result<HostTermSnapshotResult> {
             val agent = state.value.agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
             if (!agent.online || agent.redacted) return Result.failure(IllegalStateException("Terminal no disponible"))
-            return when (val r = hostRepo.termSnapshot(agent.machineId, paneId, backend, lines)) {
+            return when (val r = hostRepo.termSnapshot(agent.machineId, paneId, backend, lines, ifNoneMatch)) {
                 is HostResult.Ok -> Result.success(r.value)
                 is HostResult.Failed -> Result.failure(IllegalStateException(r.message))
             }
@@ -728,14 +757,16 @@ class ChatViewModel
         ): Result<HostTermInputResult> {
             val agent = state.value.agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
             if (!agent.online || agent.redacted) return Result.failure(IllegalStateException("Terminal no disponible"))
-            when (gate.authenticate("Enviar entrada de terminal", "Esta acción envía teclas o texto directo a la terminal")) {
-                dev.j3pf.rp.data.ports.BiometricAuthResult.OK -> {}
-                dev.j3pf.rp.data.ports.BiometricAuthResult.UNAVAILABLE ->
-                    return Result.failure(
-                        IllegalStateException("Configura un bloqueo de pantalla para enviar entrada de terminal"),
-                    )
-                dev.j3pf.rp.data.ports.BiometricAuthResult.FAILED ->
-                    return Result.failure(IllegalStateException("Desbloqueo cancelado"))
+            if (!termUnlock.isUnlocked(agent.agentId, paneId)) {
+                when (gate.authenticate("Enviar entrada de terminal", "Desbloqueo válido por 60 s para esta terminal")) {
+                    dev.j3pf.rp.data.ports.BiometricAuthResult.OK -> termUnlock.grant(agent.agentId, paneId)
+                    dev.j3pf.rp.data.ports.BiometricAuthResult.UNAVAILABLE ->
+                        return Result.failure(
+                            IllegalStateException("Configura un bloqueo de pantalla para enviar entrada de terminal"),
+                        )
+                    dev.j3pf.rp.data.ports.BiometricAuthResult.FAILED ->
+                        return Result.failure(IllegalStateException("Desbloqueo cancelado"))
+                }
             }
             return when (val r = hostRepo.termInput(agent.machineId, paneId, backend, text, keys)) {
                 is HostResult.Ok -> Result.success(r.value)
