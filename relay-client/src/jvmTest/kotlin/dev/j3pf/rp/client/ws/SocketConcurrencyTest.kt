@@ -6,6 +6,7 @@ import dev.j3pf.rp.protocol.Envelope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -88,6 +89,51 @@ class SocketConcurrencyTest {
                     stop.get(5, TimeUnit.SECONDS)
                     assertEquals(ConnState.Disconnected, policy.state.value)
                 }
+            } finally {
+                pool.shutdownNow()
+            }
+        }
+
+    @Test
+    fun concurrentNetworkAvailabilityDuringRequestProviderNeverOpensTwoSockets() =
+        runBlocking<Unit> {
+            val pool = Executors.newFixedThreadPool(2)
+            try {
+                val driver = FakeSocketDriver()
+                val enteredProvider = CountDownLatch(1)
+                val releaseProvider = CountDownLatch(1)
+                val connectScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+                lateinit var policy: ReconnectingSocketPolicy<String, Int>
+                policy =
+                    ReconnectingSocketPolicy(
+                        scope = connectScope,
+                        driver = driver,
+                        requestProvider = {
+                            enteredProvider.countDown()
+                            releaseProvider.await(5, TimeUnit.SECONDS)
+                            "request"
+                        },
+                        onSocketOpen = {},
+                        onSocketText = {},
+                        onStart = {
+                            pool.submit {
+                                enteredProvider.await(5, TimeUnit.SECONDS)
+                                policy.retryNow(force = false)
+                                releaseProvider.countDown()
+                            }
+                        },
+                    )
+                policy.start()
+                assertTrue(enteredProvider.await(5, TimeUnit.SECONDS))
+                assertTrue(releaseProvider.await(5, TimeUnit.SECONDS))
+                val deadline = System.currentTimeMillis() + 3_000
+                while (driver.requests.isEmpty() && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(10)
+                }
+                Thread.sleep(50)
+                assertEquals(1, driver.requests.size)
+                policy.stop()
+                connectScope.cancel()
             } finally {
                 pool.shutdownNow()
             }
