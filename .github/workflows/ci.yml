@@ -24,14 +24,15 @@ jobs:
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
       - name: Fixtures del relay (contrato)
-        # La copia versionada se compara contra rp-relay main: si el relay publica un tipo nuevo y nadie
-        # sincroniza, este paso falla en vez de dejar el contrato podrido en silencio.
+        # La copia versionada se compara contra la ETIQUETA del contrato, no contra main: `main` se mueve
+        # con commits de documentación y un gate que sigue a main deja de ser inmutable. Si el relay publica
+        # un tipo nuevo y nadie sincroniza, este paso falla en vez de dejar el contrato podrido en silencio.
         run: |
-          if git clone --depth 1 https://github.com/j3pf/rp-relay ../rp-relay \
+          if git clone --depth 1 --branch "${RELAY_CONTRACT_TAG:-v0.11.0}" https://github.com/j3pf/rp-relay ../rp-relay \
              && [ -d ../rp-relay/packages/protocol/fixtures ]; then
             ./scripts/sync-fixtures.sh ../rp-relay
             if ! git diff --exit-code -- protocol/src/test/resources/fixtures/relay; then
-              echo "::error::Fixtures desactualizados respecto a rp-relay main: corre scripts/sync-fixtures.sh ../rp-relay y commitea el resultado."
+              echo "::error::Fixtures desactualizados respecto a la etiqueta del contrato: corre scripts/sync-fixtures.sh ../rp-relay y commitea el resultado."
               exit 1
             fi
           else

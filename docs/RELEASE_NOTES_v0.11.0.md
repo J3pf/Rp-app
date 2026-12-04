@@ -8,12 +8,12 @@ Rp-app **v0.11.0** trae el **modo directo**: la app se empareja con la PC **sin 
 
 | Component | Minimum | Where it is published |
 | --- | --- | --- |
-| Rp-relay | **v0.10.0** (tag `v0.10.0`, asset `j3pf-rp-relay-0.10.0.tgz`) | GitHub release + ghcr `:0.10.0` (amd64, arm64) |
-| Rp-plugin (Pi) | **0.4.0** and the release that ships `/rp serve` with the v2 QR (**⚠️ PENDIENTE: versión exacta**) | GitHub release |
+| Rp-relay | **v0.11.0** (tag `v0.11.0`, commit `6f13746`) | GitHub release |
+| Rp-plugin (Pi) | **v0.7.0** (tag `v0.7.0`) | GitHub release |
 
 Ninguno de los dos paquetes existe en npm: `@j3pf/rp-relay` y `@j3pf/pi-rp` devuelven 404. Los mínimos son **versiones de GitHub Release**, nunca versiones de registro, y se fijan por **etiqueta**, nunca por `main` ni por un sha: el relay publica commits de documentación después del release que mueven `main`.
 
-La única línea que queda marcada **PENDIENTE** es la del plugin, y se fija en el mismo commit que la etiqueta, cuando publique su versión. Publicar con un PENDIENTE en este archivo es un error de release, no un detalle.
+Ambas versiones están publicadas y fijadas por etiqueta. Este archivo no lleva ninguna marca PENDIENTE: publicar con una sería un error de release, no un detalle.
 
 ## What's new since v0.10.1
 
@@ -31,6 +31,12 @@ La única línea que queda marcada **PENDIENTE** es la del plugin, y se fija en 
 - **Historial en un dispositivo nuevo**: con la PC apagada no hay historial que el relay pueda servir, porque el relay no lo guarda en claro. Es una consecuencia del sellado, no un defecto.
 - **Deduplicación por hash de contenido y análisis del lado del relay** dejan de ser posibles en modo directo.
 - **Lo que el relay sí sigue viendo, dicho sin adornos**: la versión del sobre en el cable sigue siendo **1**; `enc1` se negocia en `app.hello.caps` y el contenido sellado se enruta por dispositivo con `prompt.open.sealedFor`; un par sin `enc1` recibe la variante sin contenido en directo, FCM y APNs. Los **previews y los payloads de evento siguen derivándose y almacenándose en el servidor**, así que el relay no es ciego a todo: es ciego al contenido de la conversación, no a su actividad.
+
+## Limits of this release, stated plainly
+
+- **`enc1` is not a complete promise.** Sealing now cannot be omitted by accident — the delivery policy refuses to compile without an explicit sealing lambda, and the iOS composition no longer ships a clear-text stub — but `E2eContent.sealForAgent` still conflates "the peer never advertised `enc1`" with "it advertised it and the key is missing or the pinned fingerprint changed". In that second state the text can still leave in clear. This is the open G4 unit and it is recorded as a blocker for the next tag.
+- **iOS is compiled, not verified in runtime.** The iOS flow has not been exercised through the real `ios.yml` workflow with this tag, so "it builds" is the whole claim.
+- **The Android test suite has a known, unexplained flake.** `OnboardingParityTest.OB-5` fails roughly one run in three with a 60 s block inside DataStore, and the rate depends on execution order. This release was gated with two full app-suite runs (556 tests, 0 failures each) plus two module runs; it was not gated by a single lucky green.
 
 ## Install / upgrade
 
