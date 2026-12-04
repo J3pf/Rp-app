@@ -28,12 +28,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -108,7 +110,7 @@ fun ChatContent(
     onMessageSpacingChange: (String) -> Unit = {},
     onQuit: () -> Unit = {},
     onForget: () -> Unit = {},
-    onConfirmForget: () -> Unit = {},
+    onConfirmForget: (Boolean) -> Unit = {},
     onCancelForget: () -> Unit = {},
     onSwitchToNormal: () -> Unit = {},
     onRetryUserMessage: (UserMsg) -> Unit = {},
@@ -116,8 +118,9 @@ fun ChatContent(
     onDownloadFile: ((String) -> Unit)? = null,
     onListFiles: (suspend (String?) -> Result<List<HostFileEntry>>)? = null,
     onReadFile: (suspend (String) -> Result<HostFileReadResult>)? = null,
-    onTermSnapshot: (suspend (String, String?) -> Result<HostTermSnapshotResult>)? = null,
+    onTermSnapshot: (suspend (String, String?, String?) -> Result<HostTermSnapshotResult>)? = null,
     onTermInput: (suspend (String, String?, String?, List<String>?) -> Result<HostTermInputResult>)? = null,
+    onClearTermUnlock: () -> Unit = {},
     onOpenDevPort: ((Int) -> Unit)? = null,
     onSendTerminalCommand: ((String) -> Unit)? = null,
     onSwitchAgent: (String) -> Unit = {},
@@ -131,6 +134,7 @@ fun ChatContent(
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     voiceInputHost: VoiceInputHost? = null,
     isVoiceInputAvailable: Boolean = false,
+    requiresAuthForSend: Boolean = false,
 ) {
     val agent = ui.agent
     val working = ui.isEffectivelyWorking()
@@ -146,15 +150,62 @@ fun ChatContent(
     val liveTerminalTarget = remember(agent) { resolveLiveTerminalTarget(agent) }
     var fileSuggestions by remember { mutableStateOf<List<HostFileEntry>>(emptyList()) }
     var handsFreeVoice by rememberSaveable(agent?.agentId) { mutableStateOf(false) }
+    var handsFreeSpeechRate by rememberSaveable(agent?.agentId) { mutableFloatStateOf(1.0f) }
+    var handsFreeAutoSend by rememberSaveable(agent?.agentId) { mutableStateOf(false) }
+    var pendingAutoSendText by remember(agent?.agentId) { mutableStateOf<String?>(null) }
+    var autoSendCountdownSec by remember(agent?.agentId) { mutableStateOf<Int?>(null) }
     var autoListenSignal by remember { mutableIntStateOf(0) }
     val ttsSpeaker = rememberPlatformTtsSpeaker()
     val isSpeaking by ttsSpeaker.isSpeaking.collectAsState()
+    val latestText by rememberUpdatedState(text)
+    val latestCanSend by rememberUpdatedState(ui.canSend)
+    val latestOnSend by rememberUpdatedState(onSend)
+
+    LaunchedEffect(pendingAutoSendText, handsFreeVoice, handsFreeAutoSend, ui.readOnly, requiresAuthForSend) {
+        val target = pendingAutoSendText
+        if (
+            target == null ||
+            !shouldAutoSendVoiceTranscript(
+                transcript = target,
+                handsFreeEnabled = handsFreeVoice,
+                autoSendEnabled = handsFreeAutoSend,
+                readOnly = ui.readOnly,
+                requiresAuth = requiresAuthForSend,
+            )
+        ) {
+            autoSendCountdownSec = null
+            pendingAutoSendText = null
+            return@LaunchedEffect
+        }
+        autoSendCountdownSec = 2
+        kotlinx.coroutines.delay(1_000)
+        autoSendCountdownSec = 1
+        kotlinx.coroutines.delay(1_000)
+        autoSendCountdownSec = null
+        pendingAutoSendText = null
+        if (
+            latestText == target &&
+            latestCanSend &&
+            shouldAutoSendVoiceTranscript(
+                transcript = target,
+                handsFreeEnabled = handsFreeVoice,
+                autoSendEnabled = handsFreeAutoSend,
+                readOnly = ui.readOnly,
+                requiresAuth = requiresAuthForSend,
+            )
+        ) {
+            ttsSpeaker.stop()
+            latestOnSend()
+        }
+    }
+
     HandsFreeVoiceEffect(
         agentId = agent?.agentId,
         enabled = handsFreeVoice,
         working = working,
         items = ui.chat.items,
         speaker = ttsSpeaker,
+        speechRate = handsFreeSpeechRate,
         onSpeechFinished = {
             if (handsFreeVoice && !ui.readOnly && isVoiceInputAvailable) {
                 autoListenSignal++
@@ -267,7 +318,11 @@ fun ChatContent(
                             if (ttsSpeaker.isAvailable) {
                                 {
                                     handsFreeVoice = !handsFreeVoice
-                                    if (!handsFreeVoice) ttsSpeaker.stop()
+                                    if (!handsFreeVoice) {
+                                        pendingAutoSendText = null
+                                        autoSendCountdownSec = null
+                                        ttsSpeaker.stop()
+                                    }
                                 }
                             } else {
                                 null
@@ -287,6 +342,28 @@ fun ChatContent(
         modifier = modifier.imePadding(),
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
+            if (handsFreeVoice) {
+                HandsFreeControlBar(
+                    speechRate = handsFreeSpeechRate,
+                    onCycleSpeechRate = { handsFreeSpeechRate = nextHandsFreeSpeechRate(handsFreeSpeechRate) },
+                    isSpeaking = isSpeaking,
+                    onStopSpeaking = { ttsSpeaker.stop() },
+                    autoSendSupported = isVoiceInputAvailable && !ui.readOnly,
+                    autoSendEnabled = handsFreeAutoSend,
+                    onToggleAutoSend = {
+                        handsFreeAutoSend = !handsFreeAutoSend
+                        if (!handsFreeAutoSend) {
+                            pendingAutoSendText = null
+                            autoSendCountdownSec = null
+                        }
+                    },
+                    autoSendCountdownSec = autoSendCountdownSec,
+                    onCancelAutoSend = {
+                        pendingAutoSendText = null
+                        autoSendCountdownSec = null
+                    },
+                )
+            }
             ConnectionBanner(ui.conn)
             SyncingBanner(
                 syncing = ui.conn == ConnState.Connected && ui.syncingHistory && ui.chat.items.isNotEmpty(),
@@ -359,7 +436,11 @@ fun ChatContent(
                     ui = ui,
                     working = working,
                     text = text,
-                    onText = onText,
+                    onText = { updated ->
+                        pendingAutoSendText = null
+                        autoSendCountdownSec = null
+                        onText(updated)
+                    },
                     onChoice = onChoice,
                     onWorkingDelivery = onWorkingDelivery,
                     onPicked = onPicked,
@@ -371,6 +452,8 @@ fun ChatContent(
                     onRetryAttachment = onRetryAttachment,
                     newCameraTarget = newCameraTarget,
                     onSend = {
+                        pendingAutoSendText = null
+                        autoSendCountdownSec = null
                         ttsSpeaker.stop()
                         onSend()
                     },
@@ -382,11 +465,30 @@ fun ChatContent(
                     isVoiceInputAvailable = isVoiceInputAvailable,
                     fileSuggestions = fileSuggestions,
                     onSelectFileSuggestion = { path ->
+                        pendingAutoSendText = null
+                        autoSendCountdownSec = null
                         onText(applyAtMention(text, path))
                         fileSuggestions = emptyList()
                     },
                     autoListenSignal = autoListenSignal,
-                    onVoiceInteraction = { ttsSpeaker.stop() },
+                    onVoiceInteraction = {
+                        pendingAutoSendText = null
+                        autoSendCountdownSec = null
+                        ttsSpeaker.stop()
+                    },
+                    onVoiceFinalResult = { combined ->
+                        if (
+                            shouldAutoSendVoiceTranscript(
+                                transcript = combined,
+                                handsFreeEnabled = handsFreeVoice,
+                                autoSendEnabled = handsFreeAutoSend,
+                                readOnly = ui.readOnly,
+                                requiresAuth = requiresAuthForSend,
+                            )
+                        ) {
+                            pendingAutoSendText = combined
+                        }
+                    },
                 )
             }
         }
@@ -417,9 +519,13 @@ fun ChatContent(
     if (showLiveTerminal && liveTerminalTarget != null && onTermSnapshot != null && onTermInput != null) {
         LiveTerminalSheet(
             paneId = liveTerminalTarget.paneId,
-            onSnapshot = { onTermSnapshot(liveTerminalTarget.paneId, liveTerminalTarget.backend) },
+            onSnapshot = { etag -> onTermSnapshot(liveTerminalTarget.paneId, liveTerminalTarget.backend, etag) },
             onInput = { inputText, keys -> onTermInput(liveTerminalTarget.paneId, liveTerminalTarget.backend, inputText, keys) },
-            onDismiss = { showLiveTerminal = false },
+            onDismiss = {
+                onClearTermUnlock()
+                showLiveTerminal = false
+            },
+            onClearUnlock = onClearTermUnlock,
         )
     }
 
@@ -455,7 +561,11 @@ fun ChatContent(
         )
     }
     if (ui.showForgetConfirmation) {
-        AgentCloseConfirmationDialog(onConfirm = onConfirmForget, onDismiss = onCancelForget)
+        AgentCloseConfirmationDialog(
+            isWorktree = dev.j3pf.rp.protocol.isManagedWorktreePath(agent?.cwd),
+            onConfirm = onConfirmForget,
+            onDismiss = onCancelForget,
+        )
     }
 }
 
@@ -645,14 +755,21 @@ fun ChatScreen(
         onMessageSpacingChange = vm::setChatMessageSpacing,
         onQuit = { vm.quit(onBack) },
         onForget = {
-            vm.forget { outcome ->
+            vm.forgetWithNotice { outcome, wtNotice ->
                 scope.launch {
-                    if (outcome == CloseOutcome.Archived) snackbar.showSnackbar(archivedNotice)
+                    val notice =
+                        when {
+                            wtNotice != null && outcome == CloseOutcome.Archived -> "$archivedNotice · $wtNotice"
+                            wtNotice != null -> wtNotice
+                            outcome == CloseOutcome.Archived -> archivedNotice
+                            else -> null
+                        }
+                    if (notice != null) snackbar.showSnackbar(notice)
                     onBack()
                 }
             }
         },
-        onConfirmForget = vm::confirmForget,
+        onConfirmForget = { removeWorktree -> vm.confirmForget(removeWorktree) },
         onCancelForget = vm::cancelForget,
         onSwitchToNormal = vm::switchToNormal,
         onRetryUserMessage = vm::retryUserMessage,
@@ -660,8 +777,9 @@ fun ChatScreen(
         onDownloadFile = handleDownloadFile,
         onListFiles = vm::listAgentFiles,
         onReadFile = vm::readAgentFile,
-        onTermSnapshot = { paneId, backend -> vm.termSnapshot(paneId, backend) },
+        onTermSnapshot = { paneId, backend, etag -> vm.termSnapshot(paneId, backend, ifNoneMatch = etag) },
         onTermInput = { paneId, backend, inputText, keys -> vm.termInput(paneId, backend, inputText, keys) },
+        onClearTermUnlock = vm::clearTermUnlock,
         onOpenDevPort = { port ->
             scope.launch {
                 vm
@@ -688,6 +806,7 @@ fun ChatScreen(
         snackbarHostState = snackbar,
         voiceInputHost = voiceInputHost,
         isVoiceInputAvailable = voiceInputHost.isAvailable,
+        requiresAuthForSend = vm.needsAuth(),
     )
 
     if (ui.showDiffSheet) {
@@ -840,6 +959,7 @@ internal fun Composer(
     onSelectFileSuggestion: ((String) -> Unit)? = null,
     autoListenSignal: Int = 0,
     onVoiceInteraction: () -> Unit = {},
+    onVoiceFinalResult: (String) -> Unit = {},
 ) {
     var cameraTarget by remember { mutableStateOf<Uri?>(null) }
     var previewTarget by remember { mutableStateOf<ImagePreviewTarget?>(null) }
@@ -914,7 +1034,9 @@ internal fun Composer(
             },
             onFinalResult = { final ->
                 val prefix = if (baseVoiceText.isNotEmpty() && !baseVoiceText.endsWith(" ")) "$baseVoiceText " else baseVoiceText
-                onText(prefix + final)
+                val combined = prefix + final
+                onText(combined)
+                onVoiceFinalResult(combined)
             },
         )
     val context = LocalContext.current

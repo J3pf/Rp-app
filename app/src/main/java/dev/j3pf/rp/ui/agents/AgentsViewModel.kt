@@ -17,6 +17,7 @@ import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.ArchivedAgentSummary
 import dev.j3pf.rp.protocol.MachineSummary
 import dev.j3pf.rp.protocol.Prompt
+import dev.j3pf.rp.protocol.isManagedWorktreePath
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -153,18 +154,41 @@ class AgentsViewModel
             _lifecycleState.update { it.copy(forgetAgentId = null) }
         }
 
-        fun confirmForget(onForgotten: ((String) -> Unit)? = null) {
+        fun confirmForget(
+            onForgotten: ((String) -> Unit)? = null,
+            removeWorktree: Boolean = false,
+        ) {
             val agentId = _lifecycleState.value.forgetAgentId ?: return
+            val targetAgent = state.value.allAgents.firstOrNull { it.agentId == agentId }
             _lifecycleState.update { it.copy(forgetAgentId = null) }
             viewModelScope.launch {
-                when (val result = agentsRepo.close(agentId)) {
-                    CloseOutcome.Closed -> onForgotten?.invoke(agentId)
-                    CloseOutcome.Archived -> {
-                        _lifecycleState.update { it.copy(message = "No había un pane de Herdr vinculado; el historial quedó archivado.") }
-                        onForgotten?.invoke(agentId)
+                val closedOk =
+                    when (val result = agentsRepo.close(agentId)) {
+                        CloseOutcome.Closed -> true
+                        CloseOutcome.Archived -> {
+                            _lifecycleState.update { it.copy(message = "No había un pane de Herdr vinculado; el historial quedó archivado.") }
+                            true
+                        }
+                        is CloseOutcome.Failed -> {
+                            _lifecycleState.update { it.copy(message = result.message) }
+                            false
+                        }
                     }
-                    is CloseOutcome.Failed -> _lifecycleState.update { it.copy(message = result.message) }
+                if (!closedOk) return@launch
+                if (removeWorktree && targetAgent != null && isManagedWorktreePath(targetAgent.cwd)) {
+                    val wtMsg =
+                        when (val wt = hostRepo.removeWorktree(targetAgent.machineId, targetAgent.cwd.orEmpty(), force = false)) {
+                            is HostResult.Ok ->
+                                when {
+                                    wt.value.ok -> "Worktree eliminado"
+                                    wt.value.dirty -> "Worktree conservado: tiene cambios sin commitear"
+                                    else -> wt.value.error ?: "No se pudo eliminar el worktree"
+                                }
+                            is HostResult.Failed -> "Worktree conservado: ${wt.message}"
+                        }
+                    _lifecycleState.update { it.copy(message = wtMsg) }
                 }
+                onForgotten?.invoke(agentId)
             }
         }
 

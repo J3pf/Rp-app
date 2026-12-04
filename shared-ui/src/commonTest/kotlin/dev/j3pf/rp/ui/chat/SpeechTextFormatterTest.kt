@@ -53,4 +53,83 @@ class SpeechTextFormatterTest {
         assertTrue(speech.contains("Rp-relay"))
         assertTrue(speech.contains("Opciones: Sí, desplegar, Cancelar."))
     }
+
+    @Test
+    fun cyclesAndFormatsHandsFreeSpeechRates() {
+        assertEquals(1.25f, nextHandsFreeSpeechRate(1.0f))
+        assertEquals(1.5f, nextHandsFreeSpeechRate(1.25f))
+        assertEquals(1.0f, nextHandsFreeSpeechRate(1.5f))
+        assertEquals(1.0f, nextHandsFreeSpeechRate(2.0f))
+
+        assertEquals("1.0×", formatHandsFreeSpeechRate(1.0f))
+        assertEquals("1.25×", formatHandsFreeSpeechRate(1.25f))
+        assertEquals("1.5×", formatHandsFreeSpeechRate(1.5f))
+    }
+
+    @Test
+    fun gatesVoiceAutoSendSafely() {
+        assertTrue(
+            shouldAutoSendVoiceTranscript(
+                transcript = "Corre los tests del módulo protocol",
+                handsFreeEnabled = true,
+                autoSendEnabled = true,
+                readOnly = false,
+                requiresAuth = false,
+            ),
+        )
+        assertFalse(
+            shouldAutoSendVoiceTranscript(
+                transcript = "Hola",
+                handsFreeEnabled = false,
+                autoSendEnabled = true,
+                readOnly = false,
+                requiresAuth = false,
+            ),
+        )
+        assertFalse(
+            shouldAutoSendVoiceTranscript(
+                transcript = "Hola",
+                handsFreeEnabled = true,
+                autoSendEnabled = false,
+                readOnly = false,
+                requiresAuth = false,
+            ),
+        )
+        assertFalse(
+            shouldAutoSendVoiceTranscript(
+                transcript = "Hola",
+                handsFreeEnabled = true,
+                autoSendEnabled = true,
+                readOnly = true,
+                requiresAuth = false,
+            ),
+        )
+        assertFalse(
+            shouldAutoSendVoiceTranscript(
+                transcript = "Hola",
+                handsFreeEnabled = true,
+                autoSendEnabled = true,
+                readOnly = false,
+                requiresAuth = true,
+            ),
+        )
+        assertFalse(
+            shouldAutoSendVoiceTranscript(
+                transcript = "   ",
+                handsFreeEnabled = true,
+                autoSendEnabled = true,
+                readOnly = false,
+                requiresAuth = false,
+            ),
+        )
+        assertFalse(
+            shouldAutoSendVoiceTranscript(
+                transcript = "  /quit",
+                handsFreeEnabled = true,
+                autoSendEnabled = true,
+                readOnly = false,
+                requiresAuth = false,
+            ),
+        )
+    }
 }

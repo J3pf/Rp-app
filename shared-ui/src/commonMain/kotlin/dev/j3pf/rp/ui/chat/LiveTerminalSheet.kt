@@ -32,6 +32,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -49,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.HostTermInputResult
 import dev.j3pf.rp.protocol.HostTermSnapshotResult
+import dev.j3pf.rp.ui.util.currentTimeMillis
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -88,17 +90,59 @@ private val TERMINAL_QUICK_KEYS: List<Pair<String, String>> =
         "Enter" to "Enter",
     )
 
+/**
+ * Short-lived in-memory biometric unlock window scoped strictly to a single `(agentId, paneId)`
+ * while [LiveTerminalSheet] remains open. Revoked immediately on sheet dismiss or after [ttlMs].
+ */
+class TermUnlockWindow(
+    private val ttlMs: Long = 60_000L,
+    private val nowMs: () -> Long = ::currentTimeMillis,
+) {
+    private var unlockedAgentId: String? = null
+    private var unlockedPaneId: String? = null
+    private var expiresAtMs: Long = 0L
+
+    fun isUnlocked(
+        agentId: String,
+        paneId: String,
+    ): Boolean {
+        val now = nowMs()
+        if (unlockedAgentId == agentId && unlockedPaneId == paneId && now < expiresAtMs) {
+            return true
+        }
+        if (now >= expiresAtMs) clear()
+        return false
+    }
+
+    fun grant(
+        agentId: String,
+        paneId: String,
+    ) {
+        unlockedAgentId = agentId
+        unlockedPaneId = paneId
+        expiresAtMs = nowMs() + ttlMs
+    }
+
+    fun clear() {
+        unlockedAgentId = null
+        unlockedPaneId = null
+        expiresAtMs = 0L
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LiveTerminalSheet(
     paneId: String,
-    onSnapshot: suspend () -> Result<HostTermSnapshotResult>,
+    onSnapshot: suspend (ifNoneMatch: String?) -> Result<HostTermSnapshotResult>,
     onInput: suspend (text: String?, keys: List<String>?) -> Result<HostTermInputResult>,
     onDismiss: () -> Unit,
+    onClearUnlock: () -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     var content by remember(paneId) { mutableStateOf("") }
+    var lastEtag by remember(paneId) { mutableStateOf<String?>(null) }
     var loading by remember(paneId) { mutableStateOf(true) }
     var snapshotError by remember(paneId) { mutableStateOf<String?>(null) }
     var inputError by remember(paneId) { mutableStateOf<String?>(null) }
@@ -107,12 +151,19 @@ fun LiveTerminalSheet(
     var refreshTrigger by remember(paneId) { mutableIntStateOf(0) }
     val scrollState = rememberScrollState()
 
-    suspend fun fetchSnapshot() {
-        val result = onSnapshot()
+    DisposableEffect(paneId) {
+        onDispose { onClearUnlock() }
+    }
+
+    suspend fun fetchSnapshot(forceFull: Boolean = false) {
+        val result = onSnapshot(if (forceFull) null else lastEtag)
         result
             .onSuccess { res ->
                 if (res.ok) {
-                    content = res.content
+                    res.etag?.let { lastEtag = it }
+                    if (!res.unchanged) {
+                        content = res.content
+                    }
                     snapshotError = null
                 } else {
                     snapshotError = res.error ?: "No se pudo capturar la terminal"
@@ -124,8 +175,10 @@ fun LiveTerminalSheet(
     }
 
     LaunchedEffect(paneId, refreshTrigger) {
+        var first = true
         while (isActive) {
-            fetchSnapshot()
+            fetchSnapshot(forceFull = first && refreshTrigger > 0)
+            first = false
             delay(1_000L)
         }
     }

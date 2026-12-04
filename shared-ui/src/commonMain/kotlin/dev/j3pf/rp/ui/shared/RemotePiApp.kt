@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -37,6 +38,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -58,6 +60,7 @@ import dev.j3pf.rp.protocol.ArchivedAgentSummary
 import dev.j3pf.rp.protocol.AttachmentRef
 import dev.j3pf.rp.protocol.Delivery
 import dev.j3pf.rp.protocol.HostFileEntry
+import dev.j3pf.rp.protocol.isManagedWorktreePath
 import dev.j3pf.rp.protocol.parseHerdrTabMeta
 import dev.j3pf.rp.ui.agents.AgentsContent
 import dev.j3pf.rp.ui.agents.AgentsUiState
@@ -71,7 +74,9 @@ import dev.j3pf.rp.ui.chat.ChatTopBarActions
 import dev.j3pf.rp.ui.chat.ChatTopBarState
 import dev.j3pf.rp.ui.chat.DeliveryChoice
 import dev.j3pf.rp.ui.chat.FileBrowserSheet
+import dev.j3pf.rp.ui.chat.HandsFreeControlBar
 import dev.j3pf.rp.ui.chat.HandsFreeVoiceEffect
+import dev.j3pf.rp.ui.chat.nextHandsFreeSpeechRate
 import dev.j3pf.rp.ui.chat.ImagePreviewCropDialog
 import dev.j3pf.rp.ui.chat.InfoDialog
 import dev.j3pf.rp.ui.chat.LiveTerminalSheet
@@ -735,12 +740,15 @@ private fun ForgetAgentDialogHost(
     onAgentForgotten: (String) -> Unit = {},
 ) {
     val pendingForgetAgentId by appController.pendingForgetAgentId.collectAsState()
+    val agents by appController.agents.collectAsState()
     val targetAgentId = pendingForgetAgentId
     if (targetAgentId != null) {
+        val targetAgent = agents.firstOrNull { it.agentId == targetAgentId }
         SharedAgentCloseConfirmationDialog(
-            onConfirm = {
+            isWorktree = isManagedWorktreePath(targetAgent?.cwd),
+            onConfirm = { removeWorktree ->
                 val closingChatAgent = (appController.currentRoute.value as? ChatRoute)?.agentId == targetAgentId
-                appController.confirmForgetAgent {
+                appController.confirmForgetAgent(removeWorktree = removeWorktree) {
                     onAgentForgotten(targetAgentId)
                     if (closingChatAgent) {
                         appController.navigateBack()
@@ -781,15 +789,48 @@ private fun PromptSheetHost(appController: SharedAppController) {
 
 @Composable
 private fun SharedAgentCloseConfirmationDialog(
-    onConfirm: () -> Unit,
+    isWorktree: Boolean = false,
+    onConfirm: (removeWorktree: Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var removeWorktree by remember(isWorktree) { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Cerrar agente") },
-        text = { Text("¿Quieres cerrar este agente o archivar su historial si ya no tiene una ventana activa?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("¿Quieres cerrar este agente o archivar su historial si ya no tiene una ventana activa?")
+                if (isWorktree) {
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { removeWorktree = !removeWorktree }
+                                .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Checkbox(
+                            checked = removeWorktree,
+                            onCheckedChange = { removeWorktree = it },
+                        )
+                        Column {
+                            Text(
+                                text = "Eliminar git worktree del disco",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                text = "Solo se borra si no tiene cambios sin commitear",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        },
         confirmButton = {
-            TextButton(onClick = onConfirm) {
+            TextButton(onClick = { onConfirm(isWorktree && removeWorktree) }) {
                 Text("Cerrar", color = MaterialTheme.colorScheme.error)
             }
         },
@@ -995,6 +1036,7 @@ private fun SharedChatScreen(
     var handsFreeVoice by rememberSaveable(agentId) { mutableStateOf(false) }
     val ttsSpeaker = rememberPlatformTtsSpeaker()
     val isSpeaking by ttsSpeaker.isSpeaking.collectAsState()
+    var handsFreeSpeechRate by rememberSaveable(agentId) { mutableFloatStateOf(1.0f) }
     var refreshing by remember { mutableStateOf(false) }
     var viewingMediaBlob by remember(agentId) { mutableStateOf<AttachmentRef?>(null) }
     val uriHandler = LocalUriHandler.current
@@ -1049,6 +1091,7 @@ private fun SharedChatScreen(
         working = working,
         items = chatState.items,
         speaker = ttsSpeaker,
+        speechRate = handsFreeSpeechRate,
     )
     val effectiveReadOnly = readOnly || agent?.online == false
     val canBrowseFiles = !effectiveReadOnly && agent?.online == true && !agent.redacted && !agent.cwd.isNullOrBlank()
@@ -1193,6 +1236,14 @@ private fun SharedChatScreen(
                                 },
                         ),
                 )
+                if (handsFreeVoice) {
+                    HandsFreeControlBar(
+                        speechRate = handsFreeSpeechRate,
+                        onCycleSpeechRate = { handsFreeSpeechRate = nextHandsFreeSpeechRate(handsFreeSpeechRate) },
+                        isSpeaking = isSpeaking,
+                        onStopSpeaking = { ttsSpeaker.stop() },
+                    )
+                }
             }
         },
         bottomBar = {
@@ -1418,9 +1469,15 @@ private fun SharedChatScreen(
     if (showLiveTerminal && liveTerminalTarget != null && agent != null) {
         LiveTerminalSheet(
             paneId = liveTerminalTarget.paneId,
-            onSnapshot = { appController.termSnapshot(agent, liveTerminalTarget.paneId, liveTerminalTarget.backend) },
+            onSnapshot = { etag ->
+                appController.termSnapshot(agent, liveTerminalTarget.paneId, liveTerminalTarget.backend, ifNoneMatch = etag)
+            },
             onInput = { inputText, keys -> appController.termInput(agent, liveTerminalTarget.paneId, liveTerminalTarget.backend, inputText, keys) },
-            onDismiss = { showLiveTerminal = false },
+            onDismiss = {
+                appController.clearTermUnlock()
+                showLiveTerminal = false
+            },
+            onClearUnlock = appController::clearTermUnlock,
         )
     }
 

@@ -296,6 +296,7 @@ data class HostTermSnapshot(
     val paneId: String,
     val backend: String? = null,
     val lines: Int? = null,
+    val ifNoneMatch: String? = null,
 )
 
 @Serializable
@@ -304,6 +305,8 @@ data class HostTermSnapshotResult(
     val content: String = "",
     val ok: Boolean = false,
     val truncated: Boolean = false,
+    val etag: String? = null,
+    val unchanged: Boolean = false,
     val error: String? = null,
 )
 
@@ -337,6 +340,35 @@ data class HostPreviewOpened(
     @Serializable(with = LenientLongSerializer::class)
     val expiresAt: Long = 0L,
 )
+
+@Serializable
+data class HostWorktreeRemove(
+    val machineId: String,
+    val path: String,
+    val force: Boolean? = null,
+)
+
+@Serializable
+data class HostWorktreeRemoveResult(
+    val ok: Boolean = false,
+    val path: String = "",
+    val branch: String? = null,
+    val dirty: Boolean = false,
+    val error: String? = null,
+)
+
+/**
+ * Returns true if [cwd] points to a direct child directory inside a RemotePi-managed `.rp-worktrees/` folder.
+ */
+fun isManagedWorktreePath(cwd: String?): Boolean {
+    if (cwd.isNullOrBlank()) return false
+    val normalized = cwd.trim().replace('\\', '/').trimEnd('/')
+    val parts = normalized.split('/').filter { it.isNotEmpty() }
+    val idx = parts.lastIndexOf(".rp-worktrees")
+    if (idx <= 0 || idx != parts.lastIndex - 1) return false
+    val child = parts.last()
+    return child.isNotEmpty() && child != "." && child != ".."
+}
 
 private fun extractHttpHost(url: String): String? {
     val afterScheme =

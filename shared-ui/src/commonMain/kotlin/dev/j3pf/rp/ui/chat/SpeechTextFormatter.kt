@@ -72,3 +72,41 @@ fun buildPromptSpeech(
     }
     return sanitizeForSpeech(parts.joinToString(" "), maxChars = maxChars)
 }
+
+val HANDS_FREE_SPEECH_RATES: List<Float> = listOf(1.0f, 1.25f, 1.5f)
+
+fun nextHandsFreeSpeechRate(current: Float): Float {
+    val idx = HANDS_FREE_SPEECH_RATES.indexOfFirst { kotlin.math.abs(it - current) < 0.01f }
+    return if (idx < 0) {
+        HANDS_FREE_SPEECH_RATES.first()
+    } else {
+        HANDS_FREE_SPEECH_RATES[(idx + 1) % HANDS_FREE_SPEECH_RATES.size]
+    }
+}
+
+fun formatHandsFreeSpeechRate(rate: Float): String =
+    when {
+        kotlin.math.abs(rate - 1.25f) < 0.01f -> "1.25×"
+        kotlin.math.abs(rate - 1.5f) < 0.01f -> "1.5×"
+        else -> "1.0×"
+    }
+
+/**
+ * Safety gate for Hands-Free voice auto-send.
+ * Requires explicit opt-in and active Hands-Free mode, and never auto-sends
+ * in read-only mode, when biometric unlock is required, on blank transcripts,
+ * or for slash commands (`/...`).
+ */
+fun shouldAutoSendVoiceTranscript(
+    transcript: String,
+    handsFreeEnabled: Boolean,
+    autoSendEnabled: Boolean,
+    readOnly: Boolean,
+    requiresAuth: Boolean,
+): Boolean {
+    if (!handsFreeEnabled || !autoSendEnabled || readOnly || requiresAuth) return false
+    val trimmed = transcript.trim()
+    if (trimmed.isEmpty()) return false
+    if (trimmed.startsWith("/")) return false
+    return true
+}
