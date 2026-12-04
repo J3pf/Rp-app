@@ -266,6 +266,32 @@ Dirty `iosApp/iosApp.xcodeproj/project.pbxproj` before the rebase, exact minimal
   proven is that the silent collector exists and that it costs 60 s each time it appears. What this does establish: the hang
   is not deterministic on this tree, with this JDK and this load, and the earlier 31m28s observation
   was not a property of the code alone. Two green runs are not proof of absence.
+  **T27b, 2026-12-03 — the write completes and the subscriber still misses it.** Three things were
+  measured, and three candidate causes died:
+  - *Divergent caches across two DataStore instances on one file (the last proposed cause): refuted,
+    by construction and by instrumentation.* `PairViewModel(sessionRepo, settings)` is built with the
+    harness's own `SettingsRepository`; the harness creates exactly one
+    `PreferenceDataStoreFactory.create` over one temp file; and a temporary trace printed
+    `System.identityHashCode` of the store on every subscription and every write — **the reading and
+    the writing store are the same object in every run** (0 of 6 runs crossed instances).
+  - *A write that never lands: refuted.* In failing runs the trace reads, in order,
+    `launch-scheduled -> launch-body -> edit-enter store=X -> read-subscribe store=X -> edit-exit
+    store=X -> write-returned -> job-complete cause=null`. The edit finished normally on the same
+    instance the reader had already subscribed to.
+  - *A late subscriber losing the emission: refuted as a fix.* A pre-subscription barrier (collect,
+    await the first emission, then click) was proposed with a claim of 5/5 green; an independent
+    five-run gate on that diff produced **2 failures** (122 s and 105 s) and 3 passes.
+  What is left is narrower and less comfortable: a collector subscribed to `store.data` on instance X,
+  with the write on X completing after that subscription, never observes the new value for 60 s, and
+  no thread is ever inside DataStore. Measured rates today: instrumented and isolated, `OB-5` fails
+  **6 of 6**; uninstrumented and isolated, **2 of 3** (92 s, 70 s, then one 10 s pass); at class level
+  about 1 run in 3; and the whole suite (556 tests) passed twice. The rate depends on run context, so
+  the honest word is *order-sensitive*, not *random*.
+  **T27b stays OPEN as a capture task, and its next step is the library's source, not another timing
+  probe:** read `DataStoreImpl.data`, `readAndInit` and `inMemoryCache` in the resolved DataStore
+  version and show where a write that completed can leave a StateFlow collector without an emission.
+  Until that is answered no fix is written, and `withTimeout(60_000)` stays exactly as it is.
+
   **The detector is an artefact now, not scratch:** `scripts/test-hang-probe.sh <gradle task> [args]`
   runs the module, watches only the result files it wrote after its own start (a stamp file plus
   `find -newer`, so a previous run's 556 XMLs cannot fake a frozen count), dumps `jps` + `jstack` for
@@ -396,6 +422,18 @@ Dirty `iosApp/iosApp.xcodeproj/project.pbxproj` before the rebase, exact minimal
   the test's 60 s guard fired, and the JVM exited — twice in five class runs today. So the detector's
   first real outing distinguished a failing-but-exiting run from a hang, which is the distinction T27
   exists to make.
+- L43 T27b, the narrowed facts (temporary instrumentation, reverted; only this document changed).
+  (a) The reading and the writing DataStore are the same object over the same temp file in every run
+  (`System.identityHashCode` traced on subscribe and on edit; 0 of 6 runs crossed instances), so the
+  divergent-cache hypothesis is dead. (b) The write completes: `edit-exit`, `write-returned` and a
+  normal `job-complete` all appear in failing runs, so "the write never landed" is dead. (c) A
+  pre-subscription barrier did not fix it: an independent five-run gate gave 2 failures (122 s, 105 s).
+  (d) Rates: instrumented isolated `OB-5` 6/6 red; uninstrumented isolated 2/3 red (92 s, 70 s, 10 s);
+  class level about 1 in 3; the full suite green twice (556 tests, 0 failures, 0 errors, 2 skipped).
+  (e) Isolation recipe for the next session: `./gradlew --console=plain :app:testDirectDebugUnitTest
+  --rerun --tests 'dev.j3pf.rp.ui.onboarding.OnboardingParityTest.OB-5*'` turns the class-level 1-in-3
+  into 2-of-3 (and 6-of-6 with instrumentation), which is how this was measured.
+  Nothing speculative was committed; the only change is this entry and the T27b block above.
 
 ## Native review of the integration slice (gate verdict: one blocker, disproven)
 
@@ -414,7 +452,7 @@ DUE, not self-initiated: `assess` returned `reviewDue: true` with `reviewDueReas
 ### Pre-existing reds found while verifying (both approved as separate units)
 - `AndroidPlatformInfoTest.reportsDirectFlavorBuildConfigValues` asserted `"direct"` as a literal, is byte-identical to `origin/main` (`git diff --stat origin/main -- <file>` → empty), so `./gradlew test` was un-greenable on main: the `fcm` test task always failed. Fixed on main as commit `d673cef` by asserting `BuildConfig.FLAVOR`, the flavour the task was compiled for; not a skip, because a skip hides the next breakage in the file.
 - `:shared-ui:ktlintCheck`: **30 violations, all in `SharedAppControllerHardeningTest.kt`, none on the lines this consolidation changed** (its own edits are lines 265-268 and 387-391; the violations sit on 3, 113, 114, 142, 143, 193). Correction to my own first claim ("all 30 in the test file"): `ktlintFormat` also re-sorted two import lines in `SharedAppController.kt`, so the hygiene commit `4986b87` touches that one production file too — imports only, no statement changed. Correction to the earlier premise: the 8 violations named for `AgentCard.kt`/`AgentsContent.kt`/`ChatTopBar.kt`/`StatusChip.kt` are **gone from main** (`grep` count 0). Hygiene unit lands on main as its own commit before the tag.
-- `OnboardingParityTest :: OB-5` is **intermittent, not green**: `TimeoutCancellationException: Timed out waiting for 60000 ms` inside `DataStoreSettingsStore.first()` in one full run, passing inside the next full run and alone in 18 s. Hypothesis: three concurrent heavy builds on this host. The timeout was not raised and the test was not skipped.
+- `OnboardingParityTest :: OB-5` is **intermittent, not green**: `TimeoutCancellationException: Timed out waiting for 60000 ms` inside `DataStoreSettingsStore.first()` in one full run, passing inside the next full run and alone in 18 s. Historical hypothesis: three concurrent heavy builds on this host (unconfirmed; T27b does not establish this cause). The timeout was not raised and the test was not skipped.
 
 ## Direct-mode contract gaps found after landing (not yet fixed)
 
