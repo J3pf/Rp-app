@@ -149,6 +149,7 @@ class ChatSessionPaginationTest {
                     httpSendMessage = { ApiResult.Network(RuntimeException("noop")) },
                     newId = { "del-1" },
                     now = { 1000L },
+                    sealText = { _, text, _ -> dev.j3pf.rp.protocol.TextOrSealed.Clear(text) },
                 )
             val session =
                 ChatSession(

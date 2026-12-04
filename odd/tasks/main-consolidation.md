@@ -141,8 +141,16 @@ S17 **The production checklist is a set of checks, not aspirations.** Each line 
   count unseal failures, and prove each corrected key with a sealed body.
 - T21 — C3 of Finding E2E-1: monotone directory retention, `advertisedCaps()` on last-known-good,
   re-announcement on the empty→usable transition (once per connection), HTTP-first directory feed.
-- T22 — C2 of Finding E2E-1: sealing lambda required on `ChatDeliveryPolicy`, iOS `sealText`, and
-  wire assertions (WS, HTTP fallback, outbox replay) on the absence of plaintext.
+- T22 **LANDED — C2 of Finding E2E-1:** `ChatDeliveryPolicy.sealText` is a required constructor
+  parameter (no default, not nullable, no in-policy degrade); both composition roots pass the same
+  `E2eContentHub.current()?.sealForAgent(agentId, text, "user.message", clientMsgId) ?: TextOrSealed.Clear(text)`
+  expression (Android `ChatRepository.kt:398`, shared-ui/iOS `SharedAppController.kt:509`); and one wire
+  test per path (WS, HTTP fallback, outbox replay) asserts the transport receives the sealed variant
+  with the plain string absent from the serialized bytes. Proof: the compiler refuses a construction
+  without the lambda (`No value passed for parameter 'sealText'`) and `:relay-client:jvmTest` 112,
+  `:shared-ui:jvmTest` 190, `:data-core:jvmTest` 92 and `:app:testDirectDebugUnitTest` 556 tests are
+  green with 0 failures. **What C2 does not do:** it does not stop iOS from sending clear text in the
+  promised-but-unsealable state — that is G4 below, and G4 blocks the tag.
 
 ## Dispositions
 
@@ -434,6 +442,30 @@ Dirty `iosApp/iosApp.xcodeproj/project.pbxproj` before the rebase, exact minimal
   --rerun --tests 'dev.j3pf.rp.ui.onboarding.OnboardingParityTest.OB-5*'` turns the class-level 1-in-3
   into 2-of-3 (and 6-of-6 with instrumentation), which is how this was measured.
   Nothing speculative was committed; the only change is this entry and the T27b block above.
+
+- L44 C2 landed as a compile-time guarantee plus a wire proof, with its limit stated instead of implied.
+  RED first: the three new wire tests failed on the old policy — `22 tests completed, 3 failed`, rc 1 in
+  3 s (`websocketWireSealsUserText`, `httpFallbackWireSealsUserText`,
+  `outboxReplayWirePreservesSealedUserText`) — and rule 1's RED is the compiler: deleting one argument
+  produced `e: ...ChatDeliveryPolicyTest.kt:240:17 No value passed for parameter 'sealText'`, compile
+  rc 1. Green: relay-client 112 tests (15 suites), shared-ui 190 (29), data-core 92 (19), app 556 (100
+  suites, 2 skipped), 0 failures and 0 errors everywhere. The app suite ran **once**, 8 m 18 s, and the
+  known OB-5 flake did not appear, so this unit has one clean app run and not two. The sealing lambda
+  kept its three-argument shape: the worker drafted a fourth `purpose` parameter and it was reverted,
+  because a policy that hardcodes "user.message" for every caller is indirection with no behaviour
+  behind it. iOS: `SharedAppController` now passes the expression Android passes, over `E2eContentHub`
+  from data-core commonMain, so the stub is gone and the module compiles only with a sealing lambda.
+  **Not** proven: iOS runtime behaviour, because no iOS test runs here, and the sealed branch needs a
+  populated hub that the shared module cannot install (`E2eContentHub.installForTest` is data-core
+  internal). No differential check was needed: the only shared signature touched is the policy
+  constructor, and its call sites are the two roots and the three test files named above.
+- G4 — **tag blocker, its own unit, approved by the owner after C2.** `E2eContent.sealForAgent` collapses
+  two different states into the same `TextOrSealed.Clear(plain)`: "the machine never announced `enc1`"
+  (where clear text is honest and the UI must not claim E2E) and "the machine announced `enc1` but we
+  have no key for it, or the pinned fingerprint changed" (where clear text is a confidentiality breach
+  with no signal). The unit must separate those two states, fail closed in the second with a visible,
+  truthful error and a re-pair path — "no key for this device, pair again" is not "the key changed" —
+  and assert on the wire that no plaintext leaves in that state on any of the three paths.
 
 ## Native review of the integration slice (gate verdict: one blocker, disproven)
 

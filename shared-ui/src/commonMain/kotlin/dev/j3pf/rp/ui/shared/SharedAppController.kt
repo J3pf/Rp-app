@@ -104,6 +104,7 @@ import dev.j3pf.rp.protocol.PromptCategory
 import dev.j3pf.rp.protocol.PromptResolved
 import dev.j3pf.rp.protocol.QuietHours
 import dev.j3pf.rp.protocol.ResolvedBy
+import dev.j3pf.rp.protocol.TextOrSealed
 import dev.j3pf.rp.protocol.Ulid
 import dev.j3pf.rp.protocol.UserMessage
 import dev.j3pf.rp.protocol.normalized
@@ -508,6 +509,10 @@ class SharedAppController(
             isWsConnected = isSocketConnected,
             requestWs = { wsClient.request(it) },
             httpSendMessage = { httpClient.sendMessage(it) },
+            sealText = { agentId, text, clientMsgId ->
+                E2eContentHub.current()?.sealForAgent(agentId, text, "user.message", clientMsgId)
+                    ?: TextOrSealed.Clear(text)
+            },
             newId = ::newId,
             now = ::currentTimeMillis,
         )

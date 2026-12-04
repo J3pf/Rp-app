@@ -32,13 +32,11 @@ class ChatDeliveryPolicy(
     private val httpSendMessage: suspend (UserMessage) -> ApiResult<*>,
     private val newId: () -> String,
     private val now: () -> Long,
+    /** Sella el texto según las claves disponibles del par (PROTOCOLO-V2 §4). */
+    private val sealText: (agentId: String, text: String, clientMsgId: String) -> TextOrSealed,
     private val delayMs: suspend (Long) -> Unit = { delay(it) },
     private val bumpOutboxAttempt: (suspend (String) -> Int?)? = null,
     private val maxOutboxAttempts: Int = MAX_OUTBOX_ATTEMPTS,
-    /** Sella el texto cuando el par tiene claves y `enc1` (PROTOCOLO-V2 §4); por defecto, claro. */
-    private val sealText: (agentId: String, text: String, clientMsgId: String) -> TextOrSealed = { _, text, _ ->
-        TextOrSealed.Clear(text)
-    },
 ) {
     private val attemptLock = RelayLock()
     private val outboxAttempts = mutableMapOf<String, Int>()

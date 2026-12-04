@@ -144,6 +144,7 @@ class ChatSessionTest {
                     httpSendMessage = { ApiResult.Ok(JsonObject(emptyMap())) },
                     newId = { "id-1" },
                     now = { 1000L },
+                    sealText = { _, text, _ -> dev.j3pf.rp.protocol.TextOrSealed.Clear(text) },
                 )
 
             val session =
@@ -194,6 +195,7 @@ class ChatSessionTest {
                     httpSendMessage = { ApiResult.Ok(JsonObject(emptyMap())) },
                     newId = { "msg-123" },
                     now = { 1000L },
+                    sealText = { _, text, _ -> dev.j3pf.rp.protocol.TextOrSealed.Clear(text) },
                 )
 
             val session =
@@ -238,6 +240,7 @@ class ChatSessionTest {
                     httpSendMessage = { ApiResult.Ok(JsonObject(emptyMap())) },
                     newId = { "id-1" },
                     now = { 1000L },
+                    sealText = { _, text, _ -> dev.j3pf.rp.protocol.TextOrSealed.Clear(text) },
                 )
 
             val session =
@@ -275,6 +278,7 @@ class ChatSessionTest {
                     httpSendMessage = { ApiResult.Ok(JsonObject(emptyMap())) },
                     newId = { "abort-id" },
                     now = { 1000L },
+                    sealText = { _, text, _ -> dev.j3pf.rp.protocol.TextOrSealed.Clear(text) },
                 )
 
             val session =
