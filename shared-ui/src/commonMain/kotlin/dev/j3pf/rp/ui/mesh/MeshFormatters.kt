@@ -138,8 +138,11 @@ fun formatMeshSubagentStatus(status: String): String =
         "working" -> "Trabajando"
         "done" -> "Terminado"
         "completed" -> "Completado"
-        "error" -> "Error"
+        "error", "failed" -> "Error"
+        "timed_out", "timeout" -> "Tiempo agotado"
         "stopped" -> "Detenido"
+        "cancelled" -> "Cancelado"
+        "aborted" -> "Abortado"
         else -> status.replace('_', ' ')
     }
 

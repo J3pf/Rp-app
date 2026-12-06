@@ -62,7 +62,11 @@ class MeshFormattersTest {
         assertEquals("Terminado", formatMeshSubagentStatus("done"))
         assertEquals("Completado", formatMeshSubagentStatus("completed"))
         assertEquals("Error", formatMeshSubagentStatus("error"))
+        assertEquals("Error", formatMeshSubagentStatus("failed"))
+        assertEquals("Tiempo agotado", formatMeshSubagentStatus("timed_out"))
         assertEquals("Detenido", formatMeshSubagentStatus("stopped"))
+        assertEquals("Cancelado", formatMeshSubagentStatus("cancelled"))
+        assertEquals("Abortado", formatMeshSubagentStatus("aborted"))
     }
 
     @Test

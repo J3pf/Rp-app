@@ -1217,10 +1217,19 @@ fun SubagentCard(
                             )
                         }
 
-                        "error" -> {
+                        "error", "failed" -> {
                             Text("✕", color = RpColors.danger, fontWeight = FontWeight.Bold)
                             Text(
                                 "error",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = RpColors.danger,
+                            )
+                        }
+
+                        "timed_out", "timeout" -> {
+                            Text("✕", color = RpColors.danger, fontWeight = FontWeight.Bold)
+                            Text(
+                                "tiempo agotado",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = RpColors.danger,
                             )
@@ -1230,6 +1239,15 @@ fun SubagentCard(
                             Text("■", color = MaterialTheme.colorScheme.outline, fontWeight = FontWeight.Bold)
                             Text(
                                 "detenido",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.outline,
+                            )
+                        }
+
+                        "aborted" -> {
+                            Text("■", color = MaterialTheme.colorScheme.outline, fontWeight = FontWeight.Bold)
+                            Text(
+                                "abortado",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.outline,
                             )
