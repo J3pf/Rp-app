@@ -218,7 +218,16 @@ object ChatReducer {
             for (info in subagents.values) {
                 val subKey = "subagent:${info.taskId}"
                 if (subKey !in itemKeys) {
-                    orderedItems.add(SubagentCardItem(subKey, info))
+                    val hasTool = info.taskId in tools || hasInlineToolCall(orderedItems, info.taskId)
+                    if (state.hasMoreOlder && info.status != "running" && !hasTool) {
+                        continue
+                    }
+                    val card = SubagentCardItem(subKey, info)
+                    if (!hasTool) {
+                        insertSubagentCardChronologicallyInto(orderedItems, card)
+                    } else {
+                        orderedItems.add(card)
+                    }
                     itemKeys.add(subKey)
                 }
             }
@@ -269,13 +278,16 @@ object ChatReducer {
                     oldestEntryIndex = null,
                 )
         }
+        val updatePagination = fullReplay || state.items.isEmpty()
+        if (updatePagination) {
+            s = s.copy(hasMoreOlder = h.hasMoreOlder)
+        }
         if (fullReplay) {
             s = applyEntries(s, h.entries, h.epoch)
             s = s.copy(lastSeq = 0)
         }
         for (ev in h.events.sortedBy { it.seq }) s = reduce(s, ev.copy(epoch = ev.epoch ?: h.epoch), now)
         h.liveFromSeq?.let { live -> if (live > s.lastSeq) s = s.copy(lastSeq = live) }
-        val updatePagination = fullReplay || state.items.isEmpty()
         return s.copy(
             needsResync = false,
             hasMoreOlder = if (updatePagination) h.hasMoreOlder else s.hasMoreOlder,
@@ -293,7 +305,7 @@ object ChatReducer {
         if (page.epoch != null && state.epoch != null && page.epoch != state.epoch) {
             return state.copy(hasMoreOlder = false)
         }
-        var older = ChatState(epoch = state.epoch ?: page.epoch)
+        var older = ChatState(epoch = state.epoch ?: page.epoch, hasMoreOlder = page.hasMoreOlder)
         if (page.entries.isNotEmpty()) {
             older = applyEntries(older, page.entries, older.epoch)
             older = older.copy(lastSeq = 0)
@@ -301,18 +313,31 @@ object ChatReducer {
         for (ev in page.events.sortedBy { it.seq }) {
             older = reduce(older, ev.copy(epoch = ev.epoch ?: older.epoch), now)
         }
+        val mergedSubagents =
+            when {
+                older.subagents.isEmpty() -> state.subagents
+                state.subagents.isEmpty() -> older.subagents
+                else -> older.subagents + state.subagents
+            }
+        val olderInlineToolCallIds = collectInlineToolCallIds(older.items)
         val existingKeys = state.items.mapTo(HashSet(state.items.size)) { it.key }
         val newOlderItems = older.items.filter { it.key !in existingKeys }
-        val mergedItems =
-            if (newOlderItems.isEmpty()) {
+        val filteredStateItems =
+            if (olderInlineToolCallIds.isEmpty()) {
                 state.items
             } else {
-                ArrayList<ChatItem>(newOlderItems.size + state.items.size).apply {
+                state.items.filterNot { it is SubagentCardItem && it.info.taskId in olderInlineToolCallIds }
+            }
+        val mergedItems =
+            if (newOlderItems.isEmpty()) {
+                filteredStateItems
+            } else {
+                ArrayList<ChatItem>(newOlderItems.size + filteredStateItems.size).apply {
                     addAll(newOlderItems)
-                    addAll(state.items)
+                    addAll(filteredStateItems)
                 }
             }
-        val mergedTools =
+        val rawMergedTools =
             if (older.tools.isEmpty()) {
                 state.tools
             } else {
@@ -321,9 +346,21 @@ object ChatReducer {
                     putAll(state.tools)
                 }
             }
+        val mergedTools =
+            if (mergedSubagents.isEmpty() || rawMergedTools.isEmpty()) {
+                rawMergedTools
+            } else {
+                LinkedHashMap<String, ToolRun>(rawMergedTools.size).apply {
+                    for ((id, run) in rawMergedTools) {
+                        val sub = mergedSubagents[id]
+                        put(id, if (sub != null && run.subagent == null) run.copy(subagent = sub) else run)
+                    }
+                }
+            }
         return state.copy(
             items = mergedItems,
             tools = mergedTools,
+            subagents = mergedSubagents,
             hasMoreOlder = page.hasMoreOlder,
             oldestSeq = page.oldestSeq,
             oldestEntryIndex = page.oldestEntryIndex,
@@ -980,7 +1017,14 @@ object ChatReducer {
             if (idx >= 0) {
                 s.items.mapIndexed { i, itm -> if (i == idx) card else itm }
             } else {
-                s.items + card
+                val hasTool = taskId in tools || hasInlineToolCall(s.items, taskId)
+                when {
+                    // Completed subagent whose ToolCall lives in an unloaded older page: keep cached in `subagents`
+                    // so `prependOlderHistory` hydrates it in chronological order without piling cards at the bottom.
+                    s.hasMoreOlder && info.status != "running" && !hasTool -> s.items
+                    !hasTool -> insertSubagentCardChronologically(s.items, card)
+                    else -> s.items + card
+                }
             }
 
         return s.copy(
@@ -988,6 +1032,77 @@ object ChatReducer {
             tools = tools,
             items = items,
         )
+    }
+
+    private fun hasInlineToolCall(
+        items: List<ChatItem>,
+        toolCallId: String,
+    ): Boolean =
+        items.any { item ->
+            item is AssistantMsg && item.blocks.any { it is Block.ToolCall && it.toolCallId == toolCallId }
+        }
+
+    private fun collectInlineToolCallIds(items: List<ChatItem>): Set<String> {
+        val ids = HashSet<String>()
+        for (item in items) {
+            if (item is AssistantMsg) {
+                for (block in item.blocks) {
+                    if (block is Block.ToolCall && block.toolCallId != null) {
+                        ids.add(block.toolCallId)
+                    }
+                }
+            }
+        }
+        return ids
+    }
+
+    private fun itemTimestampOf(item: ChatItem): Long? =
+        when (item) {
+            is UserMsg -> item.at.takeIf { it > 0L }
+            is AssistantMsg -> item.at.takeIf { it > 0L }
+            is SubagentCardItem -> item.info.startedAt.takeIf { it > 0L }
+            is PromptCard -> item.prompt.openedAt?.takeIf { it > 0L }
+            is SystemNote -> null
+        }
+
+    private fun insertSubagentCardChronologically(
+        items: List<ChatItem>,
+        card: SubagentCardItem,
+    ): List<ChatItem> {
+        val ts = card.info.startedAt
+        if (ts <= 0L || items.isEmpty()) return items + card
+        val insertIdx =
+            items.indexOfFirst { item ->
+                val itemTs = itemTimestampOf(item)
+                itemTs != null && itemTs > ts
+            }
+        if (insertIdx < 0) return items + card
+        return ArrayList<ChatItem>(items.size + 1).apply {
+            addAll(items.subList(0, insertIdx))
+            add(card)
+            addAll(items.subList(insertIdx, items.size))
+        }
+    }
+
+    private fun insertSubagentCardChronologicallyInto(
+        items: ArrayList<ChatItem>,
+        card: SubagentCardItem,
+    ) {
+        val ts = card.info.startedAt
+        if (ts <= 0L || items.isEmpty()) {
+            items.add(card)
+            return
+        }
+        val insertIdx =
+            items.indexOfFirst { item ->
+                val itemTs = itemTimestampOf(item)
+                itemTs != null && itemTs > ts
+            }
+        if (insertIdx < 0) {
+            items.add(card)
+        } else {
+            items.add(insertIdx, card)
+        }
     }
 
     // ─────────────────────── Historial ───────────────────────

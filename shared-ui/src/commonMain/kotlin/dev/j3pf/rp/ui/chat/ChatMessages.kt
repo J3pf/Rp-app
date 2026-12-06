@@ -1226,6 +1226,15 @@ fun SubagentCard(
                             )
                         }
 
+                        "stopped", "cancelled" -> {
+                            Text("■", color = MaterialTheme.colorScheme.outline, fontWeight = FontWeight.Bold)
+                            Text(
+                                "detenido",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.outline,
+                            )
+                        }
+
                         else -> {
                             Text(
                                 info.status,

@@ -2,8 +2,10 @@ package dev.j3pf.rp.chat
 
 import dev.j3pf.rp.protocol.AgentEvent
 import dev.j3pf.rp.protocol.AgentHistory
+import dev.j3pf.rp.protocol.AgentHistoryPage
 import dev.j3pf.rp.protocol.Answer
 import dev.j3pf.rp.protocol.Entry
+import dev.j3pf.rp.protocol.EntryKind
 import dev.j3pf.rp.protocol.Envelope
 import dev.j3pf.rp.protocol.Prompt
 import dev.j3pf.rp.protocol.PromptResolved
@@ -831,5 +833,130 @@ class ChatReducerTest {
         assertEquals(listOf("Ronda 2 en verde", "Cerró la Oleada 1 completa", "si adelante"), texts)
         assertEquals(211L, s.lastSeq)
         assertFalse(s.needsResync)
+    }
+
+    @Test
+    fun `paginated history hides completed subagents from unloaded pages and hydrates them on prependOlderHistory`() {
+        val tailHistory =
+            AgentHistory(
+                agentId = "a",
+                epoch = "E1",
+                entries =
+                    listOf(
+                        Entry(
+                            eid = "u20",
+                            kind = EntryKind.USER,
+                            at = 5000L,
+                            msg = RpJson.parseToJsonElement("""{"role":"user","timestamp":5000,"content":"seguimos"}""") as JsonObject,
+                        ),
+                        Entry(
+                            eid = "a21",
+                            kind = EntryKind.ASSISTANT,
+                            at = 6000L,
+                            msg =
+                                RpJson.parseToJsonElement(
+                                    """{"role":"assistant","timestamp":6000,"content":[{"type":"text","text":"Listo final"}]}""",
+                                ) as JsonObject,
+                        ),
+                    ),
+                events =
+                    listOf(
+                        // Completed subagent from an earlier unloaded page (should NOT be dumped at bottom!)
+                        ev(
+                            50,
+                            """{"type":"subagent_update","taskId":"agy:tc-old-1","agent":"research","label":"Old subagent","status":"done","startedAt":1500}""",
+                            epoch = "E1",
+                        ),
+                        // Still-running subagent from an earlier unloaded page (SHOULD remain visible!)
+                        ev(
+                            51,
+                            """{"type":"subagent_update","taskId":"agy:tc-live-2","agent":"worker","label":"Live subagent","status":"running","startedAt":2500}""",
+                            epoch = "E1",
+                        ),
+                    ),
+                hasMoreOlder = true,
+                oldestEntryIndex = 20,
+                liveFromSeq = 51L,
+            )
+
+        var s = ChatReducer.applyHistory(ChatState(), tailHistory)
+
+        // Cached in s.subagents even though its card is hidden until its page loads
+        assertNotNull(s.subagents["agy:tc-old-1"])
+        assertNotNull(s.subagents["agy:tc-live-2"])
+        assertEquals(null, s.items.firstOrNull { it.key == "subagent:agy:tc-old-1" })
+        assertNotNull(s.items.firstOrNull { it.key == "subagent:agy:tc-live-2" })
+
+        // Now user scrolls up and loads the older page containing agy:tc-old-1's AssistantMsg + ToolCall
+        val olderPage =
+            AgentHistoryPage(
+                agentId = "a",
+                epoch = "E1",
+                entries =
+                    listOf(
+                        Entry(
+                            eid = "a10",
+                            kind = EntryKind.ASSISTANT,
+                            at = 1400L,
+                            msg =
+                                RpJson.parseToJsonElement(
+                                    """{"role":"assistant","timestamp":1400,"content":[{"type":"toolCall","id":"agy:tc-old-1","name":"invoke_subagent","arguments":{}}]}""",
+                                ) as JsonObject,
+                        ),
+                    ),
+                hasMoreOlder = false,
+                oldestEntryIndex = 0,
+            )
+        s = ChatReducer.prependOlderHistory(s, olderPage)
+
+        // Older ToolRun is enriched with cached SubagentInfo and sits in chronological order (first item)
+        assertEquals("Old subagent", s.tools["agy:tc-old-1"]?.subagent?.label)
+        assertEquals("done", s.tools["agy:tc-old-1"]?.subagent?.status)
+        assertTrue(s.items.first() is AssistantMsg)
+        assertEquals(1400L, (s.items.first() as AssistantMsg).at)
+    }
+
+    @Test
+    fun `standalone subagent_update replayed after later messages is inserted chronologically by startedAt`() {
+        val h =
+            AgentHistory(
+                agentId = "a",
+                epoch = "E1",
+                entries =
+                    listOf(
+                        Entry(
+                            eid = "u1",
+                            kind = EntryKind.USER,
+                            at = 1000L,
+                            msg = RpJson.parseToJsonElement("""{"role":"user","timestamp":1000,"content":"primero"}""") as JsonObject,
+                        ),
+                        Entry(
+                            eid = "a2",
+                            kind = EntryKind.ASSISTANT,
+                            at = 3000L,
+                            msg =
+                                RpJson.parseToJsonElement(
+                                    """{"role":"assistant","timestamp":3000,"content":[{"type":"text","text":"respuesta final"}]}""",
+                                ) as JsonObject,
+                        ),
+                    ),
+                events =
+                    listOf(
+                        ev(
+                            10,
+                            """{"type":"subagent_update","taskId":"sub-mid","agent":"research","label":"Mid task","status":"done","startedAt":2000}""",
+                            epoch = "E1",
+                        ),
+                    ),
+                hasMoreOlder = false,
+                liveFromSeq = 10L,
+            )
+
+        val s = ChatReducer.applyHistory(ChatState(), h)
+        assertEquals(3, s.items.size)
+        assertTrue(s.items[0] is UserMsg)
+        assertTrue(s.items[1] is SubagentCardItem)
+        assertEquals("subagent:sub-mid", s.items[1].key)
+        assertTrue(s.items[2] is AssistantMsg)
     }
 }
