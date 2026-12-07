@@ -2,6 +2,7 @@ package dev.j3pf.rp.ui.newagent
 
 import dev.j3pf.rp.protocol.HerdrLayout
 import dev.j3pf.rp.protocol.HostInfo
+import dev.j3pf.rp.protocol.HostWorkspace
 import dev.j3pf.rp.protocol.MachineSummary
 
 /** Dónde crear el agente cuando la PC tiene herdr (PLAN-APP §3). */
@@ -15,6 +16,7 @@ data class NewAgentForm(
     val machineId: String? = null,
     val path: String = "",
     val dirs: List<String> = emptyList(),
+    val workspaces: List<HostWorkspace> = emptyList(),
     val loadingDirs: Boolean = false,
     val launcher: String? = null,
     val backend: String? = null,

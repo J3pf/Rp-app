@@ -144,6 +144,7 @@ data class ChatTopBarActions(
     val onDownloadFile: ((String) -> Unit)? = null,
     val onBrowseFiles: (() -> Unit)? = null,
     val onBrowseMemory: (() -> Unit)? = null,
+    val onOpenGentleControl: (() -> Unit)? = null,
     val onToggleHandsFreeVoice: (() -> Unit)? = null,
     val onStopSpeaking: (() -> Unit)? = null,
     val onOpenLiveTerminal: (() -> Unit)? = null,
@@ -258,6 +259,7 @@ fun ChatTopBar(
     val onDownloadFile = actions.onDownloadFile
     val onBrowseFiles = actions.onBrowseFiles
     val onBrowseMemory = actions.onBrowseMemory
+    val onOpenGentleControl = actions.onOpenGentleControl
     val handsFreeVoice = state.handsFreeVoice
     val isSpeaking = state.isSpeaking
     val onToggleHandsFreeVoice = actions.onToggleHandsFreeVoice
@@ -511,6 +513,15 @@ fun ChatTopBar(
                             onClick = {
                                 menu = false
                                 onBrowseMemory()
+                            },
+                        )
+                    }
+                    if (!readOnly && onOpenGentleControl != null && supportsGentleControl(agent)) {
+                        DropdownMenuItem(
+                            text = { Text("Control Gentle…") },
+                            onClick = {
+                                menu = false
+                                onOpenGentleControl()
                             },
                         )
                     }

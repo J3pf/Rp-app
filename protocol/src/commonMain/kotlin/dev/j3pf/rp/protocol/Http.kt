@@ -157,9 +157,19 @@ data class HostListDirs(
 )
 
 @Serializable
+data class HostWorkspace(
+    val name: String,
+    val path: String,
+    val active: Boolean? = null,
+    val tabs: Int? = null,
+    val source: String? = null,
+)
+
+@Serializable
 data class HostDirs(
     val path: String,
     val dirs: List<String> = emptyList(),
+    val workspaces: List<HostWorkspace> = emptyList(),
 )
 
 @Serializable
@@ -386,6 +396,90 @@ data class HostMemoryResult(
     val project: String? = null,
     val observations: List<HostMemoryObservation> = emptyList(),
     val hasMore: Boolean = false,
+    val error: String? = null,
+)
+
+@Serializable
+data class AgentControlRequest(
+    val agentId: String,
+    val action: String,
+    val mode: String? = null,
+    val enabled: Boolean? = null,
+    val scope: String? = null,
+    val taskId: String? = null,
+)
+
+@Serializable
+data class GentlePermissionsState(
+    val available: Boolean = false,
+    val mode: String? = null,
+    val defaultMode: String? = null,
+    val yolo: Boolean? = null,
+)
+
+@Serializable
+data class GentleReviewScopes(
+    val global: String = "unknown",
+    val clone: String = "unknown",
+)
+
+@Serializable
+data class GentleReviewState(
+    val available: Boolean = false,
+    val effective: String = "unknown",
+    val source: String = "unknown",
+    val scopes: GentleReviewScopes = GentleReviewScopes(),
+)
+
+@Serializable
+data class GentleSubagentUsage(
+    val total: Double = 0.0,
+    val cost: Double = 0.0,
+    val input: Double? = null,
+    val output: Double? = null,
+    val cache: Double? = null,
+    val reasoning: Double? = null,
+)
+
+@Serializable
+data class GentleSubagentItem(
+    val id: String,
+    val agent: String = "subagent",
+    val status: String = "unknown",
+    val model: String = "",
+    val modelSource: String? = null,
+    val fallbackFrom: String? = null,
+    val thinking: String? = null,
+    val lastStep: String = "",
+    val usage: GentleSubagentUsage = GentleSubagentUsage(),
+    val turns: Int? = null,
+    val toolCalls: Int? = null,
+    val activeTool: String? = null,
+)
+
+@Serializable
+data class GentleSubagentsState(
+    val available: Boolean = false,
+    val items: List<GentleSubagentItem> = emptyList(),
+)
+
+@Serializable
+data class GentleSubagentCancelResult(
+    val taskId: String,
+    val requested: Boolean = false,
+    val changed: Boolean = false,
+)
+
+@Serializable
+data class AgentControlResult(
+    val reqId: String = "",
+    val agentId: String? = null,
+    val ok: Boolean = false,
+    val action: String = "",
+    val permissions: GentlePermissionsState? = null,
+    val review: GentleReviewState? = null,
+    val subagents: GentleSubagentsState? = null,
+    val cancelled: GentleSubagentCancelResult? = null,
     val error: String? = null,
 )
 

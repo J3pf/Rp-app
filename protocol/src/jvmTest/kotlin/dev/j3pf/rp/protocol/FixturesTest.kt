@@ -70,8 +70,10 @@ class FixturesTest {
                     MsgType.PROMPT_RESOLVED -> env.body<PromptResolved>()
                     MsgType.PROMPT_ANSWER_RESULT -> env.body<PromptAnswerResult>()
                     MsgType.USER_MESSAGE_ACK -> env.body<UserMessageAck>()
+                    MsgType.AGENT_CONTROL_RESULT -> env.body<AgentControlResult>()
                     MsgType.PUSH_NOTIFY -> env.body<PushNotify>()
                     MsgType.HOSTS_UPDATE -> env.body<HostsUpdate>()
+                    MsgType.HOST_DIRS -> env.body<HostDirs>()
                     MsgType.HOST_FILE_EXPORT_RESULT -> env.body<HostFileExportResult>()
                     MsgType.HOST_FILES_LIST_RESULT -> env.body<HostFilesListResult>()
                     MsgType.HOST_FILE_READ_RESULT -> env.body<HostFileReadResult>()
@@ -174,6 +176,10 @@ class FixturesTest {
 
                     MsgType.USER_MESSAGE -> {
                         RpJson.encodeToJsonElement(UserMessage.serializer(), env.body<UserMessage>())
+                    }
+
+                    MsgType.AGENT_CONTROL -> {
+                        RpJson.encodeToJsonElement(AgentControlRequest.serializer(), env.body<AgentControlRequest>())
                     }
 
                     MsgType.PROMPT_ANSWER -> {

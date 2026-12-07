@@ -165,6 +165,34 @@ fun NewAgentContent(
             if (f.machineId != null) {
                 // 2) Carpeta
                 SectionTitle("2 · Carpeta")
+                if (f.workspaces.isNotEmpty()) {
+                    Text(
+                        text = "Workspaces de Gentle Desktop",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                    )
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        f.workspaces.forEach { ws ->
+                            val selected = f.path.trimEnd('/', '\\') == ws.path.trimEnd('/', '\\')
+                            val label =
+                                buildString {
+                                    if (ws.active == true) append("● ")
+                                    append(ws.name)
+                                    val tabs = ws.tabs
+                                    if (tabs != null && tabs > 0) append(" ($tabs)")
+                                }
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onOpenDir(ws.path) },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                }
                 val roots = ui.host?.roots.orEmpty()
                 if (roots.size > 1) {
                     Row(

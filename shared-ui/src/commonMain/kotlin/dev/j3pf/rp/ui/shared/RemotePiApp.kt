@@ -80,7 +80,9 @@ import dev.j3pf.rp.ui.chat.nextHandsFreeSpeechRate
 import dev.j3pf.rp.ui.chat.ImagePreviewCropDialog
 import dev.j3pf.rp.ui.chat.InfoDialog
 import dev.j3pf.rp.ui.chat.LiveTerminalSheet
+import dev.j3pf.rp.ui.chat.GentleControlSheet
 import dev.j3pf.rp.ui.chat.MemoryBrowserSheet
+import dev.j3pf.rp.ui.chat.supportsGentleControl
 import dev.j3pf.rp.ui.chat.MessageList
 import dev.j3pf.rp.ui.chat.MultitaskGroupingMode
 import dev.j3pf.rp.ui.chat.MultitaskSwitcherOverlay
@@ -1032,6 +1034,7 @@ private fun SharedChatScreen(
     var showQuickShortcuts by remember(agentId) { mutableStateOf(false) }
     var showFileBrowser by remember(agentId) { mutableStateOf(false) }
     var showMemoryBrowser by remember(agentId) { mutableStateOf(false) }
+    var showGentleControl by remember(agentId) { mutableStateOf(false) }
     var showLiveTerminal by remember(agentId) { mutableStateOf(false) }
     val liveTerminalTarget = remember(agent) { resolveLiveTerminalTarget(agent) }
     var fileSuggestions by remember(agentId) { mutableStateOf<List<HostFileEntry>>(emptyList()) }
@@ -1202,6 +1205,12 @@ private fun SharedChatScreen(
                             onBrowseMemory =
                                 if (!effectiveReadOnly && agent?.online == true && !agent.redacted) {
                                     { showMemoryBrowser = true }
+                                } else {
+                                    null
+                                },
+                            onOpenGentleControl =
+                                if (!effectiveReadOnly && supportsGentleControl(agent)) {
+                                    { showGentleControl = true }
                                 } else {
                                     null
                                 },
@@ -1530,6 +1539,16 @@ private fun SharedChatScreen(
                 showMemoryBrowser = false
             },
             onDismiss = { showMemoryBrowser = false },
+        )
+    }
+
+    if (showGentleControl && agent != null) {
+        GentleControlSheet(
+            onLoadState = { appController.getGentleControlState(agent) },
+            onSetPermissionMode = { mode -> appController.setGentlePermissionMode(agent, mode) },
+            onSetReviewMode = { enabled, scope -> appController.setGentleReviewMode(agent, enabled, scope) },
+            onCancelSubagent = { taskId -> appController.cancelGentleSubagent(agent, taskId) },
+            onDismiss = { showGentleControl = false },
         )
     }
 

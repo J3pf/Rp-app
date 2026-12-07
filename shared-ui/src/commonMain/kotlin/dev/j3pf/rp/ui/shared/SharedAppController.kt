@@ -43,6 +43,8 @@ import dev.j3pf.rp.data.secure.InMemorySecretKeyValueBacking
 import dev.j3pf.rp.data.secure.Session
 import dev.j3pf.rp.protocol.AgentArchivedList
 import dev.j3pf.rp.protocol.AgentArchivedRequest
+import dev.j3pf.rp.protocol.AgentControlRequest
+import dev.j3pf.rp.protocol.AgentControlResult
 import dev.j3pf.rp.protocol.AgentEvent
 import dev.j3pf.rp.protocol.AgentHistory
 import dev.j3pf.rp.protocol.AgentRef
@@ -1808,6 +1810,78 @@ class SharedAppController(
         }
     }
 
+    suspend fun getGentleControlState(agent: AgentSummary?): Result<AgentControlResult> =
+        sendGentleControl(agent = agent, action = "get_state")
+
+    suspend fun setGentlePermissionMode(
+        agent: AgentSummary?,
+        mode: String,
+    ): Result<AgentControlResult> =
+        sendGentleControl(agent = agent, action = "set_permission_mode", mode = mode)
+
+    suspend fun setGentleReviewMode(
+        agent: AgentSummary?,
+        enabled: Boolean,
+        scope: String = "clone",
+    ): Result<AgentControlResult> =
+        sendGentleControl(agent = agent, action = "set_review_mode", enabled = enabled, scope = scope)
+
+    suspend fun cancelGentleSubagent(
+        agent: AgentSummary?,
+        taskId: String,
+    ): Result<AgentControlResult> =
+        sendGentleControl(agent = agent, action = "cancel_subagent", taskId = taskId.trim().take(128))
+
+    private suspend fun sendGentleControl(
+        agent: AgentSummary?,
+        action: String,
+        mode: String? = null,
+        enabled: Boolean? = null,
+        scope: String? = null,
+        taskId: String? = null,
+    ): Result<AgentControlResult> {
+        val target = agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
+        if (!target.online || target.redacted) {
+            return Result.failure(IllegalStateException("Control Gentle no disponible para esta sesión"))
+        }
+        val authPrompt = gentleControlBiometricPrompt(action = action, mode = mode, enabled = enabled, scope = scope)
+        if (authPrompt != null) {
+            when (biometricAuthorizer.authenticate(authPrompt.first, authPrompt.second)) {
+                BiometricAuthResult.OK -> {}
+                BiometricAuthResult.UNAVAILABLE ->
+                    return Result.failure(
+                        IllegalStateException("Configura un bloqueo de pantalla para autorizar esta acción"),
+                    )
+                BiometricAuthResult.FAILED ->
+                    return Result.failure(IllegalStateException("Autenticación biométrica cancelada"))
+            }
+        }
+        return when (
+            val reply =
+                wsClient.request(
+                    Envelope.of(
+                        MsgType.AGENT_CONTROL,
+                        AgentControlRequest(
+                            agentId = target.agentId,
+                            action = action,
+                            mode = mode,
+                            enabled = enabled,
+                            scope = scope,
+                            taskId = taskId,
+                        ),
+                        id = newId(),
+                    ),
+                    timeoutMs = 12_000L,
+                )
+        ) {
+            is WsReply.Ok ->
+                runCatching { reply.envelope.body<AgentControlResult>() }
+                    .fold(onSuccess = { Result.success(it) }, onFailure = { Result.failure(it) })
+            is WsReply.Error -> Result.failure(IllegalStateException(reply.message.ifBlank { reply.code }))
+            else -> Result.failure(IllegalStateException("Sin respuesta del agente"))
+        }
+    }
+
     private val termUnlock = dev.j3pf.rp.ui.chat.TermUnlockWindow()
 
     fun clearTermUnlock() {
@@ -2071,7 +2145,14 @@ class SharedAppController(
                 is WsReply.Ok -> {
                     val hostDirs = runCatching { reply.envelope.body<HostDirs>() }.getOrNull()
                     val dirs = hostDirs?.dirs?.sorted().orEmpty()
-                    _newAgentForm.update { it.copy(dirs = dirs, loadingDirs = false) }
+                    val workspaces = hostDirs?.workspaces.orEmpty()
+                    _newAgentForm.update {
+                        it.copy(
+                            dirs = dirs,
+                            workspaces = if (workspaces.isNotEmpty()) workspaces else it.workspaces,
+                            loadingDirs = false,
+                        )
+                    }
                 }
 
                 is WsReply.Error -> {
@@ -3130,3 +3211,30 @@ internal fun createInMemorySocketController(
         connState = socketPolicy.state,
     ).also { controllerRef = it }
 }
+
+internal fun gentleControlBiometricPrompt(
+    action: String,
+    mode: String? = null,
+    enabled: Boolean? = null,
+    scope: String? = null,
+): Pair<String, String>? =
+    when (action) {
+        "set_permission_mode" -> {
+            val normalized = mode?.trim()?.lowercase()
+            if (normalized == "normal") {
+                null
+            } else {
+                val label = normalized?.uppercase()?.ifBlank { "DESCONOCIDO" } ?: "DESCONOCIDO"
+                "Cambiar modo de permisos" to "Autoriza cambiar esta sesión a modo $label"
+            }
+        }
+        "set_review_mode" -> {
+            if (enabled == true) {
+                null
+            } else {
+                val scopeLabel = if (scope == "global") "global" else "este repositorio"
+                "Desactivar modo revisión (RDD)" to "Autoriza desactivar la revisión automática ($scopeLabel)"
+            }
+        }
+        else -> null
+    }
