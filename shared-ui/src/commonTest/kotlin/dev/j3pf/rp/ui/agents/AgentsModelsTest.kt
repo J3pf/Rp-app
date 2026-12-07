@@ -3,7 +3,9 @@ package dev.j3pf.rp.ui.agents
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.HerdrInfo
 import dev.j3pf.rp.protocol.MachineSummary
+import dev.j3pf.rp.protocol.ModelInfo
 import dev.j3pf.rp.protocol.Prompt
+import dev.j3pf.rp.ui.chat.SlashCommandCatalogs
 import dev.j3pf.rp.protocol.formatCompactTokens
 import dev.j3pf.rp.protocol.parseHerdrTabMeta
 import kotlin.test.Test
@@ -110,6 +112,54 @@ class AgentsModelsTest {
         val pi = filterAgentGroups(groups, SessionQuickFilter.PI, "")
         assertEquals(1, pi.size)
         assertEquals(listOf("a-working", "a-offline"), pi[0].agents.map { it.agentId })
+    }
+
+    @Test
+    fun filterAgentGroupsSeparatesPiFromClaudeAndCodex() {
+        val piAgent = agentWorking.copy(agentId = "a-pi", launcher = "pi")
+        val gentleAgent = agentWorking.copy(agentId = "a-gentle", launcher = "gentle-shell")
+        val claudeAgent = agentWorking.copy(agentId = "a-claude", launcher = "claude")
+        val codexAgent = agentWorking.copy(agentId = "a-codex", launcher = "codex")
+        val agyAgent = agentPrompt.copy(agentId = "a-agy", launcher = "agy")
+        val groups = listOf(MachineGroup(machine, listOf(piAgent, gentleAgent, claudeAgent, codexAgent, agyAgent)))
+
+        val pi = filterAgentGroups(groups, SessionQuickFilter.PI, "")
+        assertEquals(listOf("a-pi", "a-gentle"), pi.single().agents.map { it.agentId })
+
+        val claude = filterAgentGroups(groups, SessionQuickFilter.CLAUDE, "")
+        assertEquals(listOf("a-claude"), claude.single().agents.map { it.agentId })
+
+        val codex = filterAgentGroups(groups, SessionQuickFilter.CODEX, "")
+        assertEquals(listOf("a-codex"), codex.single().agents.map { it.agentId })
+    }
+
+    @Test
+    fun slashCommandCatalogPrefersExplicitLauncherOverModelProvider() {
+        val piWithClaude =
+            agentWorking.copy(
+                launcher = "pi",
+                model = ModelInfo(provider = "anthropic", id = "claude-sonnet-4-6"),
+            )
+        val gentleWithOpenAi =
+            agentWorking.copy(
+                launcher = "gentle-shell",
+                model = ModelInfo(provider = "openai", id = "gpt-5.4-codex"),
+            )
+        val claudeCli =
+            agentWorking.copy(
+                launcher = "claude",
+                model = ModelInfo(provider = "anthropic", id = "claude-opus-4-6"),
+            )
+        val codexCli =
+            agentWorking.copy(
+                launcher = "codex",
+                model = ModelInfo(provider = "openai", id = "gpt-5.5"),
+            )
+
+        assertEquals(SlashCommandCatalogs.PI, SlashCommandCatalogs.resolve(piWithClaude))
+        assertEquals(SlashCommandCatalogs.GENTLE_SHELL, SlashCommandCatalogs.resolve(gentleWithOpenAi))
+        assertEquals(SlashCommandCatalogs.CLAUDE, SlashCommandCatalogs.resolve(claudeCli))
+        assertEquals(SlashCommandCatalogs.CODEX, SlashCommandCatalogs.resolve(codexCli))
     }
 
     @Test

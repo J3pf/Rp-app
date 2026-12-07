@@ -108,6 +108,8 @@ fun SessionsSectionHeader(
     onToggleSearch: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     modifier: Modifier = Modifier,
+    hasClaude: Boolean = false,
+    hasCodex: Boolean = false,
     viewMode: String = AppSettings.AGENTS_VIEW_LIST,
     onToggleViewMode: (() -> Unit)? = null,
 ) {
@@ -168,6 +170,8 @@ fun SessionsSectionHeader(
                             add(SessionQuickFilter.ACTIVE)
                             if (hasAgy) add(SessionQuickFilter.AGY)
                             if (hasPi) add(SessionQuickFilter.PI)
+                            if (hasClaude) add(SessionQuickFilter.CLAUDE)
+                            if (hasCodex) add(SessionQuickFilter.CODEX)
                         }
                     visibleFilters.forEach { filter ->
                         val isSelected = selectedFilter == filter
@@ -499,8 +503,10 @@ fun AgentsContent(
         }
 
     val totalVisibleAgents = remember(filteredGroups) { filteredGroups.sumOf { it.agents.size } }
-    val hasAgy = remember(state.allAgents) { state.allAgents.any { it.launcher == "agy" } }
-    val hasPi = remember(state.allAgents) { state.allAgents.any { it.launcher != "agy" } }
+    val hasAgy = remember(state.allAgents) { state.allAgents.any { it.launcher?.lowercase()?.trim() == "agy" } }
+    val hasPi = remember(state.allAgents) { state.allAgents.any { it.isNativePiSession() } }
+    val hasClaude = remember(state.allAgents) { state.allAgents.any { it.isClaudeSession() } }
+    val hasCodex = remember(state.allAgents) { state.allAgents.any { it.isCodexSession() } }
     val reducedMotion = LocalReducedMotion.current
 
     val currentAgentIds = remember(state.allAgents) { state.allAgents.map { it.agentId }.toSet() }
@@ -609,6 +615,8 @@ fun AgentsContent(
                     totalCount = totalVisibleAgents,
                     hasAgy = hasAgy,
                     hasPi = hasPi,
+                    hasClaude = hasClaude,
+                    hasCodex = hasCodex,
                     selectedFilter = quickFilter,
                     onSelectFilter = { quickFilter = it },
                     searchActive = searchActive,

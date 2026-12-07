@@ -214,12 +214,15 @@ object SlashCommandCatalogs {
                 ?.trim()
 
         return when {
-            launcher == "agy" || launcher == "antigravity" || modelId == "antigravity" -> ANTIGRAVITY
-            launcher == "claude" || provider == "anthropic" || modelId?.contains("claude") == true -> CLAUDE
-            launcher == "codex" || provider == "openai" || modelId?.contains("codex") == true -> CODEX
+            launcher == "agy" || launcher == "antigravity" -> ANTIGRAVITY
+            launcher == "claude" || launcher == "claude-code" -> CLAUDE
+            launcher == "codex" -> CODEX
             launcher == "gentle-shell" || launcher == "opencode" -> GENTLE_SHELL
             launcher == "bash" || launcher == "zsh" || launcher == "sh" || launcher == "tmux" || launcher == "terminal" -> TERMINAL
             launcher == "pi" -> PI
+            modelId == "antigravity" -> ANTIGRAVITY
+            provider == "anthropic" || modelId?.contains("claude") == true -> CLAUDE
+            provider == "openai" || modelId?.contains("codex") == true -> CODEX
             else -> PI
         }
     }

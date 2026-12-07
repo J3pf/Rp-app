@@ -351,7 +351,10 @@ fun ChatComposer(
                     }
                 }
             }
-            val isHerdrAgent = agent?.herdr != null || (agent != null && agent.launcher != "pi")
+            val normalizedLauncher = agent?.launcher?.lowercase()?.trim().orEmpty()
+            val isExternalAgent =
+                normalizedLauncher in setOf("agy", "antigravity", "claude", "claude-code", "codex", "opencode", "gemini", "copilot")
+            val isHerdrAgent = agent?.herdr != null || (agent != null && isExternalAgent)
             val showQuickShortcuts = showShortcuts && !isSlashText && attachments.isEmpty()
             if (!isHerdrAgent || isSlashText || showQuickShortcuts) {
                 val composerScrollState = rememberScrollState()

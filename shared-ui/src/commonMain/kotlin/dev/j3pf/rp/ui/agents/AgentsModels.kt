@@ -13,7 +13,24 @@ enum class SessionQuickFilter(
     ACTIVE("En línea"),
     AGY("✦ agy"),
     PI("π pi"),
+    CLAUDE("✳ claude"),
+    CODEX("⌘ codex"),
 }
+
+private val EXTERNAL_AGENT_LAUNCHERS =
+    setOf("agy", "antigravity", "claude", "claude-code", "codex", "opencode", "gemini", "copilot")
+
+fun AgentSummary.isNativePiSession(): Boolean {
+    val l = launcher?.lowercase()?.trim().orEmpty()
+    return l !in EXTERNAL_AGENT_LAUNCHERS
+}
+
+fun AgentSummary.isClaudeSession(): Boolean {
+    val l = launcher?.lowercase()?.trim().orEmpty()
+    return l == "claude" || l == "claude-code"
+}
+
+fun AgentSummary.isCodexSession(): Boolean = launcher?.lowercase()?.trim() == "codex"
 
 data class MachineGroup(
     val machine: MachineSummary,
@@ -131,8 +148,10 @@ fun filterAgentGroups(
                     when (quickFilter) {
                         SessionQuickFilter.ALL -> true
                         SessionQuickFilter.ACTIVE -> a.online
-                        SessionQuickFilter.AGY -> a.launcher == "agy"
-                        SessionQuickFilter.PI -> a.launcher != "agy"
+                        SessionQuickFilter.AGY -> a.launcher?.lowercase()?.trim() == "agy"
+                        SessionQuickFilter.PI -> a.isNativePiSession()
+                        SessionQuickFilter.CLAUDE -> a.isClaudeSession()
+                        SessionQuickFilter.CODEX -> a.isCodexSession()
                     }
                 val matchesQuery =
                     if (q.isEmpty()) {
