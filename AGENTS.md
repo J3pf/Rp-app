@@ -1,39 +1,45 @@
 # AGENTS.md — Rp-app
 
-Android and Kotlin Multiplatform (KMP) client for the RemotePi system. Provides real-time chat with streaming, agent inbox, pending questions/authorizations, Git diff change review, and background notifications.
+Android and Kotlin Multiplatform (KMP) client for RemotePi (`v0.11.0`). Provides real-time streaming chat, Direct Mode (`/rp serve`) with `enc1` E2E content sealing, agent inbox and 2×2 gallery, Agent Mesh topology, pending prompts/authorizations, file browser, live terminal, Git diff review, and background push notifications.
 
 ## Tech Stack & Architecture
 
-- **Language & Runtime**: Kotlin 2.4.21, Java 17.
-- **Android Target**: `compileSdk = 37`, `targetSdk = 36`, `minSdk = 29`.
+- **Language & Runtime**: Kotlin `2.4.21`, Java 17, AGP `9.4.1`, Compose Multiplatform `1.12.2`, Room KMP `2.8.5`, ktlint `14.2.0`.
+- **Android Target**: `compileSdk = 37`, `targetSdk = 36`, `minSdk = 29` (`app/build.gradle.kts`).
 - **Modular Architecture**:
-  - `:protocol`: Pure Kotlin Multiplatform (targets JVM 17, `iosArm64`, `iosSimulatorArm64`). Contains `@Serializable` protocol types, `ChatReducer`, ULID generators, and domain models.
-  - `:data-core`: Pure Kotlin Multiplatform (JVM 17, `iosArm64`, `iosSimulatorArm64`). Hosts the Room KMP database (`RpDatabase`, `MIGRATION_2_3`), 17 domain ports (`SecretStore`, `SettingsStore`, `PushEnvelopeCrypto`, `HostGateway`, `AgentsGate`, `PromptSheetGate`, `AttachmentsGate`, `ChatSessionGate`, `BiometricAuthorizer`, etc.), pure-Kotlin AES-256-GCM encryption (`EncryptedKeyValueSecretStore`, `CommonPushEnvelopeCrypto`), and `SecretStoreIos`.
-  - `:relay-client`: Pure Kotlin Multiplatform (JVM 17, `iosArm64`, `iosSimulatorArm64`). Handles shared HTTP requests (`UrlSessionRelayTransport` on iOS), WebSocket correlation bus (`UrlSessionSocketDriver` on iOS), session state management, and chat synchronization.
-  - `:shared-ui`: Compose Multiplatform (Android library via AGP 9 `com.android.kotlin.multiplatform.library`, JVM 17, `iosArm64`, `iosSimulatorArm64`). Hosts shared theme, 5-screen `RemotePiApp()` navigation shell, `SharedAppController`, `IosAppScope`, `QrScannerView`, and exports `MainViewController` for iOS.
-  - `:app`: Android application layer. Implements Jetpack Compose host, Hilt dependency injection, Room database persistence, WorkManager background tasks, OkHttp network adapters, and Android notification channels.
-  - `iosApp/`: Xcode project wrapping `:shared-ui`'s `MainViewController` (`SharedUi.framework`) and `NotificationService` APNs decrypt extension for iOS 16+.
+
+| Module | Targets | Responsibilities |
+|---|---|---|
+| `:protocol` | JVM 17, `iosArm64`, `iosSimulatorArm64` | `@Serializable` wire models (v1 + v2 `TextOrSealed` / `ContentCodec`), `ChatReducer` (tail pagination, chronological subagent merging across history pages), `Ulid`, and platform random/logging helpers. |
+| `:data-core` | JVM 17, `iosArm64`, `iosSimulatorArm64` | Room KMP database (`RpDatabase` **v4**, `MIGRATION_1_2` / `MIGRATION_2_3` / `MIGRATION_3_4`), **23 domain port interfaces** in `data/ports/` (`SecretStore`, `SecureCrypto`, `SettingsStore`, `PushEnvelopeCrypto`, `HostGateway`, `AgentsGate`, `PromptSheetGate`, `AttachmentsGate`, `ChatSession`, `ChatSessionGate`, `BiometricAuthorizer`, `NetworkMonitor`, `VoiceInputHost`, etc.), Protocol v2 `enc1` crypto & pairing (`Sha256`, `EndpointIdentity`, `HkdfSha256`, `P256`, `PlatformEcdh`, `DeviceIdentity`, `SealedContent`, `E2eContent`, `E2eContentHub`, `PairingQrParser`), pure-Kotlin AES-256-GCM (`Aes256Gcm`, `CommonPushEnvelopeCrypto`, `EncryptedKeyValueSecretStore`), and `SecretStoreIos`. |
+| `:relay-client` | JVM 17, `iosArm64`, `iosSimulatorArm64` | Shared HTTP client (`RelayHttpClient`, `UrlSessionRelayTransport` on iOS), WebSocket correlation bus (`RelayWsClient`, `UrlSessionSocketDriver` on iOS), session/pairing policy, tail-first chat sync/pagination (`ChatSyncPolicy`, `ChatSession`), and retryable delivery. |
+| `:shared-ui` | Android (`com.android.kotlin.multiplatform.library`), JVM 17, `iosArm64`, `iosSimulatorArm64` | Shared theme/tokens, 5-screen `RemotePiApp()` shell (adaptive tablet/foldable master-detail split pane), `SharedAppController`, `IosAppScope`, `MainViewController`, `QrScannerView`, `MeshCanvas`, `DiffSheet`, `FileBrowserSheet`, `LiveTerminalSheet`, `MultitaskSwitcherOverlay`, `ImagePreviewCropDialog`, `SlashCommandCatalog`, `PlatformTtsSpeaker`, `PlatformImageDecoder`, and iOS bridges in `PlatformAppScope.ios.kt` (`UIActivityViewController` ShareSheet, `IosKeychainStoreBridge`, `IosAeadBridge`, `IosNetworkMonitorBridge`). |
+| `:app` | Android | Jetpack Compose host, Hilt DI, Room Android driver, WorkManager background retries, OkHttp network adapters, CameraX/MLKit QR scanner, `DirectPushService`, optional FCM, and Android notification channels. |
+| `iosApp/` | iOS 16+ | Xcode project embedding `:shared-ui`'s `MainViewController` (`SharedUi.framework`), `CryptoKit` AEAD + `NWPathMonitor` + Keychain bridges in `iOSApp.swift`, and `NotificationService` APNs decrypt extension (`ServiceExtension.swift`). |
 
 ## Sibling Repositories & Cross-Repo Contracts
 
-`Rp-app` consumes the wire protocol owned by `Rp-relay` and host/agent streams produced by `Rp-plugin`:
+`Rp-app` consumes the wire protocol owned by `Rp-relay` and host/agent streams produced by `Rp-plugin` (neither package is published on npm; releases live on GitHub Releases):
 
-- **Relay & Canonical Protocol ([`J3pf/Rp-relay`](https://github.com/J3pf/Rp-relay), sibling `../Rp-relay`)**: Defines wire schemas (`docs/PROTOCOLO.md`, `packages/protocol/fixtures/`). Run `./scripts/sync-fixtures.sh [../Rp-relay]` after protocol updates and validate with `:protocol:test`.
-- **Host Daemon & Pi Extension ([`J3pf/Rp-plugin`](https://github.com/J3pf/Rp-plugin), sibling `../Rp-plugin`)**: Emits `activeTask`, `gitDirty`, context telemetry (`contextTokens`/`contextWindow`/`contextPercent`), subagent trees, `piquota` quotas, and executes `host.*` RPCs (`git_diff`, `git_discard`, `herdr_close`, `/term`).
+- **Relay & Canonical Protocol ([`J3pf/Rp-relay`](https://github.com/J3pf/Rp-relay), sibling `../Rp-relay`)**: Owns `docs/PROTOCOLO.md`, `docs/PROTOCOLO-V2.md` (`enc1` E2E sealing and Direct Mode QR format), and `packages/protocol/fixtures/`. After protocol updates, run `./scripts/sync-fixtures.sh [../Rp-relay]` and validate with `:protocol:test`.
+- **Host Daemon & Pi Extension ([`J3pf/Rp-plugin`](https://github.com/J3pf/Rp-plugin), sibling `../Rp-plugin`)**: Supports `herdr`, `rex` (Superlogical Rex), and `tmux` backends; emits `activeTask`, `gitDirty`, `devPorts`, context telemetry (`contextTokens`/`contextWindow`/`contextPercent`), subagent trees (Pi, Antigravity, Claude Code), and `piquota` quotas; executes `host.*` RPCs (`list_dirs`, `herdr_layout`, `spawn`, `kill`, `herdr_close`, `git_diff`, `git_discard`, `file_export`, `files.list`, `file.read`, `term.snapshot`, `term.input`, `preview.open`, `worktree.remove`).
 
 ## Commands
 
 ```bash
-# Verify shared protocol & data-core tests (JVM)
+# Shared protocol & data-core tests (JVM)
 ./gradlew :protocol:test :data-core:jvmTest
 
-# Verify shared relay-client tests & iOS metadata
+# Shared relay-client tests & metadata
 ./gradlew :relay-client:compileCommonMainKotlinMetadata :relay-client:jvmTest
 
-# Verify Compose Multiplatform shared-ui (Android, JVM tests & iOS metadata)
-./gradlew :shared-ui:compileCommonMainKotlinMetadata :shared-ui:compileAndroidMain :shared-ui:compileKotlinIosSimulatorArm64 :shared-ui:jvmTest :shared-ui:ktlintCheck
+# Compose Multiplatform shared-ui (Linux-safe: Android, JVM tests, iOS metadata & ktlint)
+./gradlew :shared-ui:compileCommonMainKotlinMetadata :shared-ui:compileAndroidMain :shared-ui:compileIosMainKotlinMetadata :shared-ui:jvmTest :shared-ui:ktlintCheck
 
-# Run all unit and Compose tests for Android direct flavor
+# Optional macOS-only iOS simulator native binary verification
+# ./gradlew :shared-ui:compileKotlinIosSimulatorArm64
+
+# All unit and Compose tests for Android direct flavor
 ./gradlew :app:testDirectDebugUnitTest
 
 # Diagnose a suite that passes and then never exits (detector, not a gate)
@@ -45,29 +51,32 @@ Android and Kotlin Multiplatform (KMP) client for the RemotePi system. Provides 
 # Assemble direct-debug APK
 ./gradlew :app:assembleDirectDebug
 
-# Run static analysis / lint
+# Static analysis / Android lint
 ./gradlew :app:lintDirectDebug
 
-# Complete full verification suite
-./gradlew :protocol:test :data-core:jvmTest :relay-client:compileCommonMainKotlinMetadata :relay-client:jvmTest :shared-ui:jvmTest :app:testDirectDebugUnitTest :app:lintDirectDebug
+# Full Linux-safe verification suite
+./gradlew :protocol:test :data-core:jvmTest :relay-client:compileCommonMainKotlinMetadata :relay-client:jvmTest :shared-ui:compileIosMainKotlinMetadata :shared-ui:jvmTest :app:testDirectDebugUnitTest :app:lintDirectDebug
 ```
 
 ## Boundaries & Non-Obvious Conventions
 
 1. **KMP Purity**:
-   - Never import Android packages (`android.*`, `androidx.*`, `javax.crypto.*`) inside `:protocol`, `:data-core` `commonMain`, `:relay-client`, or `:shared-ui` `commonMain`.
-   - Android-specific implementations must stay in `:app` (or `androidMain` where explicitly scoped) as adapters (e.g., `OkHttpRelayTransport`, `OkHttpSocketDriver`, `AndroidIdGenerator`).
+   - Never import Android/JVM-only packages (`android.*`, `androidx.*`, `javax.crypto.*`) inside `:protocol`, `:data-core` `commonMain`, `:relay-client` `commonMain`, or `:shared-ui` `commonMain`.
+   - Platform adapters stay in `:app`, `androidMain`, `jvmMain`, or `iosMain` (e.g., `OkHttpRelayTransport`, `OkHttpSocketDriver`, `PlatformEcdh`, `PlatformTtsSpeaker`, `PlatformImageDecoder`).
 2. **Push & Background Lifecycle**:
-   - The app supports two build flavors: `direct` (uses a foreground persistent service `DirectPushService`) and `fcm` (optional Google Firebase Cloud Messaging).
-   - Never remove or break the `direct` flavor fallback; it must function completely independently of Google Play Services.
+   - Two build flavors exist: `direct` (Google-free persistent `DirectPushService`) and `fcm` (optional Firebase Cloud Messaging).
+   - Never break the `direct` flavor fallback; it must operate independently of Google Play Services.
 3. **Security & Credentials**:
-   - Session keys and device tokens are stored securely in Android `KeyStore` / `EncryptedSharedPreferences` (and Keychain on iOS). Never write credentials in plaintext or Room plain tables.
+   - Session keys, device P-256 identity keys, and tokens are stored encrypted via Android Keystore/Tink (`EncryptedKeyValueSecretStore`) or iOS Keychain (`SecretStoreIos` + `IosAeadBridge`). Never persist credentials in plaintext or Room tables.
+   - `PairingQrParser` rejects `k=direct` QRs without a valid 22-char fingerprint (`EndpointIdentity.KEY_ID_LENGTH`) and rejects unknown `k` values instead of downgrading to clear relay mode.
    - Never commit `app/google-services.json` or `keystore.properties`.
-4. **Git Diff Viewer**:
-   - Diff viewing in `ChatScreen` / `DiffSheet` uses structured file chunks and provides user-driven discard confirmation dialogs before invoking `host.git_discard`.
-5. **Test hang diagnosis**:
-   - `scripts/test-hang-probe.sh` is a detector, not a fix: it runs a module and, when the suite finishes while the JVM stays alive, dumps `jps`/`jstack` into `build/hang-probe/` and exits 3. It never raises a timeout, never turns a hang into a green run, and is not part of CI. `--self-check` proves the detector itself.
+4. **Destructive Host Actions**:
+   - `DiffSheet` requires explicit user confirmation before invoking `host.git_discard`.
+   - `LiveTerminalSheet` gates `host.term.input` behind a 60-second in-memory biometric `TermUnlockWindow` scoped to `(agentId, paneId)`.
+   - Worktree removal on close (`host.worktree.remove`) is opt-in per close action.
+5. **Test Hang Diagnosis**:
+   - `scripts/test-hang-probe.sh` is a detector, not a fix: when a suite finishes while the JVM stays alive, it dumps `jps`/`jstack` into `build/hang-probe/` and exits 3. It never raises timeouts, never turns a hang into a green run, and is not part of CI (`--self-check` validates the detector).
 
 ## Verification Before Turn End
 
-Always execute `./gradlew :protocol:test :data-core:jvmTest :relay-client:compileCommonMainKotlinMetadata :relay-client:jvmTest :shared-ui:jvmTest :app:testDirectDebugUnitTest` (plus `:app:verifyRoborazziDirectDebug` / `:shared-ui:ktlintCheck` when UI or shared-ui changed) and confirm zero failures before marking any task as done.
+Run `./gradlew :protocol:test :data-core:jvmTest :relay-client:compileCommonMainKotlinMetadata :relay-client:jvmTest :shared-ui:compileIosMainKotlinMetadata :shared-ui:jvmTest :app:testDirectDebugUnitTest` (plus `:app:verifyRoborazziDirectDebug` / `:shared-ui:ktlintCheck` when UI or `:shared-ui` changed) and confirm zero failures before marking any task complete.
