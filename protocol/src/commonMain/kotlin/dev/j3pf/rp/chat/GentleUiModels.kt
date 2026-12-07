@@ -236,18 +236,19 @@ private fun parseChecklist(spec: JsonObject): GentleUiSpec {
     fun readItems(
         arr: JsonArray,
         depth: Int,
+        pathPrefix: String = "",
     ): List<ChecklistItem> {
         if (depth > 3) return emptyList()
         return arr.mapIndexedNotNull { idx, el ->
             when (el) {
                 is JsonPrimitive -> {
                     val label = el.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapIndexedNotNull null
-                    ChecklistItem(id = "item-$idx", label = label)
+                    ChecklistItem(id = "${pathPrefix}item-$idx", label = label)
                 }
                 is JsonObject -> {
                     val label =
                         el.gStr("label") ?: el.gStr("text") ?: el.gStr("id") ?: return@mapIndexedNotNull null
-                    val id = el.gStr("id") ?: "item-$idx"
+                    val id = el.gStr("id") ?: "${pathPrefix}item-$idx"
                     val rawStatus = el.gStr("status")?.trim()?.lowercase()
                     val status =
                         when {
@@ -255,7 +256,7 @@ private fun parseChecklist(spec: JsonObject): GentleUiSpec {
                             el.gBool("done") == true -> "done"
                             else -> "pending"
                         }
-                    val children = el.gArr("items")?.let { readItems(it, depth + 1) }.orEmpty()
+                    val children = el.gArr("items")?.let { readItems(it, depth + 1, "$id/") }.orEmpty()
                     ChecklistItem(
                         id = id,
                         label = label,

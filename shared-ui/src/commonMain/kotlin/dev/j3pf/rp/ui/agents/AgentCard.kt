@@ -656,7 +656,7 @@ fun AgentCard(
                     MetaTag(
                         text = it,
                         contentColor =
-                            if (a.gentleMode == "auto" || a.gentleMode == "yolo") {
+                            if (a.gentleMode == "auto" || a.gentleMode == "yolo" || a.gentleMode == "super-yolo") {
                                 MaterialTheme.colorScheme.tertiary
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant

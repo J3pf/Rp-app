@@ -97,6 +97,29 @@ internal fun formatChecklistReply(
         appendItems(items, "")
     }.trimEnd()
 
+internal fun isBooleanFormField(field: FormField): Boolean {
+    if (field.options.isNotEmpty()) return false
+    val lowerType = field.type.lowercase()
+    return lowerType == "boolean" || lowerType == "checkbox" || lowerType == "toggle"
+}
+
+internal fun isMultiSelectFormField(field: FormField): Boolean {
+    val lowerType = field.type.lowercase()
+    return lowerType == "multiselect" ||
+        lowerType == "multi-select" ||
+        lowerType == "checkboxes" ||
+        (field.options.isNotEmpty() && lowerType == "checkbox")
+}
+
+internal fun findMissingRequiredFormField(
+    fields: List<FormField>,
+    values: Map<String, String>,
+): FormField? =
+    fields.firstOrNull { f ->
+        val effective = values[f.id]?.trim().orEmpty().ifEmpty { if (isBooleanFormField(f)) "No" else "" }
+        f.required && effective.isEmpty()
+    }
+
 internal fun formatFormReply(
     title: String,
     fields: List<FormField>,
@@ -105,12 +128,28 @@ internal fun formatFormReply(
     buildString {
         appendLine("[Formulario: $title]")
         for (field in fields) {
-            val v = values[field.id]?.trim().orEmpty()
+            val v = values[field.id]?.trim().orEmpty().ifEmpty { if (isBooleanFormField(field)) "No" else "" }
             if (v.isNotEmpty()) {
                 appendLine("- ${field.label}: $v")
             }
         }
     }.trimEnd()
+
+private class ChecklistUiState(
+    val overrides: MutableMap<String, Boolean>,
+    sent: Boolean = false,
+) {
+    var sent by mutableStateOf(sent)
+}
+
+private class FormUiState(
+    val values: MutableMap<String, String>,
+    submitted: Boolean = false,
+    missingRequired: String? = null,
+) {
+    var submitted by mutableStateOf(submitted)
+    var missingRequired by mutableStateOf(missingRequired)
+}
 
 private val ChartPalette =
     listOf(
@@ -140,6 +179,8 @@ internal fun GentleUiCard(
     val onSendAction = LocalGentleUiActionHandler.current
     var expanded by rememberSaveable(surface.id, surface.version) { mutableStateOf(!surface.closed) }
     var fullscreen by remember { mutableStateOf(false) }
+    val checklistState = remember(surface.id, surface.version) { ChecklistUiState(mutableStateMapOf()) }
+    val formState = remember(surface.id, surface.version) { FormUiState(mutableStateMapOf()) }
 
     val vPad =
         when (spacingMode) {
@@ -174,6 +215,8 @@ internal fun GentleUiCard(
                     GentleUiBody(
                         surface = surface,
                         compact = true,
+                        checklistState = checklistState,
+                        formState = formState,
                         onOpenFullscreen = { fullscreen = true },
                         onSendAction = if (surface.closed) null else onSendAction,
                     )
@@ -228,6 +271,8 @@ internal fun GentleUiCard(
                         GentleUiBody(
                             surface = surface,
                             compact = false,
+                            checklistState = checklistState,
+                            formState = formState,
                             onOpenFullscreen = {},
                             onSendAction = if (surface.closed) null else onSendAction,
                         )
@@ -364,15 +409,17 @@ internal fun gentleUiSubtitle(surface: GentleUiSurface): String? =
 private fun GentleUiBody(
     surface: GentleUiSurface,
     compact: Boolean,
+    checklistState: ChecklistUiState,
+    formState: FormUiState,
     onOpenFullscreen: () -> Unit,
     onSendAction: ((String) -> Unit)? = null,
 ) {
     when (val spec = surface.spec) {
         is GentleUiSpec.Checklist ->
             ChecklistBody(
-                surfaceId = surface.id,
                 title = surface.title,
                 spec = spec,
+                state = checklistState,
                 compact = compact,
                 onOpenFullscreen = onOpenFullscreen,
                 onSendAction = onSendAction,
@@ -384,9 +431,9 @@ private fun GentleUiBody(
         is GentleUiSpec.Timeline -> TimelineBody(spec, compact)
         is GentleUiSpec.Form ->
             FormBody(
-                surfaceId = surface.id,
                 title = surface.title,
                 spec = spec,
+                state = formState,
                 onSendAction = onSendAction,
             )
         is GentleUiSpec.Outline -> OutlineBody(spec, compact)
@@ -401,15 +448,14 @@ private fun GentleUiBody(
 
 @Composable
 private fun ChecklistBody(
-    surfaceId: String,
     title: String,
     spec: GentleUiSpec.Checklist,
+    state: ChecklistUiState,
     compact: Boolean,
     onOpenFullscreen: () -> Unit,
     onSendAction: ((String) -> Unit)?,
 ) {
-    val overrides = remember(surfaceId) { mutableStateMapOf<String, Boolean>() }
-    var sent by remember(surfaceId) { mutableStateOf(false) }
+    val overrides = state.overrides
 
     fun countItems(list: List<ChecklistItem>): Pair<Int, Int> {
         var t = 0
@@ -447,7 +493,7 @@ private fun ChecklistBody(
                 interactive = onSendAction != null,
                 onToggle = { id, currentDone ->
                     overrides[id] = !currentDone
-                    sent = false
+                    state.sent = false
                 },
             )
         }
@@ -468,10 +514,10 @@ private fun ChecklistBody(
                 OutlinedButton(
                     onClick = {
                         onSendAction(formatChecklistReply(title, spec.items, overrides))
-                        sent = true
+                        state.sent = true
                     },
                 ) {
-                    Text(if (sent) "Estado enviado ✓" else "Enviar estado al chat")
+                    Text(if (state.sent) "Estado enviado ✓" else "Enviar estado al chat")
                 }
             }
         }
@@ -1149,20 +1195,18 @@ private fun TimelineBody(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FormBody(
-    surfaceId: String,
     title: String,
     spec: GentleUiSpec.Form,
+    state: FormUiState,
     onSendAction: ((String) -> Unit)?,
 ) {
-    val values = remember(surfaceId) { mutableStateMapOf<String, String>() }
-    var submitted by remember(surfaceId) { mutableStateOf(false) }
-    var missingRequired by remember(surfaceId) { mutableStateOf<String?>(null) }
+    val values = state.values
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (field in spec.fields) {
             val lowerType = field.type.lowercase()
-            val isBool = lowerType == "boolean" || lowerType == "checkbox" || lowerType == "toggle"
-            val isMulti = lowerType == "multiselect" || lowerType == "multi-select" || lowerType == "checkboxes"
+            val isBool = isBooleanFormField(field)
+            val isMulti = isMultiSelectFormField(field)
 
             Surface(
                 shape = RoundedCornerShape(8.dp),
@@ -1187,8 +1231,8 @@ private fun FormBody(
                                 checked = checked,
                                 onCheckedChange = {
                                     values[field.id] = if (it) "Sí" else "No"
-                                    submitted = false
-                                    missingRequired = null
+                                    state.submitted = false
+                                    state.missingRequired = null
                                 },
                             )
                         } else {
@@ -1226,8 +1270,8 @@ private fun FormBody(
                                             } else {
                                                 values[field.id] = if (selected) "" else opt
                                             }
-                                            submitted = false
-                                            missingRequired = null
+                                            state.submitted = false
+                                            state.missingRequired = null
                                         },
                                         label = { Text(opt, style = MaterialTheme.typography.labelSmall) },
                                     )
@@ -1251,8 +1295,8 @@ private fun FormBody(
                             value = values[field.id].orEmpty(),
                             onValueChange = {
                                 values[field.id] = it
-                                submitted = false
-                                missingRequired = null
+                                state.submitted = false
+                                state.missingRequired = null
                             },
                             placeholder = { Text(field.label, style = MaterialTheme.typography.bodySmall) },
                             singleLine = lowerType != "textarea",
@@ -1265,7 +1309,7 @@ private fun FormBody(
             }
         }
 
-        val validationError = missingRequired
+        val validationError = state.missingRequired
         if (!validationError.isNullOrBlank()) {
             Text(
                 text = validationError,
@@ -1281,25 +1325,22 @@ private fun FormBody(
             ) {
                 Button(
                     onClick = {
-                        val missing =
-                            spec.fields.firstOrNull { f ->
-                                f.required && values[f.id].isNullOrBlank()
-                            }
+                        val missing = findMissingRequiredFormField(spec.fields, values)
                         if (missing != null) {
-                            missingRequired = "Completa el campo obligatorio: ${missing.label}"
+                            state.missingRequired = "Completa el campo obligatorio: ${missing.label}"
                             return@Button
                         }
                         val formatted = formatFormReply(title, spec.fields, values)
                         if (formatted.lines().size <= 1) {
-                            missingRequired = "Completa al menos un campo antes de enviar"
+                            state.missingRequired = "Completa al menos un campo antes de enviar"
                             return@Button
                         }
-                        missingRequired = null
+                        state.missingRequired = null
                         onSendAction(formatted)
-                        submitted = true
+                        state.submitted = true
                     },
                 ) {
-                    Text(if (submitted) "Enviado ✓" else "Enviar formulario")
+                    Text(if (state.submitted) "Enviado ✓" else "Enviar formulario")
                 }
             }
         }

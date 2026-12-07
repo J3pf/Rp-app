@@ -178,4 +178,40 @@ class GentleControlPolicyTest {
             )
         assertEquals("[Formulario: Config]\n- Entorno: prod", form)
     }
+
+    @Test
+    fun `form boolean and checkbox-with-options helpers are mutually exclusive and allow default false on required boolean fields`() {
+        val boolField = FormField(id = "dryRun", label = "Simulación", type = "boolean", required = true)
+        val checkboxWithOptions =
+            FormField(
+                id = "targets",
+                label = "Objetivos",
+                type = "checkbox",
+                required = true,
+                options = listOf("android", "ios"),
+            )
+        val plainCheckbox = FormField(id = "confirm", label = "Confirmar", type = "checkbox", required = true)
+
+        assertTrue(isBooleanFormField(boolField))
+        assertTrue(isBooleanFormField(plainCheckbox))
+        assertFalse(isBooleanFormField(checkboxWithOptions))
+        assertTrue(isMultiSelectFormField(checkboxWithOptions))
+        assertFalse(isMultiSelectFormField(plainCheckbox))
+
+        // Required boolean left untouched defaults to "No" and passes validation
+        assertNull(findMissingRequiredFormField(listOf(boolField, plainCheckbox), emptyMap()))
+        assertEquals(
+            "[Formulario: Despliegue]\n- Simulación: No\n- Confirmar: No",
+            formatFormReply("Despliegue", listOf(boolField, plainCheckbox), emptyMap()),
+        )
+
+        // Checkbox with options is NOT boolean, so it still requires a selection when required
+        assertEquals(checkboxWithOptions, findMissingRequiredFormField(listOf(boolField, checkboxWithOptions), emptyMap()))
+        assertNull(
+            findMissingRequiredFormField(
+                listOf(boolField, checkboxWithOptions),
+                mapOf("targets" to "android, ios"),
+            ),
+        )
+    }
 }

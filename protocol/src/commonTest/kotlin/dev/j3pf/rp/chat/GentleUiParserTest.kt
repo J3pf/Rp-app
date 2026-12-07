@@ -59,6 +59,64 @@ class GentleUiParserTest {
     }
 
     @Test
+    fun parseChecklistAssignsUniqueFallbackIdsForNestedItems() {
+        val surface =
+            parseGentleUiSurface(
+                obj(
+                    """
+                    {
+                      "id": "nested-fallback",
+                      "version": 1,
+                      "kind": "checklist",
+                      "title": "Nested checklist",
+                      "spec": {
+                        "items": [
+                          {
+                            "label": "Parent A",
+                            "items": [
+                              { "label": "Child A0" },
+                              "Child A1"
+                            ]
+                          },
+                          {
+                            "label": "Parent B",
+                            "items": [
+                              {
+                                "label": "Child B0",
+                                "items": [
+                                  { "label": "Grandchild B00" }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                    """.trimIndent(),
+                ),
+            )
+        val spec = assertIs<GentleUiSpec.Checklist>(surface?.spec)
+        assertEquals("item-0", spec.items[0].id)
+        assertEquals("item-0/item-0", spec.items[0].children[0].id)
+        assertEquals("item-0/item-1", spec.items[0].children[1].id)
+        assertEquals("item-1", spec.items[1].id)
+        assertEquals("item-1/item-0", spec.items[1].children[0].id)
+        assertEquals("item-1/item-0/item-0", spec.items[1].children[0].children[0].id)
+
+        val allIds =
+            buildList {
+                fun collect(list: List<ChecklistItem>) {
+                    for (item in list) {
+                        add(item.id)
+                        collect(item.children)
+                    }
+                }
+                collect(spec.items)
+            }
+        assertEquals(allIds.size, allIds.toSet().size)
+    }
+
+    @Test
     fun parsesTableChartKanbanAndReviewSurfaces() {
         val table =
             parseGentleUiSurface(

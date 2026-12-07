@@ -200,15 +200,20 @@ fun GentleControlSheet(
                 .onSuccess { res ->
                     applyResult(res)
                     val pRes = res.profileResult
-                    if (pRes?.status == "confirmation_required" && !pRes.confirmation.isNullOrBlank()) {
-                        pendingProfileConfirm =
-                            PendingProfileConfirm(
-                                profile = profileName,
-                                mode = targetMode,
-                                title = pRes.title?.takeIf { it.isNotBlank() } ?: "Confirmar perfil",
-                                message = pRes.message?.takeIf { it.isNotBlank() } ?: "¿Aplicar el perfil $profileName?",
-                                token = pRes.confirmation!!,
-                            )
+                    if (pRes?.status == "confirmation_required") {
+                        val token = pRes.confirmation?.trim()
+                        if (token.isNullOrEmpty()) {
+                            errorMessage = "Falta el token de confirmación del perfil"
+                        } else {
+                            pendingProfileConfirm =
+                                PendingProfileConfirm(
+                                    profile = profileName,
+                                    mode = targetMode,
+                                    title = pRes.title?.takeIf { it.isNotBlank() } ?: "Confirmar perfil",
+                                    message = pRes.message?.takeIf { it.isNotBlank() } ?: "¿Aplicar el perfil $profileName?",
+                                    token = token,
+                                )
+                        }
                     } else if (res.ok) {
                         infoMessage =
                             if (targetMode == "default") {
