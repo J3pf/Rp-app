@@ -81,6 +81,7 @@ import dev.j3pf.rp.ui.chat.ImagePreviewCropDialog
 import dev.j3pf.rp.ui.chat.InfoDialog
 import dev.j3pf.rp.ui.chat.LiveTerminalSheet
 import dev.j3pf.rp.ui.chat.GentleControlSheet
+import dev.j3pf.rp.ui.chat.LocalGentleUiActionHandler
 import dev.j3pf.rp.ui.chat.MemoryBrowserSheet
 import dev.j3pf.rp.ui.chat.supportsGentleControl
 import dev.j3pf.rp.ui.chat.MessageList
@@ -1391,18 +1392,37 @@ private fun SharedChatScreen(
                 },
                 modifier = Modifier.weight(1f),
             ) {
-                MessageList(
-                    displayItems = chatState.items,
-                    tools = chatState.tools,
-                    sending = false,
-                    isWorking = working && (chatState.streaming == null || chatState.streaming!!.blocks.isEmpty()),
-                    syncingHistory = syncing,
-                    refreshing = refreshing,
-                    conn = conn,
-                    chatFontScale = settings.chatFontScale,
-                    chatMessageSpacing = settings.chatMessageSpacing,
-                    busyPromptId = busyPromptId,
-                    searchQuery = searchQuery,
+                val gentleUiActionHandler: ((String) -> Unit)? =
+                    if (!effectiveReadOnly) {
+                        { formattedReply ->
+                            appController.sendChatMessage(
+                                session = chatSession,
+                                text = formattedReply,
+                                choice = choice,
+                                workingDelivery = workingDelivery,
+                                working = working,
+                                agent = agent,
+                                onSent = {},
+                            )
+                        }
+                    } else {
+                        null
+                    }
+                androidx.compose.runtime.CompositionLocalProvider(
+                    LocalGentleUiActionHandler provides gentleUiActionHandler,
+                ) {
+                    MessageList(
+                        displayItems = chatState.items,
+                        tools = chatState.tools,
+                        sending = false,
+                        isWorking = working && (chatState.streaming == null || chatState.streaming!!.blocks.isEmpty()),
+                        syncingHistory = syncing,
+                        refreshing = refreshing,
+                        conn = conn,
+                        chatFontScale = settings.chatFontScale,
+                        chatMessageSpacing = settings.chatMessageSpacing,
+                        busyPromptId = busyPromptId,
+                        searchQuery = searchQuery,
                     activeSearchMatchIndex = activeSearchMatchIndex,
                     onSearchMatchCountChanged = { count ->
                         searchMatchCount = count
@@ -1427,6 +1447,7 @@ private fun SharedChatScreen(
                     loadingOlder = loadingOlder,
                     onLoadOlder = { chatSession.requestLoadOlder() },
                 )
+                }
             }
         }
     }
@@ -1548,6 +1569,9 @@ private fun SharedChatScreen(
             onSetPermissionMode = { mode -> appController.setGentlePermissionMode(agent, mode) },
             onSetReviewMode = { enabled, scope -> appController.setGentleReviewMode(agent, enabled, scope) },
             onCancelSubagent = { taskId -> appController.cancelGentleSubagent(agent, taskId) },
+            onApplyProfile = { prof, mode, conf -> appController.applyGentleProfile(agent, prof, mode, conf) },
+            onClearProfile = { appController.clearGentleProfile(agent) },
+            onSwitchSession = { sessId -> appController.switchGentleSession(agent, sessId) },
             onDismiss = { showGentleControl = false },
         )
     }

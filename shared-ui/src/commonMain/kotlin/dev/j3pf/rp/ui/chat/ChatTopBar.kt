@@ -336,6 +336,35 @@ fun ChatTopBar(
                             }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             StatusChip(effectiveAgent)
+                            if (!readOnly && onOpenGentleControl != null && supportsGentleControl(agent)) {
+                                val modeRaw = agent.gentleMode?.trim()?.lowercase()?.takeIf { it.isNotBlank() && it != "unknown" }
+                                val isElevated = modeRaw == "yolo" || modeRaw == "super-yolo"
+                                val badgeLabel = modeRaw?.uppercase() ?: "GENTLE"
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color =
+                                        if (isElevated) {
+                                            RpColors.warning.copy(alpha = 0.22f)
+                                        } else {
+                                            MaterialTheme.colorScheme.secondaryContainer
+                                        },
+                                    modifier = Modifier.clickable { onOpenGentleControl() },
+                                ) {
+                                    Text(
+                                        text = badgeLabel,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color =
+                                            if (isElevated) {
+                                                RpColors.warning
+                                            } else {
+                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                            },
+                                    )
+                                }
+                            }
                             val rawBranch = if (isRedacted) null else agent.gitBranch
                             val hasChanges = diffFileCount > 0 || rawBranch?.endsWith(" *") == true
                             if (!rawBranch.isNullOrBlank()) {

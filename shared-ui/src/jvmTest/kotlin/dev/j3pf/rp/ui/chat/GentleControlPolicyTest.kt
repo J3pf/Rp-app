@@ -1,14 +1,53 @@
 package dev.j3pf.rp.ui.chat
 
+import dev.j3pf.rp.chat.ChecklistItem
+import dev.j3pf.rp.chat.FormField
+import dev.j3pf.rp.data.ports.BiometricAuthResult
+import dev.j3pf.rp.data.ports.BiometricAuthorizer
+import dev.j3pf.rp.data.ports.SettingsStore
+import dev.j3pf.rp.data.repo.AppSettings
+import dev.j3pf.rp.data.secure.EncryptedKeyValueSecretStore
+import dev.j3pf.rp.data.secure.InMemorySecretKeyValueBacking
 import dev.j3pf.rp.protocol.AgentStatus
 import dev.j3pf.rp.protocol.AgentSummary
+import dev.j3pf.rp.protocol.NotifyPrefs
+import dev.j3pf.rp.ui.shared.SharedAppController
 import dev.j3pf.rp.ui.shared.gentleControlBiometricPrompt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+
+private class InMemorySettingsStore : SettingsStore {
+    private val state = MutableStateFlow(AppSettings())
+    override val settings: StateFlow<AppSettings> = state
+
+    override suspend fun setSelectedContext(v: String) {}
+    override suspend fun setDirectPush(v: Boolean) {}
+    override suspend fun setRequireUnlock(v: Boolean) {}
+    override suspend fun setCriticalAlways(v: Boolean) {}
+    override suspend fun setAppLock(v: Boolean) {}
+    override suspend fun setFlagSecure(v: Boolean) {}
+    override suspend fun setOnboardingDone(v: Boolean) {}
+    override suspend fun setBatteryAsked(v: Boolean) {}
+    override suspend fun setNotifyPrefs(v: NotifyPrefs) {}
+    override suspend fun setAgentMuted(agentId: String, muted: Boolean) {}
+    override suspend fun setAppTheme(v: String) {}
+    override suspend fun setChatFontScale(v: Float) {}
+    override suspend fun setChatMessageSpacing(v: String) {}
+    override suspend fun setMeshSelectedMachine(machineId: String?) {}
+    override suspend fun setMeshSelectedGroup(groupId: String?) {}
+    override suspend fun wipe() {}
+}
 
 class GentleControlPolicyTest {
     @Test
@@ -26,6 +65,59 @@ class GentleControlPolicyTest {
         assertNotNull(gentleControlBiometricPrompt("set_review_mode", enabled = false, scope = "clone"))
         assertNotNull(gentleControlBiometricPrompt("set_review_mode", enabled = false, scope = "global"))
         assertNotNull(gentleControlBiometricPrompt("set_review_mode", enabled = null, scope = "clone"))
+        assertNull(gentleControlBiometricPrompt("apply_profile", profileMode = "session"))
+        assertNotNull(gentleControlBiometricPrompt("apply_profile", profileMode = "default"))
+    }
+
+    @Test
+    fun `controller blocks sending any agent_control frame when biometric fails or is unavailable`() = runBlocking {
+        for (result in listOf(BiometricAuthResult.FAILED, BiometricAuthResult.UNAVAILABLE)) {
+            val sentFrames = mutableListOf<String>()
+            var authCalls = 0
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            try {
+                val controller =
+                    SharedAppController(
+                        scope = scope,
+                        secrets = EncryptedKeyValueSecretStore(InMemorySecretKeyValueBacking()),
+                        settingsStore = InMemorySettingsStore(),
+                        biometricAuthorizer =
+                            object : BiometricAuthorizer {
+                                override suspend fun authenticate(reason: String): BiometricAuthResult {
+                                    authCalls += 1
+                                    return result
+                                }
+                            },
+                        isSocketConnected = { true },
+                        sendSocketText = { text ->
+                            sentFrames += text
+                            true
+                        },
+                    )
+                val onlineAgent =
+                    AgentSummary(
+                        agentId = "m1:s1",
+                        machineId = "m1",
+                        machineName = "pc",
+                        status = AgentStatus.IDLE,
+                        online = true,
+                        launcher = "gentle-shell-desktop",
+                        redacted = false,
+                    )
+
+                val permRes = controller.setGentlePermissionMode(onlineAgent, "yolo")
+                val revRes = controller.setGentleReviewMode(onlineAgent, enabled = false, scope = "clone")
+                val profRes = controller.applyGentleProfile(onlineAgent, "fast", profileMode = "default")
+
+                assertTrue(permRes.isFailure)
+                assertTrue(revRes.isFailure)
+                assertTrue(profRes.isFailure)
+                assertEquals(3, authCalls)
+                assertTrue("Expected zero frames on $result, got $sentFrames", sentFrames.isEmpty())
+            } finally {
+                scope.cancel()
+            }
+        }
     }
 
     @Test
@@ -58,5 +150,32 @@ class GentleControlPolicyTest {
         assertEquals("$0.012", formatGentleCostUsd(0.012))
         assertEquals("$1.250", formatGentleCostUsd(1.25))
         assertEquals("$1000000.000", formatGentleCostUsd(1e30))
+    }
+
+    @Test
+    fun `formatChecklistReply and formatFormReply produce clean structured messages`() {
+        val checklist =
+            formatChecklistReply(
+                title = "Deploy",
+                items =
+                    listOf(
+                        ChecklistItem(id = "1", label = "Run tests", status = "done"),
+                        ChecklistItem(id = "2", label = "Tag release", status = "pending"),
+                    ),
+                overrides = mapOf("2" to true),
+            )
+        assertEquals("[Checklist: Deploy]\n- [x] Run tests\n- [x] Tag release", checklist)
+
+        val form =
+            formatFormReply(
+                title = "Config",
+                fields =
+                    listOf(
+                        FormField(id = "env", label = "Entorno", type = "select", required = true, options = listOf("staging", "prod")),
+                        FormField(id = "notes", label = "Notas", type = "text"),
+                    ),
+                values = mapOf("env" to "prod", "notes" to "  "),
+            )
+        assertEquals("[Formulario: Config]\n- Entorno: prod", form)
     }
 }

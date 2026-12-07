@@ -407,6 +407,11 @@ data class AgentControlRequest(
     val enabled: Boolean? = null,
     val scope: String? = null,
     val taskId: String? = null,
+    val profile: String? = null,
+    val profileMode: String? = null,
+    val confirmation: String? = null,
+    val sessionScope: String? = null,
+    val sessionId: String? = null,
 )
 
 @Serializable
@@ -471,6 +476,48 @@ data class GentleSubagentCancelResult(
 )
 
 @Serializable
+data class GentleProfileNote(
+    val level: String = "info",
+    val text: String = "",
+)
+
+@Serializable
+data class GentleProfilesState(
+    val available: Boolean = false,
+    val active: String? = null,
+    val items: List<String> = emptyList(),
+)
+
+@Serializable
+data class GentleProfileApplyResult(
+    val status: String = "",
+    val profile: String? = null,
+    val mode: String? = null,
+    val title: String? = null,
+    val message: String? = null,
+    val confirmation: String? = null,
+    val notes: List<GentleProfileNote> = emptyList(),
+)
+
+@Serializable
+data class GentleSessionItem(
+    val id: String,
+    val name: String? = null,
+    val modified: Double = 0.0,
+    val messageCount: Int? = null,
+    val firstMessage: String = "",
+    val project: String = "unknown",
+    val current: Boolean = false,
+)
+
+@Serializable
+data class GentleSessionsState(
+    val available: Boolean = false,
+    val canSwitch: Boolean = false,
+    val items: List<GentleSessionItem> = emptyList(),
+)
+
+@Serializable
 data class AgentControlResult(
     val reqId: String = "",
     val agentId: String? = null,
@@ -480,6 +527,9 @@ data class AgentControlResult(
     val review: GentleReviewState? = null,
     val subagents: GentleSubagentsState? = null,
     val cancelled: GentleSubagentCancelResult? = null,
+    val profiles: GentleProfilesState? = null,
+    val profileResult: GentleProfileApplyResult? = null,
+    val sessions: GentleSessionsState? = null,
     val error: String? = null,
 )
 

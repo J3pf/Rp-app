@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -34,6 +35,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -51,11 +53,15 @@ import androidx.compose.ui.unit.dp
 import dev.j3pf.rp.protocol.AgentControlResult
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.GentlePermissionsState
+import dev.j3pf.rp.protocol.GentleProfilesState
 import dev.j3pf.rp.protocol.GentleReviewState
+import dev.j3pf.rp.protocol.GentleSessionItem
+import dev.j3pf.rp.protocol.GentleSessionsState
 import dev.j3pf.rp.protocol.GentleSubagentItem
 import dev.j3pf.rp.protocol.GentleSubagentsState
 import dev.j3pf.rp.protocol.formatCompactTokens
 import dev.j3pf.rp.ui.theme.RpColors
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToLong
 
@@ -65,6 +71,14 @@ private data class PermissionModeSpec(
     val description: String,
     val elevated: Boolean,
     val highDanger: Boolean,
+)
+
+private data class PendingProfileConfirm(
+    val profile: String,
+    val mode: String,
+    val title: String,
+    val message: String,
+    val token: String,
 )
 
 private val PERMISSION_MODES =
@@ -125,6 +139,9 @@ fun GentleControlSheet(
     onSetPermissionMode: suspend (String) -> Result<AgentControlResult>,
     onSetReviewMode: suspend (enabled: Boolean, scope: String) -> Result<AgentControlResult>,
     onCancelSubagent: suspend (String) -> Result<AgentControlResult>,
+    onApplyProfile: (suspend (profile: String, mode: String, confirmation: String?) -> Result<AgentControlResult>)? = null,
+    onClearProfile: (suspend () -> Result<AgentControlResult>)? = null,
+    onSwitchSession: (suspend (String) -> Result<AgentControlResult>)? = null,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -138,12 +155,18 @@ fun GentleControlSheet(
     var permissions by remember { mutableStateOf<GentlePermissionsState?>(null) }
     var review by remember { mutableStateOf<GentleReviewState?>(null) }
     var subagents by remember { mutableStateOf<GentleSubagentsState?>(null) }
+    var profiles by remember { mutableStateOf<GentleProfilesState?>(null) }
+    var sessions by remember { mutableStateOf<GentleSessionsState?>(null) }
     var reviewScope by remember { mutableStateOf("clone") }
+    var profileMode by remember { mutableStateOf("session") }
+    var pendingProfileConfirm by remember { mutableStateOf<PendingProfileConfirm?>(null) }
 
     fun applyResult(res: AgentControlResult) {
         res.permissions?.let { permissions = it }
         res.review?.let { review = it }
         res.subagents?.let { subagents = it }
+        res.profiles?.let { profiles = it }
+        res.sessions?.let { sessions = it }
         if (!res.ok) {
             errorMessage = res.error?.takeIf { it.isNotBlank() } ?: "No se pudo completar la acción"
         } else {
@@ -162,8 +185,88 @@ fun GentleControlSheet(
         }
     }
 
+    fun executeApplyProfile(
+        profileName: String,
+        targetMode: String,
+        confirmation: String? = null,
+    ) {
+        val handler = onApplyProfile ?: return
+        if (busyAction != null) return
+        scope.launch {
+            busyAction = "profile:$profileName"
+            infoMessage = null
+            errorMessage = null
+            handler(profileName, targetMode, confirmation)
+                .onSuccess { res ->
+                    applyResult(res)
+                    val pRes = res.profileResult
+                    if (pRes?.status == "confirmation_required" && !pRes.confirmation.isNullOrBlank()) {
+                        pendingProfileConfirm =
+                            PendingProfileConfirm(
+                                profile = profileName,
+                                mode = targetMode,
+                                title = pRes.title?.takeIf { it.isNotBlank() } ?: "Confirmar perfil",
+                                message = pRes.message?.takeIf { it.isNotBlank() } ?: "¿Aplicar el perfil $profileName?",
+                                token = pRes.confirmation!!,
+                            )
+                    } else if (res.ok) {
+                        infoMessage =
+                            if (targetMode == "default") {
+                                "Perfil '$profileName' establecido por defecto."
+                            } else {
+                                "Perfil '$profileName' aplicado en esta sesión."
+                            }
+                    }
+                }.onFailure { err ->
+                    errorMessage = err.message ?: "No se pudo aplicar el perfil"
+                }
+            busyAction = null
+        }
+    }
+
     LaunchedEffect(Unit) {
         refreshState()
+    }
+
+    val hasActiveSubagents =
+        subagents?.items.orEmpty().any { it.status.lowercase() in ACTIVE_SUBAGENT_STATUSES }
+    LaunchedEffect(hasActiveSubagents, busyAction) {
+        if (!hasActiveSubagents || busyAction != null) return@LaunchedEffect
+        while (true) {
+            delay(3_500L)
+            if (busyAction != null) continue
+            onLoadState().onSuccess { res ->
+                res.permissions?.let { permissions = it }
+                res.review?.let { review = it }
+                res.subagents?.let { subagents = it }
+                res.profiles?.let { profiles = it }
+                res.sessions?.let { sessions = it }
+            }
+        }
+    }
+
+    val confirmDialog = pendingProfileConfirm
+    if (confirmDialog != null) {
+        AlertDialog(
+            onDismissRequest = { pendingProfileConfirm = null },
+            title = { Text(confirmDialog.title) },
+            text = { Text(confirmDialog.message) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingProfileConfirm = null
+                        executeApplyProfile(confirmDialog.profile, confirmDialog.mode, confirmDialog.token)
+                    },
+                ) {
+                    Text("Confirmar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingProfileConfirm = null }) {
+                    Text("Cancelar")
+                }
+            },
+        )
     }
 
     ModalBottomSheet(
@@ -174,7 +277,7 @@ fun GentleControlSheet(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 640.dp)
+                    .heightIn(max = 680.dp)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -191,7 +294,7 @@ fun GentleControlSheet(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = "Permisos, revisión RDD y subagentes de esta sesión",
+                        text = "Permisos, revisión RDD, perfiles, sesiones y subagentes",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -299,9 +402,45 @@ fun GentleControlSheet(
                     },
                 )
 
+                // Section 3: Profiles (when available or saved profiles exist)
+                val currentProfiles = profiles
+                if (currentProfiles != null && (currentProfiles.available || currentProfiles.items.isNotEmpty())) {
+                    HorizontalDivider()
+                    ProfilesSection(
+                        state = currentProfiles,
+                        selectedMode = profileMode,
+                        busy = busyAction != null,
+                        canApply = onApplyProfile != null && currentProfiles.available,
+                        canClear = onClearProfile != null && currentProfiles.available,
+                        onModeChange = { profileMode = it },
+                        onSelectProfile = { profileName ->
+                            executeApplyProfile(profileName, profileMode, confirmation = null)
+                        },
+                        onClearProfile = {
+                            val clearHandler = onClearProfile ?: return@ProfilesSection
+                            if (busyAction != null) return@ProfilesSection
+                            scope.launch {
+                                busyAction = "profile:clear"
+                                infoMessage = null
+                                errorMessage = null
+                                clearHandler()
+                                    .onSuccess { res ->
+                                        applyResult(res)
+                                        if (res.ok) {
+                                            infoMessage = "Perfil de sesión restablecido."
+                                        }
+                                    }.onFailure { err ->
+                                        errorMessage = err.message ?: "No se pudo restablecer el perfil"
+                                    }
+                                busyAction = null
+                            }
+                        },
+                    )
+                }
+
                 HorizontalDivider()
 
-                // Section 3: Subagents
+                // Section 4: Subagents
                 SubagentsSection(
                     state = subagents,
                     busyAction = busyAction,
@@ -324,6 +463,37 @@ fun GentleControlSheet(
                         }
                     },
                 )
+
+                // Section 5: Recent Sessions
+                val currentSessions = sessions
+                if (currentSessions != null && currentSessions.available && currentSessions.items.isNotEmpty()) {
+                    HorizontalDivider()
+                    SessionsSection(
+                        state = currentSessions,
+                        busyAction = busyAction,
+                        canSwitch = currentSessions.canSwitch && onSwitchSession != null,
+                        onSwitchSession = { targetId ->
+                            val switchHandler = onSwitchSession ?: return@SessionsSection
+                            if (busyAction != null) return@SessionsSection
+                            scope.launch {
+                                busyAction = "session:$targetId"
+                                infoMessage = null
+                                errorMessage = null
+                                switchHandler(targetId)
+                                    .onSuccess { res ->
+                                        applyResult(res)
+                                        if (res.ok) {
+                                            infoMessage = "Cambio de sesión solicitado."
+                                            onDismiss()
+                                        }
+                                    }.onFailure { err ->
+                                        errorMessage = err.message ?: "No se pudo cambiar de sesión"
+                                    }
+                                busyAction = null
+                            }
+                        },
+                    )
+                }
             }
 
             Spacer(Modifier.height(12.dp))
@@ -503,6 +673,79 @@ private fun ReviewSection(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProfilesSection(
+    state: GentleProfilesState,
+    selectedMode: String,
+    busy: Boolean,
+    canApply: Boolean,
+    canClear: Boolean,
+    onModeChange: (String) -> Unit,
+    onSelectProfile: (String) -> Unit,
+    onClearProfile: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "Perfiles de modelos",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (canClear) {
+                TextButton(enabled = !busy, onClick = onClearProfile) {
+                    Text("Restablecer")
+                }
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = selectedMode == "session",
+                enabled = !busy,
+                onClick = { onModeChange("session") },
+                label = { Text("Esta sesión") },
+            )
+            FilterChip(
+                selected = selectedMode == "default",
+                enabled = !busy,
+                onClick = { onModeChange("default") },
+                label = { Text("Por defecto") },
+                leadingIcon = {
+                    Icon(Icons.Filled.Lock, contentDescription = "Requiere biometría", modifier = Modifier.size(16.dp))
+                },
+            )
+        }
+
+        if (state.items.isEmpty()) {
+            Text(
+                text = "No hay perfiles guardados en esta PC.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                for (name in state.items) {
+                    val isActive = state.active == name
+                    FilterChip(
+                        selected = isActive,
+                        enabled = !busy && canApply,
+                        onClick = { onSelectProfile(name) },
+                        label = { Text(name) },
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun SubagentsSection(
     state: GentleSubagentsState?,
@@ -656,6 +899,90 @@ private fun SubagentControlCard(
                         } else {
                             Text("Detener")
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SessionsSection(
+    state: GentleSessionsState,
+    busyAction: String?,
+    canSwitch: Boolean,
+    onSwitchSession: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "Sesiones recientes (${state.items.size})",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+        for (sess in state.items.take(8)) {
+            SessionControlRow(
+                item = sess,
+                switching = busyAction == "session:${sess.id}",
+                canSwitch = canSwitch && !sess.current && busyAction == null,
+                onSwitch = { onSwitchSession(sess.id) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SessionControlRow(
+    item: GentleSessionItem,
+    switching: Boolean,
+    canSwitch: Boolean,
+    onSwitch: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color =
+            if (item.current) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            },
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = item.name?.takeIf { it.isNotBlank() } ?: item.firstMessage.ifBlank { item.id },
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val meta =
+                    buildList {
+                        if (item.current) add("Actual")
+                        item.messageCount?.let { add("$it mensajes") }
+                        if (item.project.isNotBlank() && item.project != "unknown") add(item.project)
+                    }.joinToString(" · ")
+                if (meta.isNotEmpty()) {
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (!item.current && canSwitch) {
+                OutlinedButton(onClick = onSwitch, enabled = !switching) {
+                    if (switching) {
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text("Cambiar")
                     }
                 }
             }

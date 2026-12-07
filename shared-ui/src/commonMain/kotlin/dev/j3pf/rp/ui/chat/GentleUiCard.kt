@@ -27,19 +27,26 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,12 +66,51 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.j3pf.rp.chat.ChecklistItem
+import dev.j3pf.rp.chat.FormField
 import dev.j3pf.rp.chat.GentleUiSpec
 import dev.j3pf.rp.chat.GentleUiSurface
 import dev.j3pf.rp.chat.ReviewFile
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+/** Provides a chat send callback for interactive `gentle_ui` cards (checklist / form). */
+val LocalGentleUiActionHandler = staticCompositionLocalOf<((String) -> Unit)?> { null }
+
+internal fun formatChecklistReply(
+    title: String,
+    items: List<ChecklistItem>,
+    overrides: Map<String, Boolean>,
+): String =
+    buildString {
+        appendLine("[Checklist: $title]")
+        fun appendItems(
+            list: List<ChecklistItem>,
+            indent: String,
+        ) {
+            for (item in list) {
+                val checked = overrides[item.id] ?: (item.status == "done")
+                appendLine("$indent- [${if (checked) "x" else " "}] ${item.label}")
+                if (item.children.isNotEmpty()) appendItems(item.children, "$indent  ")
+            }
+        }
+        appendItems(items, "")
+    }.trimEnd()
+
+internal fun formatFormReply(
+    title: String,
+    fields: List<FormField>,
+    values: Map<String, String>,
+): String =
+    buildString {
+        appendLine("[Formulario: $title]")
+        for (field in fields) {
+            val v = values[field.id]?.trim().orEmpty()
+            if (v.isNotEmpty()) {
+                appendLine("- ${field.label}: $v")
+            }
+        }
+    }.trimEnd()
 
 private val ChartPalette =
     listOf(
@@ -91,6 +137,7 @@ internal fun GentleUiCard(
     spacingMode: String = "normal",
     modifier: Modifier = Modifier,
 ) {
+    val onSendAction = LocalGentleUiActionHandler.current
     var expanded by rememberSaveable(surface.id, surface.version) { mutableStateOf(!surface.closed) }
     var fullscreen by remember { mutableStateOf(false) }
 
@@ -124,7 +171,12 @@ internal fun GentleUiCard(
                 Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
                     HorizontalDivider(color = borderColor.copy(alpha = 0.5f))
                     Spacer(Modifier.height(8.dp))
-                    GentleUiBody(surface = surface, compact = true, onOpenFullscreen = { fullscreen = true })
+                    GentleUiBody(
+                        surface = surface,
+                        compact = true,
+                        onOpenFullscreen = { fullscreen = true },
+                        onSendAction = if (surface.closed) null else onSendAction,
+                    )
                 }
             }
         }
@@ -173,7 +225,12 @@ internal fun GentleUiCard(
                                 .fillMaxWidth()
                                 .verticalScroll(rememberScrollState()),
                     ) {
-                        GentleUiBody(surface = surface, compact = false, onOpenFullscreen = {})
+                        GentleUiBody(
+                            surface = surface,
+                            compact = false,
+                            onOpenFullscreen = {},
+                            onSendAction = if (surface.closed) null else onSendAction,
+                        )
                     }
                 }
             }
@@ -308,15 +365,30 @@ private fun GentleUiBody(
     surface: GentleUiSurface,
     compact: Boolean,
     onOpenFullscreen: () -> Unit,
+    onSendAction: ((String) -> Unit)? = null,
 ) {
     when (val spec = surface.spec) {
-        is GentleUiSpec.Checklist -> ChecklistBody(spec, compact, onOpenFullscreen)
+        is GentleUiSpec.Checklist ->
+            ChecklistBody(
+                surfaceId = surface.id,
+                title = surface.title,
+                spec = spec,
+                compact = compact,
+                onOpenFullscreen = onOpenFullscreen,
+                onSendAction = onSendAction,
+            )
         is GentleUiSpec.Table -> TableBody(spec, compact, onOpenFullscreen)
         is GentleUiSpec.Chart -> ChartBody(spec, compact)
         is GentleUiSpec.Kanban -> KanbanBody(spec, compact)
         is GentleUiSpec.Review -> ReviewBody(spec, compact, onOpenFullscreen)
         is GentleUiSpec.Timeline -> TimelineBody(spec, compact)
-        is GentleUiSpec.Form -> FormBody(spec)
+        is GentleUiSpec.Form ->
+            FormBody(
+                surfaceId = surface.id,
+                title = surface.title,
+                spec = spec,
+                onSendAction = onSendAction,
+            )
         is GentleUiSpec.Outline -> OutlineBody(spec, compact)
         is GentleUiSpec.Generic ->
             Text(
@@ -329,12 +401,33 @@ private fun GentleUiBody(
 
 @Composable
 private fun ChecklistBody(
+    surfaceId: String,
+    title: String,
     spec: GentleUiSpec.Checklist,
     compact: Boolean,
     onOpenFullscreen: () -> Unit,
+    onSendAction: ((String) -> Unit)?,
 ) {
-    val total = spec.totalCount
-    val done = spec.doneCount
+    val overrides = remember(surfaceId) { mutableStateMapOf<String, Boolean>() }
+    var sent by remember(surfaceId) { mutableStateOf(false) }
+
+    fun countItems(list: List<ChecklistItem>): Pair<Int, Int> {
+        var t = 0
+        var d = 0
+        for (item in list) {
+            t += 1
+            val isDone = overrides[item.id] ?: (item.status == "done")
+            if (isDone) d += 1
+            if (item.children.isNotEmpty()) {
+                val (ct, cd) = countItems(item.children)
+                t += ct
+                d += cd
+            }
+        }
+        return t to d
+    }
+
+    val (total, done) = countItems(spec.items)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (total > 0) {
             val progress = done.toFloat() / total.toFloat()
@@ -347,7 +440,16 @@ private fun ChecklistBody(
         }
         val visible = if (compact) spec.items.take(12) else spec.items
         for (item in visible) {
-            ChecklistItemRow(item = item, depth = 0)
+            ChecklistItemRow(
+                item = item,
+                depth = 0,
+                overrides = overrides,
+                interactive = onSendAction != null,
+                onToggle = { id, currentDone ->
+                    overrides[id] = !currentDone
+                    sent = false
+                },
+            )
         }
         if (compact && spec.items.size > visible.size) {
             Text(
@@ -357,6 +459,22 @@ private fun ChecklistBody(
                 modifier = Modifier.clickable(onClick = onOpenFullscreen),
             )
         }
+        if (onSendAction != null && overrides.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        onSendAction(formatChecklistReply(title, spec.items, overrides))
+                        sent = true
+                    },
+                ) {
+                    Text(if (sent) "Estado enviado ✓" else "Enviar estado al chat")
+                }
+            }
+        }
     }
 }
 
@@ -364,9 +482,18 @@ private fun ChecklistBody(
 private fun ChecklistItemRow(
     item: ChecklistItem,
     depth: Int,
+    overrides: Map<String, Boolean>,
+    interactive: Boolean,
+    onToggle: (id: String, currentDone: Boolean) -> Unit,
 ) {
+    val effectiveDone = overrides[item.id] ?: (item.status == "done")
+    val effectiveStatus =
+        when {
+            overrides.containsKey(item.id) -> if (effectiveDone) "done" else "pending"
+            else -> item.status
+        }
     val (glyph, tint) =
-        when (item.status) {
+        when (effectiveStatus) {
             "done" -> "✓" to StatusSuccess
             "running" -> "●" to MaterialTheme.colorScheme.primary
             "failed" -> "✕" to StatusError
@@ -375,6 +502,16 @@ private fun ChecklistItemRow(
         }
     Column(modifier = Modifier.fillMaxWidth().padding(start = (depth * 14).dp)) {
         Row(
+            modifier =
+                if (interactive) {
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { onToggle(item.id, effectiveDone) }
+                        .padding(vertical = 2.dp)
+                } else {
+                    Modifier.fillMaxWidth()
+                },
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -389,12 +526,12 @@ private fun ChecklistItemRow(
                     text = item.label,
                     style = MaterialTheme.typography.bodySmall,
                     color =
-                        if (item.status == "done" || item.status == "skipped") {
+                        if (effectiveStatus == "done" || effectiveStatus == "skipped") {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         } else {
                             MaterialTheme.colorScheme.onSurface
                         },
-                    textDecoration = if (item.status == "done") TextDecoration.LineThrough else TextDecoration.None,
+                    textDecoration = if (effectiveStatus == "done") TextDecoration.LineThrough else TextDecoration.None,
                 )
                 item.note?.takeIf { it.isNotBlank() }?.let { note ->
                     Text(
@@ -407,7 +544,13 @@ private fun ChecklistItemRow(
         }
         for (child in item.children) {
             Spacer(Modifier.height(3.dp))
-            ChecklistItemRow(item = child, depth = depth + 1)
+            ChecklistItemRow(
+                item = child,
+                depth = depth + 1,
+                overrides = overrides,
+                interactive = interactive,
+                onToggle = onToggle,
+            )
         }
     }
 }
@@ -1005,15 +1148,28 @@ private fun TimelineBody(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FormBody(spec: GentleUiSpec.Form) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+private fun FormBody(
+    surfaceId: String,
+    title: String,
+    spec: GentleUiSpec.Form,
+    onSendAction: ((String) -> Unit)?,
+) {
+    val values = remember(surfaceId) { mutableStateMapOf<String, String>() }
+    var submitted by remember(surfaceId) { mutableStateOf(false) }
+    var missingRequired by remember(surfaceId) { mutableStateOf<String?>(null) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (field in spec.fields) {
+            val lowerType = field.type.lowercase()
+            val isBool = lowerType == "boolean" || lowerType == "checkbox" || lowerType == "toggle"
+            val isMulti = lowerType == "multiselect" || lowerType == "multi-select" || lowerType == "checkboxes"
+
             Surface(
                 shape = RoundedCornerShape(8.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1023,33 +1179,127 @@ private fun FormBody(spec: GentleUiSpec.Form) {
                             text = if (field.required) "${field.label} *" else field.label,
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f),
                         )
-                        Text(
-                            text = field.type,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        if (isBool && onSendAction != null) {
+                            val checked = values[field.id] == "Sí"
+                            Switch(
+                                checked = checked,
+                                onCheckedChange = {
+                                    values[field.id] = if (it) "Sí" else "No"
+                                    submitted = false
+                                    missingRequired = null
+                                },
+                            )
+                        } else {
+                            Text(
+                                text = field.type,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                     if (field.options.isNotEmpty()) {
+                        val selectedSet =
+                            remember(values[field.id]) {
+                                values[field.id]
+                                    ?.split(", ")
+                                    ?.map { it.trim() }
+                                    ?.filter { it.isNotEmpty() }
+                                    ?.toSet()
+                                    .orEmpty()
+                            }
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             for (opt in field.options) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                ) {
-                                    Text(
-                                        text = opt,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                val selected = opt in selectedSet
+                                if (onSendAction != null) {
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = {
+                                            if (isMulti) {
+                                                val next =
+                                                    if (selected) selectedSet - opt else selectedSet + opt
+                                                values[field.id] = next.joinToString(", ")
+                                            } else {
+                                                values[field.id] = if (selected) "" else opt
+                                            }
+                                            submitted = false
+                                            missingRequired = null
+                                        },
+                                        label = { Text(opt, style = MaterialTheme.typography.labelSmall) },
                                     )
+                                } else {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                    ) {
+                                        Text(
+                                            text = opt,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
+                    } else if (!isBool && onSendAction != null) {
+                        OutlinedTextField(
+                            value = values[field.id].orEmpty(),
+                            onValueChange = {
+                                values[field.id] = it
+                                submitted = false
+                                missingRequired = null
+                            },
+                            placeholder = { Text(field.label, style = MaterialTheme.typography.bodySmall) },
+                            singleLine = lowerType != "textarea",
+                            maxLines = if (lowerType == "textarea") 4 else 1,
+                            modifier = Modifier.fillMaxWidth(),
+                            textStyle = MaterialTheme.typography.bodySmall,
+                        )
                     }
+                }
+            }
+        }
+
+        val validationError = missingRequired
+        if (!validationError.isNullOrBlank()) {
+            Text(
+                text = validationError,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+
+        if (onSendAction != null && spec.fields.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                Button(
+                    onClick = {
+                        val missing =
+                            spec.fields.firstOrNull { f ->
+                                f.required && values[f.id].isNullOrBlank()
+                            }
+                        if (missing != null) {
+                            missingRequired = "Completa el campo obligatorio: ${missing.label}"
+                            return@Button
+                        }
+                        val formatted = formatFormReply(title, spec.fields, values)
+                        if (formatted.lines().size <= 1) {
+                            missingRequired = "Completa al menos un campo antes de enviar"
+                            return@Button
+                        }
+                        missingRequired = null
+                        onSendAction(formatted)
+                        submitted = true
+                    },
+                ) {
+                    Text(if (submitted) "Enviado ✓" else "Enviar formulario")
                 }
             }
         }

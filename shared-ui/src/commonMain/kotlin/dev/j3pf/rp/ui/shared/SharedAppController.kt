@@ -1832,6 +1832,29 @@ class SharedAppController(
     ): Result<AgentControlResult> =
         sendGentleControl(agent = agent, action = "cancel_subagent", taskId = taskId.trim().take(128))
 
+    suspend fun applyGentleProfile(
+        agent: AgentSummary?,
+        profile: String,
+        profileMode: String = "session",
+        confirmation: String? = null,
+    ): Result<AgentControlResult> =
+        sendGentleControl(
+            agent = agent,
+            action = "apply_profile",
+            profile = profile.trim().take(128),
+            profileMode = profileMode,
+            confirmation = confirmation?.trim()?.take(128)?.takeIf { it.isNotEmpty() },
+        )
+
+    suspend fun clearGentleProfile(agent: AgentSummary?): Result<AgentControlResult> =
+        sendGentleControl(agent = agent, action = "clear_profile")
+
+    suspend fun switchGentleSession(
+        agent: AgentSummary?,
+        sessionId: String,
+    ): Result<AgentControlResult> =
+        sendGentleControl(agent = agent, action = "switch_session", sessionId = sessionId.trim().take(256))
+
     private suspend fun sendGentleControl(
         agent: AgentSummary?,
         action: String,
@@ -1839,12 +1862,24 @@ class SharedAppController(
         enabled: Boolean? = null,
         scope: String? = null,
         taskId: String? = null,
+        profile: String? = null,
+        profileMode: String? = null,
+        confirmation: String? = null,
+        sessionScope: String? = null,
+        sessionId: String? = null,
     ): Result<AgentControlResult> {
         val target = agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
         if (!target.online || target.redacted) {
             return Result.failure(IllegalStateException("Control Gentle no disponible para esta sesión"))
         }
-        val authPrompt = gentleControlBiometricPrompt(action = action, mode = mode, enabled = enabled, scope = scope)
+        val authPrompt =
+            gentleControlBiometricPrompt(
+                action = action,
+                mode = mode,
+                enabled = enabled,
+                scope = scope,
+                profileMode = profileMode,
+            )
         if (authPrompt != null) {
             when (biometricAuthorizer.authenticate(authPrompt.first, authPrompt.second)) {
                 BiometricAuthResult.OK -> {}
@@ -1868,6 +1903,11 @@ class SharedAppController(
                             enabled = enabled,
                             scope = scope,
                             taskId = taskId,
+                            profile = profile,
+                            profileMode = profileMode,
+                            confirmation = confirmation,
+                            sessionScope = sessionScope,
+                            sessionId = sessionId,
                         ),
                         id = newId(),
                     ),
@@ -2147,6 +2187,7 @@ class SharedAppController(
                     val dirs = hostDirs?.dirs?.sorted().orEmpty()
                     val workspaces = hostDirs?.workspaces.orEmpty()
                     _newAgentForm.update {
+                        if (it.machineId != machineId || it.path != path) return@update it
                         it.copy(
                             dirs = dirs,
                             workspaces = if (workspaces.isNotEmpty()) workspaces else it.workspaces,
@@ -2156,11 +2197,17 @@ class SharedAppController(
                 }
 
                 is WsReply.Error -> {
-                    _newAgentForm.update { it.copy(dirs = emptyList(), loadingDirs = false, error = reply.message.ifEmpty { reply.code }) }
+                    _newAgentForm.update {
+                        if (it.machineId != machineId || it.path != path) return@update it
+                        it.copy(dirs = emptyList(), loadingDirs = false, error = reply.message.ifEmpty { reply.code })
+                    }
                 }
 
                 else -> {
-                    _newAgentForm.update { it.copy(dirs = emptyList(), loadingDirs = false) }
+                    _newAgentForm.update {
+                        if (it.machineId != machineId || it.path != path) return@update it
+                        it.copy(dirs = emptyList(), loadingDirs = false)
+                    }
                 }
             }
         }
@@ -3217,6 +3264,7 @@ internal fun gentleControlBiometricPrompt(
     mode: String? = null,
     enabled: Boolean? = null,
     scope: String? = null,
+    profileMode: String? = null,
 ): Pair<String, String>? =
     when (action) {
         "set_permission_mode" -> {
@@ -3234,6 +3282,13 @@ internal fun gentleControlBiometricPrompt(
             } else {
                 val scopeLabel = if (scope == "global") "global" else "este repositorio"
                 "Desactivar modo revisión (RDD)" to "Autoriza desactivar la revisión automática ($scopeLabel)"
+            }
+        }
+        "apply_profile" -> {
+            if (profileMode == "default") {
+                "Cambiar perfil por defecto" to "Autoriza establecer este perfil para nuevas sesiones"
+            } else {
+                null
             }
         }
         else -> null
