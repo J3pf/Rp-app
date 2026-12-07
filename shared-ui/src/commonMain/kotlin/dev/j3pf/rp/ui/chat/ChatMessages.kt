@@ -689,16 +689,18 @@ private fun ToolCallSlot(
                 if (streaming) ToolStatus.RUNNING else ToolStatus.OK,
             )
     val sub = run.subagent
-    if (sub != null) {
-        SubagentCard(sub, spacingMode = spacingMode)
-    } else {
-        ToolCard(
-            run = run,
-            spacingMode = spacingMode,
-            resolveAttachmentThumbnail = resolveAttachmentThumbnail,
-            onOpenAttachmentImage = onOpenAttachmentImage,
-            onRequestBlobThumbnail = onRequestBlobThumbnail,
-        )
+    val surface = run.gentleUi
+    when {
+        sub != null -> SubagentCard(sub, spacingMode = spacingMode)
+        surface != null -> GentleUiCard(surface = surface, spacingMode = spacingMode)
+        else ->
+            ToolCard(
+                run = run,
+                spacingMode = spacingMode,
+                resolveAttachmentThumbnail = resolveAttachmentThumbnail,
+                onOpenAttachmentImage = onOpenAttachmentImage,
+                onRequestBlobThumbnail = onRequestBlobThumbnail,
+            )
     }
 }
 

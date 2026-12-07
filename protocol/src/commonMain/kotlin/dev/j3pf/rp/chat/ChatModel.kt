@@ -114,6 +114,8 @@ data class ToolRun(
     val subagent: SubagentInfo? = null,
     /** Imágenes devueltas por la herramienta (`image_ref` con `blobId`). */
     val images: List<Block.Image> = emptyList(),
+    /** Structured Generative UI surface emitted by `gentle_ui` (if applicable). */
+    val gentleUi: GentleUiSurface? = null,
 )
 
 /** Tarjeta de subagente incrustada en el chat estilo gentle shell. */

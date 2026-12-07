@@ -838,10 +838,17 @@ object ChatReducer {
         val prev = s.tools[id] ?: ToolRun(id, e.str("toolName") ?: "?", startedAt = now)
         val result = e["result"]
         val isError = e.bool("isError") ?: result.obj()?.bool("isError") ?: false
+        val toolName = e.str("toolName") ?: prev.name
         val newImages = extractImages(result)
+        val newGentleUi =
+            if (toolName == "gentle_ui") {
+                parseGentleUiSurface(result.obj()?.get("details"))
+            } else {
+                null
+            }
         val run =
             prev.copy(
-                name = e.str("toolName") ?: prev.name,
+                name = toolName,
                 status = if (isError) ToolStatus.ERROR else ToolStatus.OK,
                 isError = isError,
                 result = extractText(result) ?: prev.result,
@@ -849,6 +856,7 @@ object ChatReducer {
                 partial = null,
                 durationMs = if (prev.startedAt > 0 && now >= prev.startedAt) now - prev.startedAt else prev.durationMs,
                 images = newImages.ifEmpty { prev.images },
+                gentleUi = newGentleUi ?: prev.gentleUi,
             )
         return s.copy(tools = s.tools + (id to run))
     }
@@ -859,22 +867,42 @@ object ChatReducer {
     ): ChatState {
         val id = msg.str("toolCallId") ?: return s
         val prev = s.tools[id]
+        val toolName = msg.str("toolName") ?: prev?.name ?: "?"
         val newImages = extractImages(msg["content"])
+        val newGentleUi =
+            if (toolName == "gentle_ui") {
+                parseGentleUiSurface(msg["details"])
+            } else {
+                null
+            }
         if (prev != null && prev.status != ToolStatus.RUNNING) {
-            return if (newImages.isNotEmpty() && prev.images.isEmpty()) {
-                s.copy(tools = s.tools + (id to prev.copy(images = newImages)))
+            val needImages = newImages.isNotEmpty() && prev.images.isEmpty()
+            val needGentleUi = newGentleUi != null && prev.gentleUi == null
+            return if (needImages || needGentleUi) {
+                s.copy(
+                    tools =
+                        s.tools +
+                            (
+                                id to
+                                    prev.copy(
+                                        images = if (needImages) newImages else prev.images,
+                                        gentleUi = if (needGentleUi) newGentleUi else prev.gentleUi,
+                                    )
+                            ),
+                )
             } else {
                 s
             }
         }
         val isError = msg.bool("isError") ?: false
         val run =
-            (prev ?: ToolRun(id, msg.str("toolName") ?: "?")).copy(
+            (prev ?: ToolRun(id, toolName)).copy(
                 status = if (isError) ToolStatus.ERROR else ToolStatus.OK,
                 isError = isError,
                 result = extractText(msg["content"]),
                 partial = null,
                 images = newImages.ifEmpty { prev?.images.orEmpty() },
+                gentleUi = newGentleUi ?: prev?.gentleUi,
             )
         return s.copy(tools = s.tools + (id to run))
     }
@@ -918,21 +946,35 @@ object ChatReducer {
     ) {
         val id = msg.str("toolCallId") ?: return
         val prev = tools[id]
+        val toolName = msg.str("toolName") ?: prev?.name ?: "?"
         val newImages = extractImages(msg["content"])
+        val newGentleUi =
+            if (toolName == "gentle_ui") {
+                parseGentleUiSurface(msg["details"])
+            } else {
+                null
+            }
         if (prev != null && prev.status != ToolStatus.RUNNING) {
-            if (newImages.isNotEmpty() && prev.images.isEmpty()) {
-                tools[id] = prev.copy(images = newImages)
+            val needImages = newImages.isNotEmpty() && prev.images.isEmpty()
+            val needGentleUi = newGentleUi != null && prev.gentleUi == null
+            if (needImages || needGentleUi) {
+                tools[id] =
+                    prev.copy(
+                        images = if (needImages) newImages else prev.images,
+                        gentleUi = if (needGentleUi) newGentleUi else prev.gentleUi,
+                    )
             }
             return
         }
         val isError = msg.bool("isError") ?: false
         tools[id] =
-            (prev ?: ToolRun(id, msg.str("toolName") ?: "?")).copy(
+            (prev ?: ToolRun(id, toolName)).copy(
                 status = if (isError) ToolStatus.ERROR else ToolStatus.OK,
                 isError = isError,
                 result = extractText(msg["content"]),
                 partial = null,
                 images = newImages.ifEmpty { prev?.images.orEmpty() },
+                gentleUi = newGentleUi ?: prev?.gentleUi,
             )
     }
 
@@ -1187,7 +1229,8 @@ object ChatReducer {
                 val existingIdx = items.indexOfFirst { it.key == item.key }
                 val existing = if (existingIdx >= 0) items[existingIdx] as? UserMsg else null
                 if (existing != null && item.attachments.size > existing.attachments.size) {
-                    items[existingIdx] = existing.copy(attachments = item.attachments, imageCount = maxOf(existing.imageCount, item.imageCount))
+                    items[existingIdx] =
+                        existing.copy(attachments = item.attachments, imageCount = maxOf(existing.imageCount, item.imageCount))
                 }
             }
             return

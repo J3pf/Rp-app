@@ -169,4 +169,14 @@ class ChatModelsTest {
         assertEquals(":8080", formatDevPortChipLabel(DevPort(port = 8080, label = "  ")))
         assertEquals("http://localhost:5173", devPortLocalUrl(5173))
     }
+
+    @Test
+    fun formatChartNumberHandlesNonFiniteAndExtremeValuesSafely() {
+        assertEquals("0", formatChartNumber(Double.NaN))
+        assertEquals("0", formatChartNumber(Double.POSITIVE_INFINITY))
+        assertEquals("0", formatChartNumber(Double.NEGATIVE_INFINITY))
+        assertEquals("42", formatChartNumber(42.0))
+        assertEquals("3.1", formatChartNumber(3.14))
+        assertTrue(formatChartNumber(1e308).isNotBlank())
+    }
 }
