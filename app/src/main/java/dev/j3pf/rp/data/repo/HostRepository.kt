@@ -186,7 +186,10 @@ class HostRepository
                     machineId = agent.machineId,
                     cwd = agent.cwd.orEmpty(),
                     name = agent.sessionName,
-                    launcher = agent.launcher ?: host?.defaultLauncher,
+                    launcher =
+                        agent.launcher?.let {
+                            if (it.equals("gentle-shell-desktop", ignoreCase = true)) "gentle-shell" else it
+                        } ?: host?.defaultLauncher,
                     backend = effectiveBackend,
                     herdrTarget = target,
                     sessionId = sessionId,

@@ -44,7 +44,11 @@ fun supportsQuickTerminalBar(agent: AgentSummary?): Boolean {
     if (agent == null || !agent.online || agent.redacted) return false
     val isBridged = agent.agentId.contains(":herdr:") || agent.agentId.contains(":rex:")
     val launcher = agent.launcher?.trim().orEmpty()
-    val isNativePiLauncher = launcher.isEmpty() || launcher == "pi" || launcher == "gentle-shell"
+    val isNativePiLauncher =
+        launcher.isEmpty() ||
+            launcher == "pi" ||
+            launcher == "gentle-shell" ||
+            launcher == "gentle-shell-desktop"
     return isBridged || !isNativePiLauncher
 }
 

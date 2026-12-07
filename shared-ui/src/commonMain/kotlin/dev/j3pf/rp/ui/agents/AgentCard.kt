@@ -607,9 +607,12 @@ fun AgentCard(
             // Fila 3: Señales primarias y metadata técnica compacta en la misma fila
             val modelTag = a.model?.label?.takeIf { it.isNotBlank() && it != "default" && it != "antigravity" && it != a.launcher }
             val launcherTag =
-                a.launcher?.takeIf {
-                    it.isNotBlank() && !it.equals("agy", ignoreCase = true) && !it.equals("pi", ignoreCase = true)
-                }
+                a.launcher
+                    ?.takeIf {
+                        it.isNotBlank() && !it.equals("agy", ignoreCase = true) && !it.equals("pi", ignoreCase = true)
+                    }?.let { raw ->
+                        if (raw.equals("gentle-shell-desktop", ignoreCase = true)) "desktop" else raw
+                    }
             val modeTag = a.gentleMode?.takeIf { it != "unknown" }?.uppercase()
 
             FlowRow(

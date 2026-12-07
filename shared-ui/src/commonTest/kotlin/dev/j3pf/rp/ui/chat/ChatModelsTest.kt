@@ -115,6 +115,13 @@ class ChatModelsTest {
                 launcher = "gentle-shell",
                 herdr = HerdrInfo(workspaceId = "w1", tabId = "t1", paneId = "p3"),
             )
+        val gentleShellDesktop =
+            AgentSummary(
+                agentId = "m1:gsd:1",
+                machineId = "m1",
+                online = true,
+                launcher = "gentle-shell-desktop",
+            )
         val nonBridgedNullLauncher =
             AgentSummary(
                 agentId = "m1:pi:null",
@@ -147,6 +154,9 @@ class ChatModelsTest {
         assertEquals(false, supportsQuickTerminalBar(nativePi))
         assertEquals(false, supportsQuickTerminalBar(nativePiInsideHerdr))
         assertEquals(false, supportsQuickTerminalBar(gentleShellInsideHerdr))
+        assertEquals(false, supportsQuickTerminalBar(gentleShellDesktop))
+        assertEquals(SlashCommandCatalogs.GENTLE_SHELL, SlashCommandCatalogs.resolve(gentleShellDesktop))
+        assertEquals("π", galleryLauncherGlyph("gentle-shell-desktop"))
         assertEquals(false, supportsQuickTerminalBar(nonBridgedNullLauncher))
         assertEquals(false, supportsQuickTerminalBar(nonBridgedBlankLauncher))
         assertEquals(false, supportsQuickTerminalBar(null))
