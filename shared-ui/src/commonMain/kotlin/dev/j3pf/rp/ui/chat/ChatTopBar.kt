@@ -143,6 +143,7 @@ data class ChatTopBarActions(
     val onOpenMultitaskSwitcher: (() -> Unit)? = null,
     val onDownloadFile: ((String) -> Unit)? = null,
     val onBrowseFiles: (() -> Unit)? = null,
+    val onBrowseMemory: (() -> Unit)? = null,
     val onToggleHandsFreeVoice: (() -> Unit)? = null,
     val onStopSpeaking: (() -> Unit)? = null,
     val onOpenLiveTerminal: (() -> Unit)? = null,
@@ -256,6 +257,7 @@ fun ChatTopBar(
     val onOpenMultitaskSwitcher = actions.onOpenMultitaskSwitcher
     val onDownloadFile = actions.onDownloadFile
     val onBrowseFiles = actions.onBrowseFiles
+    val onBrowseMemory = actions.onBrowseMemory
     val handsFreeVoice = state.handsFreeVoice
     val isSpeaking = state.isSpeaking
     val onToggleHandsFreeVoice = actions.onToggleHandsFreeVoice
@@ -500,6 +502,15 @@ fun ChatTopBar(
                             onClick = {
                                 menu = false
                                 onBrowseFiles()
+                            },
+                        )
+                    }
+                    if (!readOnly && onBrowseMemory != null && agent?.online == true && !agent.redacted) {
+                        DropdownMenuItem(
+                            text = { Text("Memoria Engram…") },
+                            onClick = {
+                                menu = false
+                                onBrowseMemory()
                             },
                         )
                     }

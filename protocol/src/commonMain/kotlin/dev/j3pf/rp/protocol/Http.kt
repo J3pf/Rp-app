@@ -357,6 +357,38 @@ data class HostWorktreeRemoveResult(
     val error: String? = null,
 )
 
+@Serializable
+data class HostMemoryQuery(
+    val machineId: String,
+    val cwd: String? = null,
+    val project: String? = null,
+    val allProjects: Boolean? = null,
+    val query: String? = null,
+    val limit: Int? = null,
+)
+
+@Serializable
+data class HostMemoryObservation(
+    val id: Long,
+    val type: String = "observation",
+    val title: String = "",
+    val content: String = "",
+    val project: String? = null,
+    val scope: String? = null,
+    val topicKey: String? = null,
+    val revisionCount: Int? = null,
+    val createdAt: String? = null,
+    val updatedAt: String? = null,
+)
+
+@Serializable
+data class HostMemoryResult(
+    val project: String? = null,
+    val observations: List<HostMemoryObservation> = emptyList(),
+    val hasMore: Boolean = false,
+    val error: String? = null,
+)
+
 /**
  * Returns true if [cwd] points to a direct child directory inside a RemotePi-managed `.rp-worktrees/` folder.
  */

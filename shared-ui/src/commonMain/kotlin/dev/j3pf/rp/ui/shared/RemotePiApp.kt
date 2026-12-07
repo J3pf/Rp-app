@@ -80,6 +80,7 @@ import dev.j3pf.rp.ui.chat.nextHandsFreeSpeechRate
 import dev.j3pf.rp.ui.chat.ImagePreviewCropDialog
 import dev.j3pf.rp.ui.chat.InfoDialog
 import dev.j3pf.rp.ui.chat.LiveTerminalSheet
+import dev.j3pf.rp.ui.chat.MemoryBrowserSheet
 import dev.j3pf.rp.ui.chat.MessageList
 import dev.j3pf.rp.ui.chat.MultitaskGroupingMode
 import dev.j3pf.rp.ui.chat.MultitaskSwitcherOverlay
@@ -1030,6 +1031,7 @@ private fun SharedChatScreen(
     var hideToolCalls by rememberSaveable(agentId) { mutableStateOf(false) }
     var showQuickShortcuts by remember(agentId) { mutableStateOf(false) }
     var showFileBrowser by remember(agentId) { mutableStateOf(false) }
+    var showMemoryBrowser by remember(agentId) { mutableStateOf(false) }
     var showLiveTerminal by remember(agentId) { mutableStateOf(false) }
     val liveTerminalTarget = remember(agent) { resolveLiveTerminalTarget(agent) }
     var fileSuggestions by remember(agentId) { mutableStateOf<List<HostFileEntry>>(emptyList()) }
@@ -1194,6 +1196,12 @@ private fun SharedChatScreen(
                             onBrowseFiles =
                                 if (canBrowseFiles) {
                                     { showFileBrowser = true }
+                                } else {
+                                    null
+                                },
+                            onBrowseMemory =
+                                if (!effectiveReadOnly && agent?.online == true && !agent.redacted) {
+                                    { showMemoryBrowser = true }
                                 } else {
                                     null
                                 },
@@ -1502,6 +1510,26 @@ private fun SharedChatScreen(
             },
             onDownloadFile = { path -> appController.exportFile(agent, path) },
             onDismiss = { showFileBrowser = false },
+        )
+    }
+
+    if (showMemoryBrowser && agent != null) {
+        MemoryBrowserSheet(
+            cwd = agent.cwd ?: "",
+            onQueryMemory = { q, all, lim -> appController.queryAgentMemory(agent, q, all, lim) },
+            onCiteInChat = { obs ->
+                val citation =
+                    buildString {
+                        append("[Memoria #${obs.id}")
+                        obs.topicKey?.takeIf { it.isNotBlank() }?.let { append(" ($it)") }
+                        append("] ${obs.title}\n${obs.content}")
+                    }
+                val next = if (text.isBlank()) citation else "$text\n\n$citation"
+                text = next
+                appController.setDraft(agentId, next)
+                showMemoryBrowser = false
+            },
+            onDismiss = { showMemoryBrowser = false },
         )
     }
 

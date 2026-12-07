@@ -70,6 +70,8 @@ import dev.j3pf.rp.protocol.HostFileRead
 import dev.j3pf.rp.protocol.HostFileReadResult
 import dev.j3pf.rp.protocol.HostFilesList
 import dev.j3pf.rp.protocol.HostFilesListResult
+import dev.j3pf.rp.protocol.HostMemoryQuery
+import dev.j3pf.rp.protocol.HostMemoryResult
 import dev.j3pf.rp.protocol.HostPreviewOpen
 import dev.j3pf.rp.protocol.HostPreviewOpened
 import dev.j3pf.rp.protocol.HostTermInput
@@ -1766,6 +1768,40 @@ class SharedAppController(
         ) {
             is WsReply.Ok ->
                 runCatching { reply.envelope.body<HostFileReadResult>() }
+                    .fold(onSuccess = { Result.success(it) }, onFailure = { Result.failure(it) })
+            is WsReply.Error -> Result.failure(IllegalStateException(reply.message.ifBlank { reply.code }))
+            else -> Result.failure(IllegalStateException("Sin respuesta del host"))
+        }
+    }
+
+    suspend fun queryAgentMemory(
+        agent: AgentSummary?,
+        query: String? = null,
+        allProjects: Boolean = false,
+        limit: Int = 30,
+    ): Result<HostMemoryResult> {
+        val target = agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
+        if (!target.online || target.redacted) return Result.failure(IllegalStateException("Memoria no disponible"))
+        val cwd = target.cwd?.takeIf { it.isNotBlank() }
+        return when (
+            val reply =
+                wsClient.request(
+                    Envelope.of(
+                        MsgType.HOST_MEMORY_QUERY,
+                        HostMemoryQuery(
+                            machineId = target.machineId,
+                            cwd = if (allProjects) null else cwd,
+                            allProjects = if (allProjects) true else null,
+                            query = query?.trim()?.take(200)?.takeIf { it.isNotBlank() },
+                            limit = limit.coerceIn(1, 100),
+                        ),
+                        id = newId(),
+                    ),
+                    timeoutMs = 12_000L,
+                )
+        ) {
+            is WsReply.Ok ->
+                runCatching { reply.envelope.body<HostMemoryResult>() }
                     .fold(onSuccess = { Result.success(it) }, onFailure = { Result.failure(it) })
             is WsReply.Error -> Result.failure(IllegalStateException(reply.message.ifBlank { reply.code }))
             else -> Result.failure(IllegalStateException("Sin respuesta del host"))

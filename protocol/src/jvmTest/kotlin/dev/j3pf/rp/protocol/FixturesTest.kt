@@ -79,6 +79,7 @@ class FixturesTest {
                     MsgType.HOST_TERM_INPUT_RESULT -> env.body<HostTermInputResult>()
                     MsgType.HOST_PREVIEW_OPENED -> env.body<HostPreviewOpened>()
                     MsgType.HOST_WORKTREE_REMOVE_RESULT -> env.body<HostWorktreeRemoveResult>()
+                    MsgType.HOST_MEMORY_RESULT -> env.body<HostMemoryResult>()
                     MsgType.MESH_SNAPSHOT, MsgType.MESH_UPDATE -> env.body<MeshSnapshot>()
                     MsgType.MESH_COMM -> env.body<MeshCommEvent>()
                     else -> Unit // mensajes del lado plugin/host que la app no consume
@@ -165,6 +166,10 @@ class FixturesTest {
 
                     MsgType.HOST_WORKTREE_REMOVE -> {
                         RpJson.encodeToJsonElement(HostWorktreeRemove.serializer(), env.body<HostWorktreeRemove>())
+                    }
+
+                    MsgType.HOST_MEMORY_QUERY -> {
+                        RpJson.encodeToJsonElement(HostMemoryQuery.serializer(), env.body<HostMemoryQuery>())
                     }
 
                     MsgType.USER_MESSAGE -> {
