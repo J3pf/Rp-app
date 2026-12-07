@@ -20,8 +20,11 @@ import dev.j3pf.rp.data.secure.IosNativeAeadBridge
 import dev.j3pf.rp.data.secure.SecretKeyValueBacking
 import dev.j3pf.rp.data.secure.SecretStoreIos
 import dev.j3pf.rp.data.settings.SettingsKeys
+import dev.j3pf.rp.protocol.HostFileExportResult
 import dev.j3pf.rp.ui.push.IosPushRegistrationBridge
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -29,15 +32,30 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import platform.Foundation.NSBundle
+import platform.Foundation.NSFileManager
+import platform.Foundation.NSMutableData
 import platform.Foundation.NSMutableURLRequest
+import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLRequest
 import platform.Foundation.NSURLRequestUseProtocolCachePolicy
 import platform.Foundation.NSUserDefaults
+import platform.Foundation.appendBytes
+import platform.Foundation.dataWithCapacity
 import platform.Foundation.setValue
+import platform.Foundation.writeToFile
 import platform.LocalAuthentication.LAContext
 import platform.LocalAuthentication.LAPolicyDeviceOwnerAuthentication
+import platform.UIKit.UIActivityViewController
+import platform.UIKit.UIApplication
 import platform.UIKit.UIDevice
+import platform.UIKit.UISceneActivationStateForegroundActive
+import platform.UIKit.UIViewController
+import platform.UIKit.UIWindow
+import platform.UIKit.UIWindowScene
+import platform.UIKit.popoverPresentationController
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_main_queue
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.resume
 import kotlin.io.encoding.Base64
@@ -323,6 +341,86 @@ object IosBiometricAuthorizer : BiometricAuthorizer {
 }
 
 /**
+ * Swift-facing & native UIKit file export bridge so downloaded host files on iOS are written
+ * safely to a temporary file and presented via the system Share Sheet (`UIActivityViewController`),
+ * or delegated to an optional Swift hook registered via [configure].
+ */
+object IosFileExportBridge {
+    @Volatile
+    private var exportHook: ((filePath: String, mime: String, filename: String) -> Unit)? = null
+
+    fun configure(onExport: (filePath: String, mime: String, filename: String) -> Unit) {
+        exportHook = onExport
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    internal fun presentDownloadedFile(
+        meta: HostFileExportResult,
+        bytes: ByteArray,
+    ) {
+        val safeName =
+            meta.name
+                .substringAfterLast('/')
+                .substringAfterLast('\\')
+                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                .trimStart('.')
+                .ifBlank { "export.bin" }
+        val exportDir = NSTemporaryDirectory().trimEnd('/') + "/rp-exports"
+        NSFileManager.defaultManager.createDirectoryAtPath(
+            path = exportDir,
+            withIntermediateDirectories = true,
+            attributes = null,
+            error = null,
+        )
+        val filePath = "$exportDir/$safeName"
+        val data = NSMutableData.dataWithCapacity(bytes.size.toULong()) ?: return
+        if (bytes.isNotEmpty()) {
+            val count = bytes.size.toULong()
+            bytes.usePinned { data.appendBytes(it.addressOf(0), count) }
+        }
+        if (!data.writeToFile(filePath, atomically = true)) return
+
+        dispatch_async(dispatch_get_main_queue()) {
+            val hook = exportHook
+            if (hook != null) {
+                hook(filePath, meta.mime, safeName)
+                return@dispatch_async
+            }
+            val presenter = findTopViewController() ?: return@dispatch_async
+            val fileUrl = NSURL.fileURLWithPath(filePath)
+            val sheet = UIActivityViewController(activityItems = listOf(fileUrl), applicationActivities = null)
+            sheet.popoverPresentationController?.let { popover ->
+                popover.sourceView = presenter.view
+            }
+            presenter.presentViewController(sheet, animated = true, completion = null)
+        }
+    }
+
+    private fun findTopViewController(): UIViewController? {
+        val scenes = UIApplication.sharedApplication.connectedScenes
+        var keyWindow: UIWindow? = null
+        for (scene in scenes) {
+            val windowScene = scene as? UIWindowScene ?: continue
+            if (windowScene.activationState != UISceneActivationStateForegroundActive) continue
+            for (window in windowScene.windows) {
+                val uiWindow = window as? UIWindow ?: continue
+                if (uiWindow.isKeyWindow()) {
+                    keyWindow = uiWindow
+                    break
+                }
+            }
+            if (keyWindow != null) break
+        }
+        var current = keyWindow?.rootViewController ?: return null
+        while (true) {
+            val presented = current.presentedViewController ?: break
+            current = presented
+        }
+        return current
+    }
+}
+
+/**
  * iOS composition root (`IosAppScope`, O3/O4) wiring `SecretStoreIos`, `NSUserDefaults`-backed
  * `SettingsStore`, `UrlSessionRelayTransport`, `UrlSessionSocketDriver`, `ReconnectingSocketPolicy`,
  * `SessionPolicy`, and `IosPushRegistrationBridge.registration`.
@@ -331,6 +429,11 @@ object IosAppScope {
     fun resolveSharedKeychainAccessGroup(): String? {
         val raw = NSBundle.mainBundle.objectForInfoDictionaryKey("RPKeychainAccessGroup") as? String
         return raw?.trim()?.takeIf { it.isNotEmpty() && !it.contains("$(") }
+    }
+
+    fun resolveAppVersion(): String {
+        val raw = NSBundle.mainBundle.objectForInfoDictionaryKey("CFBundleShortVersionString") as? String
+        return raw?.trim()?.takeIf { it.isNotEmpty() && !it.contains("$(") } ?: SharedAppController.APP_VERSION
     }
 
     @Volatile
@@ -418,6 +521,7 @@ object IosAppScope {
                 settingsStore = settingsStore,
                 httpTransport = httpTransport,
                 biometricAuthorizer = IosBiometricAuthorizer,
+                appVersion = resolveAppVersion(),
                 pushPlatform = SessionPushPlatform.IOS,
                 deviceNameProvider = {
                     val name = UIDevice.currentDevice.name
@@ -432,6 +536,7 @@ object IosAppScope {
                 isSocketConnected = { socketPolicy.isConnected },
                 sendSocketText = { socketPolicy.send(it) },
                 connState = socketPolicy.state,
+                onFileDownloaded = { meta, bytes -> IosFileExportBridge.presentDownloadedFile(meta, bytes) },
             )
         controllerRef = controller
         activeController = controller
