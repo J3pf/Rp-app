@@ -797,6 +797,7 @@ fun AgentsContent(
                                                                 onClick = { onOpenChat(agent.agentId) },
                                                                 onOpenPrompt = onOpenPrompt,
                                                                 onLongClick = { onForget(agent.agentId) },
+                                                                pinned = agent.agentId in state.pinnedAgentIds,
                                                                 modifier = Modifier.weight(1f).height(186.dp),
                                                             )
                                                         } else {

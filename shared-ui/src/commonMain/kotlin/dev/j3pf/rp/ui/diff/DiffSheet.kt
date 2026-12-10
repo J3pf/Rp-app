@@ -525,11 +525,6 @@ private fun DiffFileContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = row.text,
-                        style = diffLineStyle,
-                        color = textColor,
-                    )
                     if (isCommentableHunk) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
@@ -544,6 +539,11 @@ private fun DiffFileContent(
                             )
                         }
                     }
+                    Text(
+                        text = row.text,
+                        style = diffLineStyle,
+                        color = textColor,
+                    )
                 }
             }
         }

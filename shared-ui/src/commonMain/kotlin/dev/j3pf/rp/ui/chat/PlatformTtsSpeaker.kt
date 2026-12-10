@@ -157,6 +157,30 @@ fun HandsFreeControlBar(
                     )
                 }
             }
+            if (voiceBufferEnabled && voiceBufferDraft.isBlank() && onDictateMoreVoiceBuffer != null) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Dicta varias ideas y edítalas antes de enviar",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedButton(
+                        onClick = onDictateMoreVoiceBuffer,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier.height(30.dp),
+                    ) {
+                        Text("+ Dictar", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
             if (voiceBufferEnabled && voiceBufferDraft.isNotBlank()) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                 Column(

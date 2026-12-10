@@ -291,6 +291,7 @@ fun MultitaskSwitcherOverlay(
                                 agents = topRow,
                                 currentAgentId = currentAgentId,
                                 openPromptsByAgent = openPromptsByAgent,
+                                pinnedAgentIds = pinnedAgentIds,
                                 clockMs = clockMs.longValue,
                                 reducedMotion = reducedMotion,
                                 onSelectAgent = { id ->
@@ -310,6 +311,7 @@ fun MultitaskSwitcherOverlay(
                                 agents = bottomRow,
                                 currentAgentId = currentAgentId,
                                 openPromptsByAgent = openPromptsByAgent,
+                                pinnedAgentIds = pinnedAgentIds,
                                 clockMs = clockMs.longValue,
                                 reducedMotion = reducedMotion,
                                 onSelectAgent = { id ->
@@ -446,6 +448,7 @@ private fun MultitaskGridRow(
     agents: List<AgentSummary>,
     currentAgentId: String,
     openPromptsByAgent: Map<String, Prompt>,
+    pinnedAgentIds: Set<String> = emptySet(),
     clockMs: Long,
     reducedMotion: Boolean,
     onSelectAgent: (String) -> Unit,
@@ -467,6 +470,7 @@ private fun MultitaskGridRow(
                     reducedMotion = reducedMotion,
                     onClick = { onSelectAgent(agent.agentId) },
                     onOpenPrompt = onOpenPrompt,
+                    pinned = agent.agentId in pinnedAgentIds,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
             } else {
@@ -531,6 +535,7 @@ fun AgentGalleryTile(
     onOpenPrompt: ((String) -> Unit)?,
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
+    pinned: Boolean = false,
 ) {
     val semantic = MaterialTheme.colorScheme.rpSemantic
     val isWorking = (agent.status == AgentStatus.WORKING || agent.status == AgentStatus.COMPACTING) && agent.online
@@ -681,6 +686,7 @@ fun AgentGalleryTile(
             border = if (useNeonOrbit) null else BorderStroke(borderWidth, borderColor),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
+                val oscProgress = agent.progress?.takeIf { agent.online && it in 0..100 }
                 // Mini terminal top bar: status dot + branch/status + port/context telemetry
                 Row(
                     modifier =
@@ -698,6 +704,14 @@ fun AgentGalleryTile(
                                 .clip(CircleShape)
                                 .background(statusColor),
                     )
+                    if (pinned) {
+                        Text(
+                            text = "★",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = semantic.warning,
+                        )
+                    }
                     val headerText =
                         when {
                             !agent.redacted && !agent.gitBranch.isNullOrBlank() -> agent.gitBranch!!
@@ -718,8 +732,28 @@ fun AgentGalleryTile(
                         modifier = Modifier.weight(1f),
                     )
                     val firstPort = if (!agent.redacted && agent.online) agent.devPorts.firstOrNull() else null
+                    val isWorktree = !agent.redacted && dev.j3pf.rp.protocol.isManagedWorktreePath(agent.cwd)
                     val ctxPct = agent.contextPercent
-                    if (firstPort != null) {
+                    if (isWorktree) {
+                        Text(
+                            text = "wt",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = GalleryTerminalCode,
+                            maxLines = 1,
+                        )
+                    }
+                    if (oscProgress != null) {
+                        Text(
+                            text = "$oscProgress%",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = GalleryTerminalAccent,
+                            maxLines = 1,
+                        )
+                    } else if (firstPort != null) {
                         Text(
                             text = ":${firstPort.port}",
                             fontFamily = FontFamily.Monospace,
@@ -739,13 +773,22 @@ fun AgentGalleryTile(
                     }
                 }
 
-                Box(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .height(1.dp)
-                            .background(Color.White.copy(alpha = 0.06f)),
-                )
+                if (oscProgress != null) {
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { oscProgress / 100f },
+                        modifier = Modifier.fillMaxWidth().height(2.5.dp),
+                        color = GalleryTerminalAccent,
+                        trackColor = Color.White.copy(alpha = 0.08f),
+                    )
+                } else {
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(Color.White.copy(alpha = 0.06f)),
+                    )
+                }
 
                 // Mini terminal body
                 Column(
