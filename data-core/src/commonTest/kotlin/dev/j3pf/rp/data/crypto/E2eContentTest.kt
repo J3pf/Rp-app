@@ -117,7 +117,11 @@ class E2eContentTest {
 
     @Test
     fun `leaves the field sealed when the key is unknown or the AAD does not match`() {
-        val body = buildJsonObject { put("title", sealedField("prompt.open", "P1", "secreto")) }
+        val body =
+            buildJsonObject {
+                put("promptId", JsonPrimitive("P1"))
+                put("title", sealedField("prompt.open", "P1", "secreto"))
+            }
 
         // No machine key for that sender.
         val unknown = content(pubkeys = emptyMap()).unsealEnvelope(MsgType.PROMPT_OPENED, body)
@@ -131,8 +135,13 @@ class E2eContentTest {
         val moved = content().unsealEnvelope(MsgType.AGENT_EVENT, body)
         assertTrue(moved["title"] is JsonObject)
 
-        // Sealed with relay-side "prompt.opened" instead of canonical agent-side "prompt.open" AAD must fail auth.
-        val wrongAadType = buildJsonObject { put("title", sealedField(MsgType.PROMPT_OPENED, "P1", "secreto")) }
+        // Sealed with relay-side "prompt.opened" instead of canonical agent-side "prompt.open" AAD must fail auth
+        // even with matching promptId.
+        val wrongAadType =
+            buildJsonObject {
+                put("promptId", JsonPrimitive("P1"))
+                put("title", sealedField(MsgType.PROMPT_OPENED, "P1", "secreto"))
+            }
         assertTrue(content().unsealEnvelope(MsgType.PROMPT_OPENED, wrongAadType)["title"] is JsonObject)
     }
 
