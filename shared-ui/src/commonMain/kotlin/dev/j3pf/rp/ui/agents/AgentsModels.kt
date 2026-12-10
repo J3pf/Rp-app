@@ -59,10 +59,18 @@ private fun attentionPriorityOf(agent: AgentSummary): Int =
  *    - Prioridad de atención: `openPromptCount > 0` / `waiting_input` > `working` > `idle`.
  *    - Desempate por `lastSeenAt` más reciente.
  */
-fun sortAgentsWithinGroup(agents: List<AgentSummary>): List<AgentSummary> =
+fun sortAgentsWithinGroup(
+    agents: List<AgentSummary>,
+    pinnedAgentIds: Set<String> = emptySet(),
+): List<AgentSummary> =
     agents.sortedWith { a, b ->
         val onlineCmp = b.online.compareTo(a.online)
         if (onlineCmp != 0) return@sortedWith onlineCmp
+
+        val pinA = if (a.agentId in pinnedAgentIds) 1 else 0
+        val pinB = if (b.agentId in pinnedAgentIds) 1 else 0
+        val pinCmp = pinB.compareTo(pinA)
+        if (pinCmp != 0) return@sortedWith pinCmp
 
         val orderA = herdrOrderOf(a)
         val orderB = herdrOrderOf(b)
@@ -98,6 +106,7 @@ data class AgentsUiState(
     val refreshing: Boolean = false,
     val openPromptsByAgent: Map<String, Prompt> = emptyMap(),
     val viewMode: String = AppSettings.AGENTS_VIEW_LIST,
+    val pinnedAgentIds: Set<String> = emptySet(),
 )
 
 private fun promptUrgencyRank(p: Prompt): Int =

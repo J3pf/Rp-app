@@ -61,9 +61,13 @@ internal fun multitaskUrgencyRank(agent: AgentSummary): Int {
     }
 }
 
-fun sortAgentsForMultitask(agents: List<AgentSummary>): List<AgentSummary> =
+fun sortAgentsForMultitask(
+    agents: List<AgentSummary>,
+    pinnedAgentIds: Set<String> = emptySet(),
+): List<AgentSummary> =
     agents.sortedWith(
-        compareByDescending<AgentSummary> { multitaskUrgencyRank(it) }
+        compareByDescending<AgentSummary> { it.agentId in pinnedAgentIds }
+            .thenByDescending { multitaskUrgencyRank(it) }
             .thenByDescending { it.lastSeenAt ?: Long.MIN_VALUE }
             .thenBy { it.agentId },
     )

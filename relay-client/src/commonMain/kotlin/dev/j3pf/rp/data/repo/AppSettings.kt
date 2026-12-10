@@ -62,6 +62,10 @@ data class AppSettings(
     val selectedMeshGroup: String? = null,
     val multitaskGrouping: String = MULTITASK_STATUS,
     val agentsViewMode: String = AGENTS_VIEW_LIST,
+    /** Locally pinned/favorite agents sorted at the top of Home and the 2x2 switcher. */
+    val pinnedAgents: Set<String> = emptySet(),
+    /** Saved reusable prompt snippets shown in the composer '+' menu. */
+    val promptSnippets: List<String> = DEFAULT_PROMPT_SNIPPETS,
 ) {
     companion object {
         const val ALL = "all"
@@ -69,5 +73,12 @@ data class AppSettings(
         const val MULTITASK_FOLDER = "folder"
         const val AGENTS_VIEW_LIST = "list"
         const val AGENTS_VIEW_GALLERY = "gallery"
+        val DEFAULT_PROMPT_SNIPPETS: List<String> =
+            listOf(
+                "Revisa el diff actual y dime si hay riesgos antes de commitear",
+                "Corre los tests del proyecto y corrige cualquier fallo",
+                "Haz un commit convencional con los cambios actuales",
+                "Resume en 5 puntos qué quedó hecho y qué falta",
+            )
     }
 }

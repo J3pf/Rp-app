@@ -621,7 +621,15 @@ class SharedAppController(
 
     val agentsUiState: Flow<AgentsUiState> =
         combine(_machines, _agents, _openPrompts, _settings, refreshingAgents) { machines, agents, prompts, cfg, refreshing ->
-            buildAgentsUiState(machines, agents, cfg.selectedContext, refreshing, prompts, cfg.agentsViewMode)
+            buildAgentsUiState(
+                machines = machines,
+                agents = agents,
+                selectedContext = cfg.selectedContext,
+                refreshing = refreshing,
+                openPrompts = prompts,
+                viewMode = cfg.agentsViewMode,
+                pinnedAgentIds = cfg.pinnedAgents,
+            )
         }
 
     val pendingUiState: Flow<PendingUiState> =
@@ -2862,6 +2870,15 @@ class SharedAppController(
         scope.launch { settingsStore.setAgentsViewMode(next) }
     }
 
+    fun togglePinAgent(agentId: String) {
+        val isPinned = agentId in _settings.value.pinnedAgents
+        scope.launch { settingsStore.setAgentPinned(agentId, !isPinned) }
+    }
+
+    fun setPromptSnippets(snippets: List<String>) {
+        scope.launch { settingsStore.setPromptSnippets(snippets) }
+    }
+
     fun setRequireUnlock(enabled: Boolean) {
         scope.launch { settingsStore.setRequireUnlock(enabled) }
     }
@@ -2902,6 +2919,7 @@ class SharedAppController(
             refreshing: Boolean = false,
             openPrompts: List<Prompt> = emptyList(),
             viewMode: String = AppSettings.AGENTS_VIEW_LIST,
+            pinnedAgentIds: Set<String> = emptySet(),
         ): AgentsUiState {
             val visibleMachines =
                 if (selectedContext == AppSettings.ALL) {
@@ -2919,7 +2937,7 @@ class SharedAppController(
             val groups =
                 visibleMachines.mapNotNull { m ->
                     val list = byMachine[m.machineId].orEmpty()
-                    if (list.isEmpty()) null else MachineGroup(m, sortAgentsWithinGroup(list))
+                    if (list.isEmpty()) null else MachineGroup(m, sortAgentsWithinGroup(list, pinnedAgentIds))
                 } +
                     byMachine
                         .filterKeys { id -> visibleMachines.none { it.machineId == id } }
@@ -2927,7 +2945,7 @@ class SharedAppController(
                             val first = list.first()
                             MachineGroup(
                                 MachineSummary(id, first.machineName, first.machineContext, first.machineColor),
-                                sortAgentsWithinGroup(list),
+                                sortAgentsWithinGroup(list, pinnedAgentIds),
                             )
                         }
             val sortedGroups =
@@ -2946,6 +2964,7 @@ class SharedAppController(
                 refreshing = refreshing,
                 openPromptsByAgent = indexOpenPromptsByAgent(openPrompts),
                 viewMode = viewMode,
+                pinnedAgentIds = pinnedAgentIds,
             )
         }
 

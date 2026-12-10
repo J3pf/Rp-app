@@ -52,6 +52,13 @@ interface SettingsStore {
 
     suspend fun setAgentsViewMode(v: String) {}
 
+    suspend fun setAgentPinned(
+        agentId: String,
+        pinned: Boolean,
+    ) {}
+
+    suspend fun setPromptSnippets(snippets: List<String>) {}
+
     /** Clears EVERY key (logout path, SE-05). */
     suspend fun wipe()
 }

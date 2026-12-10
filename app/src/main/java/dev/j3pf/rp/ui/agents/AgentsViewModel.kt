@@ -89,12 +89,12 @@ class AgentsViewModel
                 val groups =
                     visibleMachines.mapNotNull { m ->
                         val list = byMachine[m.machineId].orEmpty()
-                        if (list.isEmpty()) null else MachineGroup(m, sortAgentsWithinGroup(list))
+                        if (list.isEmpty()) null else MachineGroup(m, sortAgentsWithinGroup(list, st.pinnedAgents))
                     } +
                         byMachine.filterKeys { id -> visibleMachines.none { it.machineId == id } }.map { (id, list) ->
                             MachineGroup(
                                 MachineSummary(id, list.first().machineName, list.first().machineContext, list.first().machineColor),
-                                sortAgentsWithinGroup(list),
+                                sortAgentsWithinGroup(list, st.pinnedAgents),
                             )
                         }
                 val sortedGroups =
@@ -118,6 +118,7 @@ class AgentsViewModel
                     refreshing = refreshing,
                     openPromptsByAgent = indexOpenPromptsByAgent(prompts),
                     viewMode = st.agentsViewMode,
+                    pinnedAgentIds = st.pinnedAgents,
                 )
             }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AgentsUiState())
 
@@ -144,6 +145,11 @@ class AgentsViewModel
                     AppSettings.AGENTS_VIEW_GALLERY
                 }
             viewModelScope.launch { settings.setAgentsViewMode(next) }
+        }
+
+        fun togglePinAgent(agentId: String) {
+            val isPinned = agentId in state.value.pinnedAgentIds
+            viewModelScope.launch { settings.setAgentPinned(agentId, !isPinned) }
         }
 
         fun forget(agentId: String) {

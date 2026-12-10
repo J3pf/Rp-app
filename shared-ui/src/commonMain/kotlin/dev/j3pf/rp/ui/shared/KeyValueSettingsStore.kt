@@ -10,6 +10,8 @@ import dev.j3pf.rp.protocol.RpJson
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 
 /**
  * Multiplatform [SettingsStore] backed by [SecretKeyValueBacking] (in-memory for tests/JVM or
@@ -100,6 +102,29 @@ class KeyValueSettingsStore(
         update(SettingsKeys.K_AGENTS_VIEW_MODE, v) { copy(agentsViewMode = v) }
     }
 
+    override suspend fun setAgentPinned(
+        agentId: String,
+        pinned: Boolean,
+    ) {
+        val next = if (pinned) _state.value.pinnedAgents + agentId else _state.value.pinnedAgents - agentId
+        backing.putString(SettingsKeys.K_PINNED_AGENTS, next.joinToString(","))
+        _state.value = _state.value.copy(pinnedAgents = next)
+    }
+
+    override suspend fun setPromptSnippets(snippets: List<String>) {
+        val cleaned =
+            snippets
+                .map { s -> s.trim().take(500) }
+                .filter { s -> s.isNotEmpty() }
+                .distinct()
+                .take(30)
+        backing.putString(
+            SettingsKeys.K_PROMPT_SNIPPETS,
+            RpJson.encodeToString(ListSerializer(String.serializer()), cleaned),
+        )
+        _state.value = _state.value.copy(promptSnippets = cleaned)
+    }
+
     override suspend fun setMeshSelectedMachine(machineId: String?) {
         if (machineId == null) {
             backing.remove(SettingsKeys.K_MESH_SELECTED_MACHINE)
@@ -141,6 +166,12 @@ class KeyValueSettingsStore(
             } ?: NotifyPrefs()
         val mutedRaw = backing.getString(SettingsKeys.K_MUTED_AGENTS).orEmpty()
         val mutedSet = if (mutedRaw.isBlank()) emptySet() else mutedRaw.split(",").filter { it.isNotBlank() }.toSet()
+        val pinnedRaw = backing.getString(SettingsKeys.K_PINNED_AGENTS).orEmpty()
+        val pinnedSet = if (pinnedRaw.isBlank()) emptySet() else pinnedRaw.split(",").filter { it.isNotBlank() }.toSet()
+        val snippets =
+            backing.getString(SettingsKeys.K_PROMPT_SNIPPETS)?.let { raw ->
+                runCatching { RpJson.decodeFromString(ListSerializer(String.serializer()), raw) }.getOrNull()
+            } ?: AppSettings.DEFAULT_PROMPT_SNIPPETS
         val scale = backing.getString(SettingsKeys.K_CHAT_FONT_SCALE)?.toFloatOrNull() ?: 1.0f
         return AppSettings(
             selectedContext = backing.getString(SettingsKeys.K_SELECTED_CONTEXT) ?: AppSettings.ALL,
@@ -160,6 +191,8 @@ class KeyValueSettingsStore(
             selectedMeshGroup = backing.getString(SettingsKeys.K_MESH_SELECTED_GROUP),
             multitaskGrouping = backing.getString(SettingsKeys.K_MULTITASK_GROUPING) ?: AppSettings.MULTITASK_STATUS,
             agentsViewMode = backing.getString(SettingsKeys.K_AGENTS_VIEW_MODE) ?: AppSettings.AGENTS_VIEW_LIST,
+            pinnedAgents = pinnedSet,
+            promptSnippets = snippets,
         )
     }
 }

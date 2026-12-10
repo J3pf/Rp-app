@@ -16,6 +16,8 @@ import dev.j3pf.rp.protocol.RpJson
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 
 /**
  * MOVE 2 (ADR 0003 §2, orchestrator conditions C1-C3): the settings writer is now COMMON.
@@ -49,6 +51,8 @@ object SettingsKeys {
     const val K_MESH_SELECTED_GROUP = "mesh_selected_group"
     const val K_MULTITASK_GROUPING = "multitask_grouping"
     const val K_AGENTS_VIEW_MODE = "agents_view_mode"
+    const val K_PINNED_AGENTS = "pinnedAgents"
+    const val K_PROMPT_SNIPPETS = "promptSnippets"
 
     val ALL_NAMES =
         listOf(
@@ -69,6 +73,8 @@ object SettingsKeys {
             K_MESH_SELECTED_GROUP,
             K_MULTITASK_GROUPING,
             K_AGENTS_VIEW_MODE,
+            K_PINNED_AGENTS,
+            K_PROMPT_SNIPPETS,
         )
 
     val SELECTED = stringPreferencesKey(K_SELECTED_CONTEXT)
@@ -88,6 +94,8 @@ object SettingsKeys {
     val MESH_SELECTED_GROUP = stringPreferencesKey(K_MESH_SELECTED_GROUP)
     val MULTITASK_GROUPING = stringPreferencesKey(K_MULTITASK_GROUPING)
     val AGENTS_VIEW_MODE = stringPreferencesKey(K_AGENTS_VIEW_MODE)
+    val PINNED_AGENTS = stringSetPreferencesKey(K_PINNED_AGENTS)
+    val PROMPT_SNIPPETS = stringPreferencesKey(K_PROMPT_SNIPPETS)
 }
 
 class DataStoreSettingsStore(
@@ -119,6 +127,11 @@ class DataStoreSettingsStore(
                     selectedMeshGroup = p[SettingsKeys.MESH_SELECTED_GROUP],
                     multitaskGrouping = p[SettingsKeys.MULTITASK_GROUPING] ?: AppSettings.MULTITASK_STATUS,
                     agentsViewMode = p[SettingsKeys.AGENTS_VIEW_MODE] ?: AppSettings.AGENTS_VIEW_LIST,
+                    pinnedAgents = p[SettingsKeys.PINNED_AGENTS] ?: emptySet(),
+                    promptSnippets =
+                        p[SettingsKeys.PROMPT_SNIPPETS]?.let { raw ->
+                            runCatching { RpJson.decodeFromString(ListSerializer(String.serializer()), raw) }.getOrNull()
+                        } ?: AppSettings.DEFAULT_PROMPT_SNIPPETS,
                 )
             }
 
@@ -147,6 +160,25 @@ class DataStoreSettingsStore(
     override suspend fun setMultitaskGrouping(v: String) = edit { it[SettingsKeys.MULTITASK_GROUPING] = v }
 
     override suspend fun setAgentsViewMode(v: String) = edit { it[SettingsKeys.AGENTS_VIEW_MODE] = v }
+
+    override suspend fun setAgentPinned(
+        agentId: String,
+        pinned: Boolean,
+    ) = edit {
+        val cur = it[SettingsKeys.PINNED_AGENTS] ?: emptySet()
+        it[SettingsKeys.PINNED_AGENTS] = if (pinned) cur + agentId else cur - agentId
+    }
+
+    override suspend fun setPromptSnippets(snippets: List<String>) =
+        edit {
+            val cleaned =
+                snippets
+                    .map { s -> s.trim().take(500) }
+                    .filter { s -> s.isNotEmpty() }
+                    .distinct()
+                    .take(30)
+            it[SettingsKeys.PROMPT_SNIPPETS] = RpJson.encodeToString(ListSerializer(String.serializer()), cleaned)
+        }
 
     override suspend fun setMeshSelectedMachine(machineId: String?) =
         edit {

@@ -83,6 +83,7 @@ import dev.j3pf.rp.ui.chat.LiveTerminalSheet
 import dev.j3pf.rp.ui.chat.GentleControlSheet
 import dev.j3pf.rp.ui.chat.LocalGentleUiActionHandler
 import dev.j3pf.rp.ui.chat.MemoryBrowserSheet
+import dev.j3pf.rp.ui.chat.PromptSnippetsSheet
 import dev.j3pf.rp.ui.chat.supportsGentleControl
 import dev.j3pf.rp.ui.chat.MessageList
 import dev.j3pf.rp.ui.chat.MultitaskGroupingMode
@@ -675,6 +676,7 @@ private fun SharedTabBody(
                 onOpenArchived = { appController.navigateTo(ArchivedAgentsRoute) },
                 selectedAgentId = selectedAgentId,
                 onToggleViewMode = appController::toggleAgentsViewMode,
+                onTogglePin = appController::togglePinAgent,
             )
         }
 
@@ -1036,6 +1038,7 @@ private fun SharedChatScreen(
     var showFileBrowser by remember(agentId) { mutableStateOf(false) }
     var showMemoryBrowser by remember(agentId) { mutableStateOf(false) }
     var showGentleControl by remember(agentId) { mutableStateOf(false) }
+    var showPromptSnippets by remember(agentId) { mutableStateOf(false) }
     var showLiveTerminal by remember(agentId) { mutableStateOf(false) }
     val liveTerminalTarget = remember(agent) { resolveLiveTerminalTarget(agent) }
     var fileSuggestions by remember(agentId) { mutableStateOf<List<HostFileEntry>>(emptyList()) }
@@ -1333,6 +1336,7 @@ private fun SharedChatScreen(
                             onAbort = { chatSession.abort() },
                             onDismissShortcuts = { showQuickShortcuts = false },
                             onToggleQuickShortcuts = { showQuickShortcuts = !showQuickShortcuts },
+                            onOpenPromptSnippets = { showPromptSnippets = true },
                             onSendTerminalCommand = sendTerminalCommand,
                             onSelectFileSuggestion = { path ->
                                 val next = applyAtMention(text, path)
@@ -1580,6 +1584,19 @@ private fun SharedChatScreen(
             onClearProfile = { appController.clearGentleProfile(agent) },
             onSwitchSession = { sessId -> appController.switchGentleSession(agent, sessId) },
             onDismiss = { showGentleControl = false },
+        )
+    }
+
+    if (showPromptSnippets) {
+        PromptSnippetsSheet(
+            snippets = settings.promptSnippets,
+            onSelectSnippet = { snippet ->
+                val next = if (text.isBlank()) snippet else "$text\n$snippet"
+                text = next
+                appController.setDraft(agentId, next)
+            },
+            onUpdateSnippets = appController::setPromptSnippets,
+            onDismiss = { showPromptSnippets = false },
         )
     }
 

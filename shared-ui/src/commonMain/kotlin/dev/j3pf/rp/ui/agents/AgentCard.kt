@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DropdownMenu
@@ -238,6 +239,8 @@ fun AgentCard(
     openPrompt: Prompt? = null,
     onOpenPrompt: ((String) -> Unit)? = null,
     selected: Boolean = false,
+    pinned: Boolean = false,
+    onTogglePin: (() -> Unit)? = null,
 ) {
     val (menu, setMenu) = remember { mutableStateOf(false) }
     val semantic = MaterialTheme.colorScheme.rpSemantic
@@ -441,6 +444,15 @@ fun AgentCard(
                 val projectContext = displayMetadata.projectContext
                 val projectContextText = projectContext.ifEmpty { "Sesión" }
 
+                if (pinned) {
+                    Icon(
+                        imageVector = Icons.Filled.Star,
+                        contentDescription = "Agente fijado",
+                        tint = semantic.warning,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+
                 Text(
                     text = remember(projectContextText, searchQuery) { highlightSearchQuery(projectContextText, searchQuery) },
                     modifier = Modifier.weight(1f),
@@ -547,7 +559,7 @@ fun AgentCard(
                     }
                 }
 
-                if (!a.online || !a.herdr?.paneId.isNullOrBlank()) {
+                if (onTogglePin != null || !a.online || !a.herdr?.paneId.isNullOrBlank()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (!a.online && canResume) {
                             IconButton(onClick = onResume, modifier = Modifier.size(28.dp)) {
@@ -568,6 +580,15 @@ fun AgentCard(
                                 )
                             }
                             DropdownMenu(expanded = menu, onDismissRequest = { setMenu(false) }) {
+                                if (onTogglePin != null) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (pinned) "Quitar de fijados" else "Fijar arriba") },
+                                        onClick = {
+                                            setMenu(false)
+                                            onTogglePin()
+                                        },
+                                    )
+                                }
                                 if (!a.online && canResume) {
                                     DropdownMenuItem(
                                         text = { Text("Reanudar agente (/resume)") },
@@ -577,18 +598,20 @@ fun AgentCard(
                                         },
                                     )
                                 }
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            if (a.online) "Cerrar agente" else "Olvidar agente",
-                                            color = MaterialTheme.colorScheme.error,
-                                        )
-                                    },
-                                    onClick = {
-                                        setMenu(false)
-                                        onForget()
-                                    },
-                                )
+                                if (!a.online || !a.herdr?.paneId.isNullOrBlank()) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                if (a.online) "Cerrar agente" else "Olvidar agente",
+                                                color = MaterialTheme.colorScheme.error,
+                                            )
+                                        },
+                                        onClick = {
+                                            setMenu(false)
+                                            onForget()
+                                        },
+                                    )
+                                }
                             }
                         }
                     }

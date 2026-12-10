@@ -138,6 +138,7 @@ fun ChatContent(
     onSwitchAgent: (String) -> Unit = {},
     onOpenPrompt: ((String) -> Unit)? = null,
     onMultitaskGroupingChange: (String) -> Unit = {},
+    onUpdatePromptSnippets: ((List<String>) -> Unit)? = null,
     showBackButton: Boolean = true,
     busyPromptId: String? = null,
     listState: androidx.compose.foundation.lazy.LazyListState =
@@ -160,6 +161,7 @@ fun ChatContent(
     var showFileBrowser by remember { mutableStateOf(false) }
     var showMemoryBrowser by remember(agent?.agentId) { mutableStateOf(false) }
     var showGentleControl by remember(agent?.agentId) { mutableStateOf(false) }
+    var showPromptSnippets by remember(agent?.agentId) { mutableStateOf(false) }
     var showLiveTerminal by remember(agent?.agentId) { mutableStateOf(false) }
     val liveTerminalTarget = remember(agent) { resolveLiveTerminalTarget(agent) }
     var fileSuggestions by remember { mutableStateOf<List<HostFileEntry>>(emptyList()) }
@@ -526,6 +528,7 @@ fun ChatContent(
                     showShortcuts = showQuickShortcuts,
                     onDismissShortcuts = { showQuickShortcuts = false },
                     onToggleShortcuts = { showQuickShortcuts = !showQuickShortcuts },
+                    onOpenPromptSnippets = if (onUpdatePromptSnippets != null) ({ showPromptSnippets = true }) else null,
                     onSendTerminalCommand = onSendTerminalCommand,
                     voiceInputHost = voiceInputHost,
                     isVoiceInputAvailable = isVoiceInputAvailable,
@@ -647,6 +650,18 @@ fun ChatContent(
             onClearProfile = onGentleClearProfile,
             onSwitchSession = onGentleSwitchSession,
             onDismiss = { showGentleControl = false },
+        )
+    }
+
+    if (showPromptSnippets && onUpdatePromptSnippets != null) {
+        PromptSnippetsSheet(
+            snippets = ui.promptSnippets,
+            onSelectSnippet = { snippet ->
+                val next = if (text.isBlank()) snippet else "$text\n$snippet"
+                onText(next)
+            },
+            onUpdateSnippets = onUpdatePromptSnippets,
+            onDismiss = { showPromptSnippets = false },
         )
     }
 
@@ -942,6 +957,7 @@ fun ChatScreen(
         onSwitchAgent = onSwitchAgent,
         onOpenPrompt = onOpenPrompt,
         onMultitaskGroupingChange = vm::setMultitaskGrouping,
+        onUpdatePromptSnippets = vm::setPromptSnippets,
         showBackButton = showBackButton,
         busyPromptId = busyPrompt,
         snackbarHostState = snackbar,
@@ -1100,6 +1116,7 @@ internal fun Composer(
     showShortcuts: Boolean = false,
     onDismissShortcuts: () -> Unit = {},
     onToggleShortcuts: (() -> Unit)? = null,
+    onOpenPromptSnippets: (() -> Unit)? = null,
     onSendTerminalCommand: ((String) -> Unit)? = null,
     voiceInputHost: VoiceInputHost? = null,
     isVoiceInputAvailable: Boolean = false,
@@ -1280,6 +1297,7 @@ internal fun Composer(
                 onAbort = onAbort,
                 onDismissShortcuts = onDismissShortcuts,
                 onToggleQuickShortcuts = onToggleShortcuts,
+                onOpenPromptSnippets = onOpenPromptSnippets,
                 onSendTerminalCommand = onSendTerminalCommand,
                 onSelectFileSuggestion = onSelectFileSuggestion,
             ),

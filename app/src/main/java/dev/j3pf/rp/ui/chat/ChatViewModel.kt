@@ -94,6 +94,7 @@ data class ChatUiState(
     val showForgetConfirmation: Boolean = false,
     val readOnly: Boolean = false,
     val requireUnlockToApprove: Boolean = true,
+    val promptSnippets: List<String> = AppSettings.DEFAULT_PROMPT_SNIPPETS,
 ) {
     val isAuto get() = agent?.gentleMode == "auto"
     val canSend get() = !sending && attachments.none { it.state != UploadState.DONE && it.state != UploadState.ERROR }
@@ -222,6 +223,7 @@ class ChatViewModel
                     chatMessageSpacing = st.chatMessageSpacing,
                     multitaskGrouping = st.multitaskGrouping,
                     requireUnlockToApprove = st.requireUnlockToApprove,
+                    promptSnippets = st.promptSnippets,
                 )
             }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ChatUiState(readOnly = route.readOnly))
 
@@ -270,6 +272,10 @@ class ChatViewModel
 
         fun setMultitaskGrouping(mode: String) {
             viewModelScope.launch { settingsRepo.setMultitaskGrouping(mode) }
+        }
+
+        fun setPromptSnippets(snippets: List<String>) {
+            viewModelScope.launch { settingsRepo.setPromptSnippets(snippets) }
         }
 
         fun openDiffSheet(targetFile: String? = null) {

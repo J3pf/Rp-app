@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Mic
@@ -115,11 +116,13 @@ internal enum class ComposerPlusActionId {
     CAMERA,
     QUICK_TERMINAL,
     QUICK_SHORTCUTS,
+    PROMPT_SNIPPETS,
 }
 
 internal fun resolveComposerPlusItems(
     canQuickTerm: Boolean,
     hasQuickShortcuts: Boolean,
+    hasPromptSnippets: Boolean = false,
 ): List<ComposerPlusActionId> =
     buildList {
         add(ComposerPlusActionId.DOCUMENT)
@@ -127,6 +130,7 @@ internal fun resolveComposerPlusItems(
         add(ComposerPlusActionId.CAMERA)
         if (canQuickTerm) add(ComposerPlusActionId.QUICK_TERMINAL)
         if (hasQuickShortcuts) add(ComposerPlusActionId.QUICK_SHORTCUTS)
+        if (hasPromptSnippets) add(ComposerPlusActionId.PROMPT_SNIPPETS)
     }
 
 @Immutable
@@ -148,6 +152,7 @@ data class ChatComposerActions(
     val onPreviewAttachment: (String) -> Unit = {},
     val onSendTerminalCommand: ((String) -> Unit)? = null,
     val onSelectFileSuggestion: ((String) -> Unit)? = null,
+    val onOpenPromptSnippets: (() -> Unit)? = null,
 )
 
 @Composable
@@ -587,7 +592,12 @@ fun ChatComposer(
             }
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val hasQuickShortcutsAction = onToggleQuickShortcuts != null && catalog.quickShortcuts.isNotEmpty()
-                val plusItems = resolveComposerPlusItems(canQuickTerm = canQuickTerm, hasQuickShortcuts = hasQuickShortcutsAction)
+                val plusItems =
+                    resolveComposerPlusItems(
+                        canQuickTerm = canQuickTerm,
+                        hasQuickShortcuts = hasQuickShortcutsAction,
+                        hasPromptSnippets = actions.onOpenPromptSnippets != null,
+                    )
                 val hasActiveComposerTool = (showQuickTermBar && canQuickTerm) || showShortcuts
                 Column {
                     Surface(
@@ -693,6 +703,17 @@ fun ChatComposer(
                                         onClick = {
                                             attachMenu = false
                                             onToggleQuickShortcuts?.invoke()
+                                        },
+                                    )
+                                ComposerPlusActionId.PROMPT_SNIPPETS ->
+                                    DropdownMenuItem(
+                                        leadingIcon = {
+                                            Icon(Icons.Filled.BookmarkBorder, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        },
+                                        text = { Text("Plantillas de prompt") },
+                                        onClick = {
+                                            attachMenu = false
+                                            actions.onOpenPromptSnippets?.invoke()
                                         },
                                     )
                             }

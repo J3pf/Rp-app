@@ -488,6 +488,7 @@ fun AgentsContent(
     onOpenArchived: (() -> Unit)? = null,
     selectedAgentId: String? = null,
     onToggleViewMode: (() -> Unit)? = null,
+    onTogglePin: ((String) -> Unit)? = null,
     listState: LazyListState = rememberLazyListState(),
 ) {
     val isFabExpanded by remember {
@@ -816,6 +817,8 @@ fun AgentsContent(
                                                     openPrompt = state.openPromptsByAgent[a.agentId],
                                                     onOpenPrompt = onOpenPrompt,
                                                     selected = a.agentId == selectedAgentId,
+                                                    pinned = a.agentId in state.pinnedAgentIds,
+                                                    onTogglePin = onTogglePin?.let { cb -> { cb(a.agentId) } },
                                                 )
                                             }
                                         }

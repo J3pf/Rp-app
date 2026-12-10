@@ -75,6 +75,7 @@ fun AgentsScreen(
         onOpenArchived = onOpenArchived,
         selectedAgentId = selectedAgentId,
         onToggleViewMode = vm::toggleViewMode,
+        onTogglePin = vm::togglePinAgent,
     )
 
     lifecycle.forgetAgentId?.let { forgetId ->
