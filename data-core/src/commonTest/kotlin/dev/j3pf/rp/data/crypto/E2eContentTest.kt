@@ -65,12 +65,12 @@ class E2eContentTest {
             buildJsonObject {
                 put("promptId", JsonPrimitive("P1"))
                 put("kind", JsonPrimitive("confirm"))
-                put("title", sealedField(MsgType.PROMPT_OPENED, "P1", "¿Permitir rm -rf?"))
-                put("message", sealedField(MsgType.PROMPT_OPENED, "P1", "El agente quiere borrar build"))
+                put("title", sealedField("prompt.open", "P1", "¿Permitir rm -rf?"))
+                put("message", sealedField("prompt.open", "P1", "El agente quiere borrar build"))
                 put(
                     "options",
                     buildJsonArray {
-                        add(buildJsonObject { put("id", JsonPrimitive("yes")); put("label", sealedField(MsgType.PROMPT_OPENED, "P1", "Permitir")) })
+                        add(buildJsonObject { put("id", JsonPrimitive("yes")); put("label", sealedField("prompt.open", "P1", "Permitir")) })
                         add(buildJsonObject { put("id", JsonPrimitive("no")); put("label", JsonPrimitive("Denegar")) })
                     },
                 )
@@ -117,7 +117,7 @@ class E2eContentTest {
 
     @Test
     fun `leaves the field sealed when the key is unknown or the AAD does not match`() {
-        val body = buildJsonObject { put("title", sealedField(MsgType.PROMPT_OPENED, "P1", "secreto")) }
+        val body = buildJsonObject { put("title", sealedField("prompt.open", "P1", "secreto")) }
 
         // No machine key for that sender.
         val unknown = content(pubkeys = emptyMap()).unsealEnvelope(MsgType.PROMPT_OPENED, body)
@@ -130,6 +130,10 @@ class E2eContentTest {
         // Moved to another type: the AAD no longer matches.
         val moved = content().unsealEnvelope(MsgType.AGENT_EVENT, body)
         assertTrue(moved["title"] is JsonObject)
+
+        // Sealed with relay-side "prompt.opened" instead of canonical agent-side "prompt.open" AAD must fail auth.
+        val wrongAadType = buildJsonObject { put("title", sealedField(MsgType.PROMPT_OPENED, "P1", "secreto")) }
+        assertTrue(content().unsealEnvelope(MsgType.PROMPT_OPENED, wrongAadType)["title"] is JsonObject)
     }
 
     @Test
@@ -140,14 +144,14 @@ class E2eContentTest {
                 put("agentId", JsonPrimitive("m:s"))
                 put("kind", JsonPrimitive("questionnaire"))
                 put("category", JsonPrimitive("question"))
-                put("title", sealedField(MsgType.PROMPT_OPENED, "P-Q", "Deployment choices"))
+                put("title", sealedField("prompt.open", "P-Q", "Deployment choices"))
                 put(
                     "questions",
                     buildJsonArray {
                         add(
                             buildJsonObject {
-                                put("question", sealedField(MsgType.PROMPT_OPENED, "P-Q", "Which environment?"))
-                                put("header", sealedField(MsgType.PROMPT_OPENED, "P-Q", "Target"))
+                                put("question", sealedField("prompt.open", "P-Q", "Which environment?"))
+                                put("header", sealedField("prompt.open", "P-Q", "Target"))
                                 put("multiSelect", JsonPrimitive(false))
                                 put(
                                     "options",
@@ -155,7 +159,7 @@ class E2eContentTest {
                                         add(
                                             buildJsonObject {
                                                 put("id", JsonPrimitive("prod"))
-                                                put("label", sealedField(MsgType.PROMPT_OPENED, "P-Q", "Production"))
+                                                put("label", sealedField("prompt.open", "P-Q", "Production"))
                                             },
                                         )
                                         add(
@@ -281,7 +285,7 @@ class E2eOutboundTest {
         val body =
             buildJsonObject {
                 put("promptId", JsonPrimitive("P1"))
-                put("title", sealedFieldFor(MsgType.PROMPT_OPENED, "P1", "secreto"))
+                put("title", sealedFieldFor("prompt.open", "P1", "secreto"))
             }
         val pinnedOther = E2eContent(identity(), pinnedFingerprint = { "AAAAAAAAAAAAAAAAAAAAAA" })
         pinnedOther.observe(MsgType.MACHINES_UPDATE, machinesDirectory())

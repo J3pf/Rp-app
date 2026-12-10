@@ -232,13 +232,17 @@ class E2eContent(
         // defecto.
         return when (type) {
             MsgType.PROMPT_OPENED -> {
+                // Agents seal prompt fields under the canonical upstream type "prompt.open"
+                // (PROTOCOLO-V2 §3, Rp-plugin sealing.ts); the relay forwards them unchanged inside
+                // "prompt.opened" envelopes, so AAD must bind to "prompt.open".
                 val promptId = (body["promptId"] as? JsonPrimitive)?.contentOrNull ?: id
+                val aadType = PROMPT_OPEN_AAD_TYPE
                 buildJsonObject {
                     body.forEach { (k, v) -> if (k !in PROMPT_OPEN_FIELDS) put(k, v) }
-                    body["title"]?.let { put("title", openField(it, type, promptId)!!) }
-                    body["message"]?.let { put("message", openField(it, type, promptId)!!) }
-                    body["options"]?.let { put("options", openLabels(it, type, promptId)) }
-                    body["questions"]?.let { put("questions", openQuestions(it, type, promptId)) }
+                    body["title"]?.let { put("title", openField(it, aadType, promptId)!!) }
+                    body["message"]?.let { put("message", openField(it, aadType, promptId)!!) }
+                    body["options"]?.let { put("options", openLabels(it, aadType, promptId)) }
+                    body["questions"]?.let { put("questions", openQuestions(it, aadType, promptId)) }
                 }
             }
 
@@ -272,6 +276,7 @@ class E2eContent(
         plain: String,
         type: String,
         id: String? = null,
+        requiresEncryption: Boolean = false,
     ): SealResult =
         lock.withLock {
             val pinned = pinnedFingerprint()?.trim()?.takeIf { it.isNotEmpty() }
@@ -291,7 +296,7 @@ class E2eContent(
                 return@withLock SealResult.Refused(SealRefusalReason.MISSING_KEY)
             }
 
-            if (pinned != null || peerAdvertisedEnc1) {
+            if (pinned != null || peerAdvertisedEnc1 || requiresEncryption) {
                 return@withLock SealResult.Refused(SealRefusalReason.MISSING_KEY)
             }
 
@@ -412,6 +417,7 @@ class E2eContent(
     }
 
     private companion object {
+        const val PROMPT_OPEN_AAD_TYPE = "prompt.open"
         val PROMPT_OPEN_FIELDS = setOf("title", "message", "options", "questions")
         val AGENT_EVENT_FIELDS = setOf("text", "preview", "detail")
     }

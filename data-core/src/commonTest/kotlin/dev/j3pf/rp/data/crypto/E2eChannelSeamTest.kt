@@ -89,7 +89,7 @@ class E2eChannelSeamTest {
                 MsgType.PROMPT_OPENED,
                 buildJsonObject {
                     put("promptId", JsonPrimitive("P1"))
-                    put("title", sealedField(MsgType.PROMPT_OPENED, "P1", "Allow deployment?"))
+                    put("title", sealedField("prompt.open", "P1", "Allow deployment?"))
                 },
             )
         assertEquals("Allow deployment?", opened["title"]!!.jsonPrimitive.content)
@@ -106,12 +106,12 @@ class E2eChannelSeamTest {
                 buildJsonObject {
                     put("promptId", JsonPrimitive(promptId))
                     put("kind", JsonPrimitive("confirm"))
-                    put("title", sealedField(MsgType.PROMPT_OPENED, promptId, "Confirm"))
-                    put("message", sealedField(MsgType.PROMPT_OPENED, promptId, "Proceed?"))
+                    put("title", sealedField("prompt.open", promptId, "Confirm"))
+                    put("message", sealedField("prompt.open", promptId, "Proceed?"))
                     put(
                         "options",
                         buildJsonArray {
-                            add(buildJsonObject { put("id", JsonPrimitive("yes")); put("label", sealedField(MsgType.PROMPT_OPENED, promptId, "Continue")) })
+                            add(buildJsonObject { put("id", JsonPrimitive("yes")); put("label", sealedField("prompt.open", promptId, "Continue")) })
                         },
                     )
                     put(
@@ -119,15 +119,15 @@ class E2eChannelSeamTest {
                         buildJsonArray {
                             add(
                                 buildJsonObject {
-                                    put("question", sealedField(MsgType.PROMPT_OPENED, promptId, "Why deploy now?"))
-                                    put("header", sealedField(MsgType.PROMPT_OPENED, promptId, "Reason"))
+                                    put("question", sealedField("prompt.open", promptId, "Why deploy now?"))
+                                    put("header", sealedField("prompt.open", promptId, "Reason"))
                                     put(
                                         "options",
                                         buildJsonArray {
                                             add(
                                                 buildJsonObject {
                                                     put("id", JsonPrimitive("hotfix"))
-                                                    put("label", sealedField(MsgType.PROMPT_OPENED, promptId, "Urgent hotfix"))
+                                                    put("label", sealedField("prompt.open", promptId, "Urgent hotfix"))
                                                 },
                                             )
                                         },
@@ -202,7 +202,7 @@ class E2eChannelSeamTest {
         val unknownKeyBody =
             buildJsonObject {
                 put("promptId", JsonPrimitive("P1"))
-                put("title", sealedField(MsgType.PROMPT_OPENED, "P1", "unknown sender", keyId = "unknown-key"))
+                put("title", sealedField("prompt.open", "P1", "unknown sender", keyId = "unknown-key"))
             }
         assertEquals(unknownKeyBody, E2eContentHub.resolve(MsgType.PROMPT_OPENED, unknownKeyBody))
         assertEquals(1, E2eContentHub.unsealFailures)
@@ -210,7 +210,7 @@ class E2eChannelSeamTest {
         val mismatchedAadBody =
             buildJsonObject {
                 put("promptId", JsonPrimitive("P2"))
-                put("title", sealedField(MsgType.PROMPT_OPENED, "P1", "wrong prompt"))
+                put("title", sealedField("prompt.open", "P1", "wrong prompt"))
             }
         assertEquals(mismatchedAadBody, E2eContentHub.resolve(MsgType.PROMPT_OPENED, mismatchedAadBody))
         assertEquals(2, E2eContentHub.unsealFailures)
@@ -218,7 +218,7 @@ class E2eChannelSeamTest {
         val successfulBody =
             buildJsonObject {
                 put("promptId", JsonPrimitive("P3"))
-                put("title", sealedField(MsgType.PROMPT_OPENED, "P3", "opened"))
+                put("title", sealedField("prompt.open", "P3", "opened"))
             }
         assertEquals("opened", E2eContentHub.resolve(MsgType.PROMPT_OPENED, successfulBody)["title"]!!.jsonPrimitive.content)
         assertEquals(2, E2eContentHub.unsealFailures)

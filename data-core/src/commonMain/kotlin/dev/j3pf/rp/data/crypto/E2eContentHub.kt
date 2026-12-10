@@ -119,7 +119,7 @@ object E2eContentHub {
                 SealResult.Clear(TextOrSealed.Clear(plain))
             }
         }
-        return active.sealForAgentChecked(agentId, plain, type, id)
+        return active.sealForAgentChecked(agentId, plain, type, id, requiresEncryption)
     }
 
     /**
