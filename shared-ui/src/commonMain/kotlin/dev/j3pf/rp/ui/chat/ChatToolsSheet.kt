@@ -1,14 +1,7 @@
 package dev.j3pf.rp.ui.chat
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,7 +32,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -47,26 +39,20 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.j3pf.rp.protocol.AgentSummary
+import dev.j3pf.rp.ui.components.RpModalBottomSheet
+import dev.j3pf.rp.ui.components.clampRpSheetDragOffset
+import dev.j3pf.rp.ui.components.shouldDismissRpSheetDrag
 import dev.j3pf.rp.ui.theme.RpColors
-import kotlinx.coroutines.launch
 
 internal enum class ChatToolActionId {
     DIFF,
@@ -117,14 +103,14 @@ internal fun shouldShowVoiceHeaderAction(
 internal fun clampSheetDragOffset(
     currentOffsetPx: Float,
     deltaPx: Float,
-): Float = (currentOffsetPx + deltaPx).coerceAtLeast(0f)
+): Float = clampRpSheetDragOffset(currentOffsetPx, deltaPx)
 
 internal fun shouldDismissSheetDrag(
     offsetPx: Float,
     velocityPxPerSec: Float,
     dismissDistancePx: Float,
     dismissVelocityPxPerSec: Float = 900f,
-): Boolean = offsetPx >= dismissDistancePx || (velocityPxPerSec >= dismissVelocityPxPerSec && offsetPx > 0f)
+): Boolean = shouldDismissRpSheetDrag(offsetPx, velocityPxPerSec, dismissDistancePx, dismissVelocityPxPerSec)
 
 internal fun resolveAvailableChatToolActions(
     agent: AgentSummary?,
@@ -239,55 +225,10 @@ internal fun ChatToolsSheet(
             }
         }
 
-    val dragOffsetY = remember { Animatable(0f) }
-    val coroutineScope = rememberCoroutineScope()
-    val density = LocalDensity.current
-    val dismissDistancePx = with(density) { 110.dp.toPx() }
-    var sheetHeightPx by remember { mutableFloatStateOf(with(density) { 420.dp.toPx() }) }
-    val dragState =
-        rememberDraggableState { delta ->
-            val next = clampSheetDragOffset(dragOffsetY.value, delta)
-            if (next != dragOffsetY.value) {
-                coroutineScope.launch { dragOffsetY.snapTo(next) }
-            }
-        }
-
-    ModalBottomSheet(
+    RpModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        sheetGesturesEnabled = false,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        modifier =
-            Modifier
-                .onSizeChanged { size ->
-                    if (size.height > 0) sheetHeightPx = size.height.toFloat()
-                }
-                .graphicsLayer { translationY = dragOffsetY.value }
-                .draggable(
-                    state = dragState,
-                    orientation = Orientation.Vertical,
-                    onDragStopped = { velocity ->
-                        if (dragOffsetY.value <= 0f) return@draggable
-                        coroutineScope.launch {
-                            if (shouldDismissSheetDrag(dragOffsetY.value, velocity, dismissDistancePx)) {
-                                dragOffsetY.animateTo(
-                                    targetValue = sheetHeightPx,
-                                    animationSpec = tween(durationMillis = 160),
-                                )
-                                onDismiss()
-                            } else {
-                                dragOffsetY.animateTo(
-                                    targetValue = 0f,
-                                    animationSpec =
-                                        spring(
-                                            dampingRatio = Spring.DampingRatioNoBouncy,
-                                            stiffness = Spring.StiffnessMediumLow,
-                                        ),
-                                )
-                            }
-                        }
-                    },
-                ),
     ) {
         val bodyScroll = rememberScrollState()
         Column(

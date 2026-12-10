@@ -34,7 +34,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import dev.j3pf.rp.ui.components.RpModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -80,7 +80,7 @@ fun DiffSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var confirmDiscardFile by remember { mutableStateOf<String?>(null) }
 
-    ModalBottomSheet(
+    RpModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         dragHandle = null,
@@ -164,7 +164,7 @@ fun DiffSheet(
                 ) {
                     CircularProgressIndicator(modifier = Modifier.size(32.dp))
                 }
-                return@ModalBottomSheet
+                return@RpModalBottomSheet
             }
 
             val files = diff?.files ?: emptyList()
@@ -182,7 +182,7 @@ fun DiffSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                return@ModalBottomSheet
+                return@RpModalBottomSheet
             }
 
             // Quick workflow actions for the whole diff
