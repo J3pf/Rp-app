@@ -10,7 +10,6 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.HostGitDiffFile
 import dev.j3pf.rp.protocol.HostGitDiffResult
@@ -138,7 +137,7 @@ class ChatTopBarLiteralsCharacterizationTest {
         var quits = 0
         setContent(ChatUiState(agent = online), onQuit = { quits++ })
         openMenu()
-        rule.onNodeWithText("Cerrar agente (/quit)").performScrollTo().performClick()
+        rule.onNodeWithText("Cerrar agente (/quit)").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Cerrar sesión de Pi").assertExists()
         rule.onNodeWithText("¿Deseas enviar /quit al agente para cerrar su proceso en la terminal de la PC?").assertExists()
@@ -154,7 +153,7 @@ class ChatTopBarLiteralsCharacterizationTest {
         var quits = 0
         setContent(ChatUiState(agent = online), onQuit = { quits++ })
         openMenu()
-        rule.onNodeWithText("Cerrar agente (/quit)").performScrollTo().performClick()
+        rule.onNodeWithText("Cerrar agente (/quit)").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Cancelar").performClick()
         rule.waitForIdle()
@@ -167,7 +166,7 @@ class ChatTopBarLiteralsCharacterizationTest {
         var forgets = 0
         setContent(ChatUiState(agent = online.copy(online = false)), onForget = { forgets++ })
         openMenu()
-        rule.onNodeWithText("Olvidar agente").performScrollTo().performClick()
+        rule.onNodeWithText("Olvidar agente").performClick()
         rule.waitForIdle()
         assertEquals(1, forgets)
     }
@@ -179,13 +178,13 @@ class ChatTopBarLiteralsCharacterizationTest {
         var picked: String? = null
         setContent(ChatUiState(agent = online), onSpacing = { picked = it })
         openMenu()
-        rule.onNodeWithText("Compacto").performScrollTo().performClick()
+        rule.onNodeWithText("Compacto").performClick()
         rule.waitForIdle()
         assertEquals("compact", picked)
-        rule.onNodeWithText("Amplio").performScrollTo().performClick()
+        rule.onNodeWithText("Amplio").performClick()
         rule.waitForIdle()
         assertEquals("spacious", picked)
-        rule.onNodeWithText("Normal").performScrollTo().performClick()
+        rule.onNodeWithText("Normal").performClick()
         rule.waitForIdle()
         assertEquals("normal", picked)
     }
@@ -196,10 +195,10 @@ class ChatTopBarLiteralsCharacterizationTest {
         setContent(ChatUiState(agent = online, chatFontScale = 1.0f), onFontScale = { scale = it })
         openMenu()
         rule.onNodeWithText("Tamaño de letra (100%)").assertExists()
-        rule.onNodeWithText("A+").performScrollTo().performClick()
+        rule.onNodeWithText("A+").performClick()
         rule.waitForIdle()
         assertEquals(1.1f, scale)
-        rule.onNodeWithText("A-").performScrollTo().performClick()
+        rule.onNodeWithText("A-").performClick()
         rule.waitForIdle()
         assertEquals(0.9f, scale)
     }
@@ -212,7 +211,7 @@ class ChatTopBarLiteralsCharacterizationTest {
         // The shipped label applies `(1.05f * 100).toInt()` in Float math: 1.05f ≈ 1.04999995,
         // so today's user-visible literal is "Tamaño de letra (104%)".
         rule.onNodeWithText("Tamaño de letra (104%)").assertExists()
-        rule.onNodeWithText("100%").performScrollTo().performClick()
+        rule.onNodeWithText("100%").performClick()
         rule.waitForIdle()
         assertEquals(1.0f, reset)
     }
@@ -222,7 +221,7 @@ class ChatTopBarLiteralsCharacterizationTest {
         var clamped = 0f
         setContent(ChatUiState(agent = online, chatFontScale = 1.40f), onFontScale = { clamped = it })
         openMenu()
-        rule.onNodeWithText("A+").performScrollTo().performClick()
+        rule.onNodeWithText("A+").performClick()
         rule.waitForIdle()
         assertEquals(1.45f, clamped)
     }
@@ -305,7 +304,7 @@ class ChatTopBarLiteralsCharacterizationTest {
         }
         rule.onAllNodesWithContentDescription("Interrumpir").assertCountEquals(0)
         openMenu()
-        rule.onNodeWithText("Comandos rápidos (/)").performScrollTo().performClick()
+        rule.onNodeWithText("Comandos rápidos (/)").performClick()
         rule.waitForIdle()
         assertEquals(1, toggled)
     }

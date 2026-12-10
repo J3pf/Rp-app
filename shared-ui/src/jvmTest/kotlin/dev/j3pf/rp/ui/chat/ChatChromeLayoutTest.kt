@@ -123,4 +123,17 @@ class ChatChromeLayoutTest {
             resolveComposerPlusItems(canQuickTerm = true, hasQuickShortcuts = true),
         )
     }
+
+    @Test
+    fun `tools sheet drag clamps upward movement at zero and dismisses only on downward threshold or fling`() {
+        assertEquals(0f, clampSheetDragOffset(currentOffsetPx = 0f, deltaPx = -250f))
+        assertEquals(40f, clampSheetDragOffset(currentOffsetPx = 100f, deltaPx = -60f))
+        assertEquals(120f, clampSheetDragOffset(currentOffsetPx = 80f, deltaPx = 40f))
+
+        assertFalse(shouldDismissSheetDrag(offsetPx = 0f, velocityPxPerSec = -3000f, dismissDistancePx = 300f))
+        assertFalse(shouldDismissSheetDrag(offsetPx = 0f, velocityPxPerSec = 1500f, dismissDistancePx = 300f))
+        assertFalse(shouldDismissSheetDrag(offsetPx = 100f, velocityPxPerSec = 200f, dismissDistancePx = 300f))
+        assertTrue(shouldDismissSheetDrag(offsetPx = 300f, velocityPxPerSec = 0f, dismissDistancePx = 300f))
+        assertTrue(shouldDismissSheetDrag(offsetPx = 40f, velocityPxPerSec = 1000f, dismissDistancePx = 300f))
+    }
 }

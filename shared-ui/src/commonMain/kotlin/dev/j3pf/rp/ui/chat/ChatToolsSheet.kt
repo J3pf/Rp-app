@@ -1,7 +1,14 @@
 package dev.j3pf.rp.ui.chat
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,7 +17,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -41,10 +47,18 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -52,6 +66,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.ui.theme.RpColors
+import kotlinx.coroutines.launch
 
 internal enum class ChatToolActionId {
     DIFF,
@@ -94,6 +109,22 @@ internal fun shouldShowVoiceHeaderAction(
     handsFreeVoice: Boolean,
     isSpeaking: Boolean,
 ): Boolean = hasVoiceToggle && (handsFreeVoice || isSpeaking)
+
+/**
+ * Downward-only drag clamp for [ChatToolsSheet]. Prevents upward overshoot (offset < 0),
+ * avoiding Material 3 1.4.0's AnchoredDraggable upward-fling oscillation loop.
+ */
+internal fun clampSheetDragOffset(
+    currentOffsetPx: Float,
+    deltaPx: Float,
+): Float = (currentOffsetPx + deltaPx).coerceAtLeast(0f)
+
+internal fun shouldDismissSheetDrag(
+    offsetPx: Float,
+    velocityPxPerSec: Float,
+    dismissDistancePx: Float,
+    dismissVelocityPxPerSec: Float = 900f,
+): Boolean = offsetPx >= dismissDistancePx || (velocityPxPerSec >= dismissVelocityPxPerSec && offsetPx > 0f)
 
 internal fun resolveAvailableChatToolActions(
     agent: AgentSummary?,
@@ -208,19 +239,64 @@ internal fun ChatToolsSheet(
             }
         }
 
+    val dragOffsetY = remember { Animatable(0f) }
+    val coroutineScope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val dismissDistancePx = with(density) { 110.dp.toPx() }
+    var sheetHeightPx by remember { mutableFloatStateOf(with(density) { 420.dp.toPx() }) }
+    val dragState =
+        rememberDraggableState { delta ->
+            val next = clampSheetDragOffset(dragOffsetY.value, delta)
+            if (next != dragOffsetY.value) {
+                coroutineScope.launch { dragOffsetY.snapTo(next) }
+            }
+        }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        sheetGesturesEnabled = false,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        modifier =
+            Modifier
+                .onSizeChanged { size ->
+                    if (size.height > 0) sheetHeightPx = size.height.toFloat()
+                }
+                .graphicsLayer { translationY = dragOffsetY.value }
+                .draggable(
+                    state = dragState,
+                    orientation = Orientation.Vertical,
+                    onDragStopped = { velocity ->
+                        if (dragOffsetY.value <= 0f) return@draggable
+                        coroutineScope.launch {
+                            if (shouldDismissSheetDrag(dragOffsetY.value, velocity, dismissDistancePx)) {
+                                dragOffsetY.animateTo(
+                                    targetValue = sheetHeightPx,
+                                    animationSpec = tween(durationMillis = 160),
+                                )
+                                onDismiss()
+                            } else {
+                                dragOffsetY.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec =
+                                        spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessMediumLow,
+                                        ),
+                                )
+                            }
+                        }
+                    },
+                ),
     ) {
+        val bodyScroll = rememberScrollState()
         Column(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .navigationBarsPadding()
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -253,159 +329,171 @@ internal fun ChatToolsSheet(
                 }
             }
 
-            // 1. Quick actions grid (3 columns)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                tiles.chunked(3).forEach { rowTiles ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        rowTiles.forEach { tile ->
-                            ChatToolGridTile(
-                                spec = tile,
-                                onClick = {
-                                    onDismiss()
-                                    onAction(tile.id)
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        repeat(3 - rowTiles.size) {
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
-                    }
-                }
-            }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-            // 2. Quick toggles
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "Opciones rápidas",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 4.dp),
-                )
-                if (hasHandsFreeVoice) {
-                    ChatToolSwitchRow(
-                        label = "Modo manos libres (voz)",
-                        checked = handsFreeVoice,
-                        onToggle = onToggleHandsFreeVoice,
-                    )
-                }
-                ChatToolSwitchRow(
-                    label = "Ocultar bloques de herramientas",
-                    checked = hideToolCalls,
-                    onToggle = onToggleHideToolCalls,
-                )
-                if (!readOnly && hasToggleQuickShortcuts && hasQuickShortcuts) {
-                    ChatToolSwitchRow(
-                        label = "Comandos rápidos (/)",
-                        checked = showQuickShortcuts,
-                        onToggle = onToggleQuickShortcuts,
-                    )
-                }
-                ChatToolSwitchRow(
-                    label = "Silenciar notificaciones del agente",
-                    checked = muted,
-                    onToggle = onToggleMute,
-                )
-            }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-            // 3. Reading preferences
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Lectura",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "Tamaño de letra (${(chatFontScale * 100).toInt()}%)",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TextButton(
-                            onClick = { onFontScaleChange((chatFontScale - 0.10f).coerceAtLeast(0.80f)) },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(
+                            state = bodyScroll,
+                            enabled = bodyScroll.maxValue > 0,
+                            overscrollEffect = null,
+                        ),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // 1. Quick actions grid (3 columns)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    tiles.chunked(3).forEach { rowTiles ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text("A-", fontWeight = FontWeight.Bold)
-                        }
-                        if (kotlin.math.abs(chatFontScale - 1.0f) > 0.03f) {
-                            TextButton(
-                                onClick = { onFontScaleChange(1.0f) },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            ) {
-                                Text("100%", style = MaterialTheme.typography.labelMedium)
+                            rowTiles.forEach { tile ->
+                                ChatToolGridTile(
+                                    spec = tile,
+                                    onClick = {
+                                        onDismiss()
+                                        onAction(tile.id)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            repeat(3 - rowTiles.size) {
+                                Spacer(modifier = Modifier.weight(1f))
                             }
                         }
-                        TextButton(
-                            onClick = { onFontScaleChange((chatFontScale + 0.10f).coerceAtMost(1.45f)) },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                        ) {
-                            Text("A+", fontWeight = FontWeight.Bold)
-                        }
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "Espaciado",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(
-                            "compact" to "Compacto",
-                            "normal" to "Normal",
-                            "spacious" to "Amplio",
-                        ).forEach { (id, label) ->
-                            FilterChip(
-                                selected = chatMessageSpacing == id,
-                                onClick = { onMessageSpacingChange(id) },
-                                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
-                                shape = RoundedCornerShape(999.dp),
-                            )
-                        }
-                    }
-                }
-            }
 
-            // 4. Session lifecycle action
-            if (!readOnly && agent != null) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                if (agent.online) {
-                    OutlinedButton(
-                        onClick = {
-                            onDismiss()
-                            onRequestQuit()
-                        },
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Cerrar agente (/quit)", color = MaterialTheme.colorScheme.error)
+
+                // 2. Quick toggles
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Opciones rápidas",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 2.dp),
+                    )
+                    if (hasHandsFreeVoice) {
+                        ChatToolSwitchRow(
+                            label = "Modo manos libres (voz)",
+                            checked = handsFreeVoice,
+                            onToggle = onToggleHandsFreeVoice,
+                        )
                     }
-                } else {
-                    OutlinedButton(
-                        onClick = {
-                            onDismiss()
-                            onForget()
-                        },
+                    ChatToolSwitchRow(
+                        label = "Ocultar bloques de herramientas",
+                        checked = hideToolCalls,
+                        onToggle = onToggleHideToolCalls,
+                    )
+                    if (!readOnly && hasToggleQuickShortcuts && hasQuickShortcuts) {
+                        ChatToolSwitchRow(
+                            label = "Comandos rápidos (/)",
+                            checked = showQuickShortcuts,
+                            onToggle = onToggleQuickShortcuts,
+                        )
+                    }
+                    ChatToolSwitchRow(
+                        label = "Silenciar notificaciones del agente",
+                        checked = muted,
+                        onToggle = onToggleMute,
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                // 3. Reading preferences
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Lectura",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text("Olvidar agente")
+                        Text(
+                            text = "Tamaño de letra (${(chatFontScale * 100).toInt()}%)",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TextButton(
+                                onClick = { onFontScaleChange((chatFontScale - 0.10f).coerceAtLeast(0.80f)) },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            ) {
+                                Text("A-", fontWeight = FontWeight.Bold)
+                            }
+                            if (kotlin.math.abs(chatFontScale - 1.0f) > 0.03f) {
+                                TextButton(
+                                    onClick = { onFontScaleChange(1.0f) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                ) {
+                                    Text("100%", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                            TextButton(
+                                onClick = { onFontScaleChange((chatFontScale + 0.10f).coerceAtMost(1.45f)) },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            ) {
+                                Text("A+", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Espaciado",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(
+                                "compact" to "Compacto",
+                                "normal" to "Normal",
+                                "spacious" to "Amplio",
+                            ).forEach { (id, label) ->
+                                FilterChip(
+                                    selected = chatMessageSpacing == id,
+                                    onClick = { onMessageSpacingChange(id) },
+                                    label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                                    shape = RoundedCornerShape(999.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 4. Session lifecycle action
+                if (!readOnly && agent != null) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    if (agent.online) {
+                        OutlinedButton(
+                            onClick = {
+                                onDismiss()
+                                onRequestQuit()
+                            },
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Cerrar agente (/quit)", color = MaterialTheme.colorScheme.error)
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = {
+                                onDismiss()
+                                onForget()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Olvidar agente")
+                        }
                     }
                 }
             }
@@ -446,7 +534,7 @@ private fun ChatToolGridTile(
                 .clip(RoundedCornerShape(14.dp))
                 .clickable(onClick = onClick),
     ) {
-        Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp)) {
+        Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp)) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
