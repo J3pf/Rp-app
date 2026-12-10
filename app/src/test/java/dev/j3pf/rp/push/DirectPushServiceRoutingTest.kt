@@ -407,4 +407,180 @@ class DirectPushServiceRoutingTest {
             ),
         )
     }
+
+    @Test
+    fun `direct mode session forces hasAlternatePushChannel false even in fcm flavor`() {
+        val directInFcm =
+            DirectPushService.resolveHasAlternatePushChannel(
+                flavor = "fcm",
+                isDirectSession = true,
+                fcmToken = "valid-fcm-token",
+            )
+        assertFalse(directInFcm, "Direct Mode relays have no FCM and must never be treated as having an alternate push channel")
+        assertTrue(
+            DirectPushService.shouldRunDirectSocket(
+                inForeground = false,
+                deviceIdleOrSaver = true,
+                idleStandby = true,
+                hasActiveWork = false,
+                hasAlternatePushChannel = directInFcm,
+            ),
+            "Direct Mode background socket must stay alive across Doze and idleStandby",
+        )
+
+        assertTrue(
+            DirectPushService.resolveHasAlternatePushChannel(
+                flavor = "fcm",
+                isDirectSession = false,
+                fcmToken = "valid-fcm-token",
+            ),
+            "VPS relay in fcm flavor with valid token still enables alternate push channel",
+        )
+        assertFalse(
+            DirectPushService.resolveHasAlternatePushChannel(
+                flavor = "fcm",
+                isDirectSession = false,
+                fcmToken = null,
+            ),
+        )
+        assertFalse(
+            DirectPushService.resolveHasAlternatePushChannel(
+                flavor = "direct",
+                isDirectSession = false,
+                fcmToken = "valid-fcm-token",
+            ),
+        )
+    }
+
+    @Test
+    fun `cold boot DirectPushService re-announces app hello with enc1 when directory becomes usable`() =
+        runBlocking {
+            val previousUnseal = dev.j3pf.rp.protocol.ContentCodec.unseal
+            val previousPrimary = dev.j3pf.rp.data.crypto.E2eContentHub.onDirectoryUsable
+            val server = okhttp3.mockwebserver.MockWebServer().also { it.start() }
+            val receivedFrames = java.util.concurrent.LinkedBlockingQueue<String>()
+            val serverSocketRef = java.util.concurrent.atomic.AtomicReference<okhttp3.WebSocket?>(null)
+            var primaryAnnouncements = 0
+            var unregister: (() -> Unit)? = null
+            var directSocket: dev.j3pf.rp.data.net.ReconnectingSocket? = null
+
+            try {
+                val machinePubkey =
+                    "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEBpNgzSIKWvYRmsv643aOPjva7-nOoWjHenfLsHUrqpOas6QhTKYc9wcUCLmzxyvIP-cIEKyV5nSuPWiNLc-tMw"
+                val machineKeyId = dev.j3pf.rp.data.crypto.EndpointIdentity.keyIdOfPubkey(machinePubkey)!!
+                val directSession =
+                    testSession(server.url("/").toString()).copy(
+                        endpointKind = dev.j3pf.rp.data.secure.Session.ENDPOINT_DIRECT,
+                        fingerprint = machineKeyId,
+                    )
+                secrets.set(directSession)
+
+                dev.j3pf.rp.data.crypto.E2eContentHub.reset()
+                dev.j3pf.rp.data.crypto.E2eContentHub.install(secrets) { secrets.current()?.fingerprint }
+                dev.j3pf.rp.protocol.ContentCodec.unseal = dev.j3pf.rp.data.crypto.E2eContentHub::resolve
+                // Simulate RpApp's foreground listener being installed while foreground RelayConnection is disconnected.
+                dev.j3pf.rp.data.crypto.E2eContentHub.onDirectoryUsable = { primaryAnnouncements++ }
+
+                server.enqueue(
+                    okhttp3.mockwebserver.MockResponse().withWebSocketUpgrade(
+                        object : okhttp3.WebSocketListener() {
+                            override fun onOpen(
+                                webSocket: okhttp3.WebSocket,
+                                response: okhttp3.Response,
+                            ) {
+                                serverSocketRef.set(webSocket)
+                            }
+
+                            override fun onMessage(
+                                webSocket: okhttp3.WebSocket,
+                                text: String,
+                            ) {
+                                receivedFrames.offer(text)
+                            }
+                        },
+                    ),
+                )
+
+                val ws =
+                    dev.j3pf.rp.data.net.ReconnectingSocket(
+                        networkMonitor = AndroidNetworkMonitor(context),
+                        client = DirectPushService.createDirectSocketClient(testClient()),
+                        scope = repositoryScope,
+                        requestProvider = {
+                            secrets.current()?.let { s ->
+                                okhttp3.Request
+                                    .Builder()
+                                    .url("${s.wsBase}/ws/app?mode=direct")
+                                    .header("Authorization", "Bearer ${s.deviceToken}")
+                                    .build()
+                            }
+                        },
+                        onSocketOpen = { webSocket ->
+                            val s = secrets.current() ?: return@ReconnectingSocket
+                            webSocket.send(
+                                Envelope
+                                    .of(
+                                        MsgType.APP_HELLO,
+                                        dev.j3pf.rp.protocol.AppHello(
+                                            s.deviceId,
+                                            dev.j3pf.rp.protocol.AppInfo("test"),
+                                            caps = dev.j3pf.rp.data.crypto.E2eContentHub.advertisedCaps(),
+                                        ),
+                                    ).encode(),
+                            )
+                        },
+                        onSocketText = { frame ->
+                            service.javaClass.getDeclaredMethod("onText", String::class.java).apply {
+                                isAccessible = true
+                                invoke(service, frame)
+                            }
+                        },
+                    )
+                directSocket = ws
+                inject("socket", ws)
+                unregister = service.registerDirectoryUsableListener()
+
+                ws.start()
+                withTimeout(5_000) {
+                    ws.state.first { it == dev.j3pf.rp.data.net.ConnState.Connected }
+                }
+                val initialHelloRaw = withTimeout(5_000) {
+                    var frame: String? = null
+                    while (frame == null) {
+                        frame = receivedFrames.poll(20, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    }
+                    frame
+                }
+                val initialHello = Envelope.parse(initialHelloRaw).body<dev.j3pf.rp.protocol.AppHello>()
+                assertNull(initialHello.caps, "Initial cold-boot hello has no enc1 cap before app.welcome arrives")
+
+                // Server sends app.welcome carrying machine pubkey and agent mapping -> directory becomes usable.
+                val welcomeJson =
+                    """{"v":1,"t":"app.welcome","d":{"machines":[{"machineId":"M1","name":"PC","pubkey":"$machinePubkey"}],"agents":[{"agentId":"M1:s","machineId":"M1","status":"idle"}]}}"""
+                assertTrue(serverSocketRef.get()!!.send(welcomeJson))
+
+                val reannouncedRaw = withTimeout(5_000) {
+                    var frame: String? = null
+                    while (frame == null) {
+                        frame = receivedFrames.poll(20, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    }
+                    frame
+                }
+                val reannouncedHello = Envelope.parse(reannouncedRaw).body<dev.j3pf.rp.protocol.AppHello>()
+                assertEquals(
+                    listOf(dev.j3pf.rp.data.crypto.E2eContentHub.CAP_ENC),
+                    reannouncedHello.caps,
+                    "DirectPushService must re-announce app.hello with caps=[enc1] once directory becomes usable",
+                )
+                assertEquals(1, primaryAnnouncements, "Primary foreground callback must still be notified alongside DirectPushService")
+            } finally {
+                unregister?.invoke()
+                directSocket?.stop()
+                serverSocketRef.get()?.close(1000, "done")
+                runCatching { server.shutdown() }
+                dev.j3pf.rp.data.crypto.E2eContentHub.reset()
+                dev.j3pf.rp.data.crypto.E2eContentHub.onDirectoryUsable = previousPrimary
+                dev.j3pf.rp.protocol.ContentCodec.unseal = previousUnseal
+            }
+        }
 }

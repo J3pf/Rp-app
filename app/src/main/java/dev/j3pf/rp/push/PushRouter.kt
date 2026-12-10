@@ -48,7 +48,12 @@ class PushRouter
                 runCatching { RpJson.parseToJsonElement(plain) as JsonObject }
                     .onFailure { Log.w(TAG, "FCM payload JSON parse failed for kind=$k", it) }
                     .getOrNull() ?: return false
-            return handle(k, body, pushId = null)
+            val sealed = body["enc"] as? JsonObject
+            if (sealed != null) {
+                val opened = openSealedPush(sealed) ?: return false
+                return handle(k, opened, pushId = body.str("pushId"))
+            }
+            return handle(k, body, pushId = body.str("pushId"))
         }
 
         /**
@@ -64,9 +69,10 @@ class PushRouter
             pushId: String?,
             enc: JsonObject? = null,
         ): Boolean {
-            if (enc != null) {
-                val opened = openSealedPush(enc) ?: return false
-                return handle(k, opened, pushId)
+            val sealed = enc ?: (body["enc"] as? JsonObject)
+            if (sealed != null) {
+                val opened = openSealedPush(sealed) ?: return false
+                return handle(k, opened, pushId ?: body.str("pushId"))
             }
             return handle(k, body, pushId)
         }

@@ -93,6 +93,7 @@ class DirectPushService : LifecycleService() {
     private val hasAlternatePushChannel = MutableStateFlow(false)
     private var powerReceiver: BroadcastReceiver? = null
     private var directSocketStarted = false
+    private var unregisterDirectoryUsableListener: (() -> Unit)? = null
 
     @Volatile
     private var lastTrayState: ServiceTrayState? = null
@@ -178,6 +179,7 @@ class DirectPushService : LifecycleService() {
                 },
                 onSocketText = ::onText,
             )
+        registerDirectoryUsableListener()
 
         lifecycleScope.launch {
             screenInteractive
@@ -196,10 +198,23 @@ class DirectPushService : LifecycleService() {
         }
 
         lifecycleScope.launch {
-            hasAlternatePushChannel.value =
-                BuildConfig.FLAVOR == "fcm" &&
-                    ::pushTokenProvider.isInitialized &&
-                    !runCatching { pushTokenProvider.currentToken() }.getOrNull().isNullOrBlank()
+            secrets.session
+                .map { it?.isDirect == true }
+                .distinctUntilChanged()
+                .collectLatest { isDirect ->
+                    val token =
+                        if (!isDirect && BuildConfig.FLAVOR == "fcm" && ::pushTokenProvider.isInitialized) {
+                            runCatching { pushTokenProvider.currentToken() }.getOrNull()
+                        } else {
+                            null
+                        }
+                    hasAlternatePushChannel.value =
+                        resolveHasAlternatePushChannel(
+                            flavor = BuildConfig.FLAVOR,
+                            isDirectSession = isDirect,
+                            fcmToken = token,
+                        )
+                }
         }
 
         val hasActiveWork =
@@ -350,15 +365,42 @@ class DirectPushService : LifecycleService() {
                 }
         }
 
+    internal fun announceDirectHelloIfConnected(): Boolean {
+        if (!::socket.isInitialized || !socket.isConnected) return false
+        val s = secrets.current() ?: return false
+        return socket.send(
+            Envelope
+                .of(
+                    MsgType.APP_HELLO,
+                    AppHello(s.deviceId, AppInfo(BuildConfig.VERSION_NAME), caps = E2eContentHub.advertisedCaps()),
+                    id = Ulid.new(),
+                ).encode(),
+        )
+    }
+
+    internal fun registerDirectoryUsableListener(): () -> Unit {
+        unregisterDirectoryUsableListener?.invoke()
+        val unregister =
+            E2eContentHub.addDirectoryUsableListener {
+                announceDirectHelloIfConnected()
+            }
+        unregisterDirectoryUsableListener = unregister
+        return unregister
+    }
+
     override fun onStartCommand(
         intent: Intent?,
         flags: Int,
         startId: Int,
     ): Int {
         super.onStartCommand(intent, flags, startId)
-        if (secrets.current() == null) {
+        val currentSession = secrets.current()
+        if (currentSession == null) {
             stopSelf()
             return START_NOT_STICKY
+        }
+        if (currentSession.isDirect) {
+            hasAlternatePushChannel.value = false
         }
         idleStandby.value = false
         if (shouldRunDirectSocket(
@@ -377,6 +419,8 @@ class DirectPushService : LifecycleService() {
     }
 
     override fun onDestroy() {
+        unregisterDirectoryUsableListener?.invoke()
+        unregisterDirectoryUsableListener = null
         if (::factory.isInitialized) {
             factory.unbindForegroundSlot()
         }
@@ -524,6 +568,15 @@ class DirectPushService : LifecycleService() {
 
         internal fun encodeAppState(screenOn: Boolean): String =
             Envelope.of(MsgType.APP_STATE, AppState(screenOn = screenOn)).encode()
+
+        internal fun resolveHasAlternatePushChannel(
+            flavor: String,
+            isDirectSession: Boolean,
+            fcmToken: String?,
+        ): Boolean =
+            !isDirectSession &&
+                flavor == "fcm" &&
+                !fcmToken.isNullOrBlank()
 
         /**
          * Determines whether the background direct WebSocket must remain active.

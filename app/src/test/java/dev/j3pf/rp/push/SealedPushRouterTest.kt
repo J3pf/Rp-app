@@ -161,4 +161,72 @@ class SealedPushRouterTest {
             assertEquals(null, posted())
         }
     }
+
+    @Test
+    fun `handleFcm abre el campo enc sellado y publica la notificacion con su titulo`() {
+        runBlocking {
+            val (machinePrivate, machinePubkey) = machineKeyPair()
+            publishMachine(machinePubkey)
+            val enc = sealedPush(machinePrivate, machinePubkey)
+            val innerJson = """{"pushId":"01FCM","enc":$enc}"""
+            val pushKey = testSession("https://relay.example").pushKey
+            val nonceBytes = ByteArray(12) { (it + 1).toByte() }
+            val nonceB64 = android.util.Base64.encodeToString(nonceBytes, android.util.Base64.NO_WRAP)
+            val cipherB64 = AndroidPushEnvelopeCrypto().encrypt(pushKey, nonceBytes, innerJson)
+
+            val ok =
+                router.handleFcm(
+                    mapOf(
+                        "v" to "1",
+                        "k" to PushKind.PROMPT,
+                        "n" to nonceB64,
+                        "c" to cipherB64,
+                    ),
+                )
+
+            assertTrue(ok)
+            val notification = posted()
+            assertTrue(notification.extras.getString("android.title")!!.endsWith("PC · api"))
+            assertEquals("¿Permitir rm -rf?", notification.extras.getCharSequence("android.text").toString())
+        }
+    }
+
+    @Test
+    fun `handleFcm descarta en silencio cuando body enc no se puede abrir`() {
+        runBlocking {
+            val innerJson = """{"pushId":"01FCMBAD","enc":{"s":1,"k":"AAAAAAAAAAAAAAAAAAAAAA","n":"AAAA","c":"AAAA"}}"""
+            val pushKey = testSession("https://relay.example").pushKey
+            val nonceBytes = ByteArray(12) { (it + 2).toByte() }
+            val nonceB64 = android.util.Base64.encodeToString(nonceBytes, android.util.Base64.NO_WRAP)
+            val cipherB64 = AndroidPushEnvelopeCrypto().encrypt(pushKey, nonceBytes, innerJson)
+
+            val ok =
+                router.handleFcm(
+                    mapOf(
+                        "v" to "1",
+                        "k" to PushKind.PROMPT,
+                        "n" to nonceB64,
+                        "c" to cipherB64,
+                    ),
+                )
+
+            assertFalse(ok)
+            assertEquals(null, posted())
+        }
+    }
+
+    @Test
+    fun `handleDirect tambien abre enc anidado dentro de body como lo emite el relay`() {
+        runBlocking {
+            val (machinePrivate, machinePubkey) = machineKeyPair()
+            publishMachine(machinePubkey)
+            val enc = sealedPush(machinePrivate, machinePubkey)
+            val bodyWithEnc = RpJson.parseToJsonElement("""{"pushId":"01DIR","enc":$enc}""") as JsonObject
+
+            assertTrue(router.handleDirect(PushKind.PROMPT, bodyWithEnc, pushId = "01DIR", enc = null))
+            val notification = posted()
+            assertTrue(notification.extras.getString("android.title")!!.endsWith("PC · api"))
+            assertEquals("¿Permitir rm -rf?", notification.extras.getCharSequence("android.text").toString())
+        }
+    }
 }
