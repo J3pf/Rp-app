@@ -166,6 +166,8 @@ fun ChatContent(
     var handsFreeVoice by rememberSaveable(agent?.agentId) { mutableStateOf(false) }
     var handsFreeSpeechRate by rememberSaveable(agent?.agentId) { mutableFloatStateOf(1.0f) }
     var handsFreeAutoSend by rememberSaveable(agent?.agentId) { mutableStateOf(false) }
+    var voiceBufferEnabled by rememberSaveable(agent?.agentId) { mutableStateOf(false) }
+    var voiceBufferDraft by rememberSaveable(agent?.agentId) { mutableStateOf("") }
     var pendingAutoSendText by remember(agent?.agentId) { mutableStateOf<String?>(null) }
     var autoSendCountdownSec by remember(agent?.agentId) { mutableStateOf<Int?>(null) }
     var autoListenSignal by remember { mutableIntStateOf(0) }
@@ -382,7 +384,9 @@ fun ChatContent(
                     autoSendEnabled = handsFreeAutoSend,
                     onToggleAutoSend = {
                         handsFreeAutoSend = !handsFreeAutoSend
-                        if (!handsFreeAutoSend) {
+                        if (handsFreeAutoSend) {
+                            voiceBufferEnabled = false
+                        } else {
                             pendingAutoSendText = null
                             autoSendCountdownSec = null
                         }
@@ -391,6 +395,27 @@ fun ChatContent(
                     onCancelAutoSend = {
                         pendingAutoSendText = null
                         autoSendCountdownSec = null
+                    },
+                    voiceBufferEnabled = voiceBufferEnabled,
+                    onToggleVoiceBuffer = {
+                        voiceBufferEnabled = !voiceBufferEnabled
+                        if (voiceBufferEnabled) {
+                            handsFreeAutoSend = false
+                            pendingAutoSendText = null
+                            autoSendCountdownSec = null
+                        }
+                    },
+                    voiceBufferDraft = voiceBufferDraft,
+                    onDictateMoreVoiceBuffer = { autoListenSignal++ },
+                    onClearVoiceBuffer = { voiceBufferDraft = "" },
+                    onSendVoiceBuffer = {
+                        val prepared = cleanVoiceDraftText(voiceBufferDraft)
+                        if (prepared.isNotEmpty()) {
+                            voiceBufferDraft = ""
+                            onText(prepared)
+                            ttsSpeaker.stop()
+                            onSend()
+                        }
                     },
                 )
             }
@@ -518,7 +543,10 @@ fun ChatContent(
                         ttsSpeaker.stop()
                     },
                     onVoiceFinalResult = { combined ->
-                        if (
+                        if (handsFreeVoice && voiceBufferEnabled && !ui.readOnly) {
+                            voiceBufferDraft = appendVoiceDraftFragment(voiceBufferDraft, combined)
+                            onText("")
+                        } else if (
                             shouldAutoSendVoiceTranscript(
                                 transcript = combined,
                                 handsFreeEnabled = handsFreeVoice,

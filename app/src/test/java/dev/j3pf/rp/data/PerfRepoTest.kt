@@ -32,6 +32,7 @@ import dev.j3pf.rp.push.NotificationDeduper
 import dev.j3pf.rp.push.NotificationFactory
 import dev.j3pf.rp.testClient
 import dev.j3pf.rp.testSession
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -138,11 +139,13 @@ class PerfRepoTest {
     fun chatRepositoryBatchesPersistEventAndFlushesOnTimerBatchSizeAndSettled() =
         runBlocking {
             val insertCalls = AtomicInteger(0)
+            var nextInsertDone = CompletableDeferred<Unit>()
             val countingChatDao =
                 object : ChatDao by db.chat() {
                     override suspend fun insert(items: List<ChatRecordEntity>) {
                         insertCalls.incrementAndGet()
                         db.chat().insert(items)
+                        nextInsertDone.complete(Unit)
                     }
                 }
             val secrets = FakeSecretStore(context, testSession("https://relay.test", relayId = "r1"))
@@ -189,8 +192,10 @@ class PerfRepoTest {
             assertEquals(0, insertCalls.get(), "Non-terminal events should batch instead of writing per event")
             assertEquals(0, db.chat().count("r1", "a1"))
 
+            nextInsertDone = CompletableDeferred()
             scheduler.advanceTimeBy(ChatRepository.EVENT_FLUSH_DELAY_MS)
             scheduler.runCurrent()
+            nextInsertDone.await()
             assertEquals(1, insertCalls.get(), "5 buffered events must flush in a single DB insert")
             assertEquals(5, db.chat().count("r1", "a1"))
 

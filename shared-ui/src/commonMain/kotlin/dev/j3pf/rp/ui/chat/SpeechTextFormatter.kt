@@ -110,3 +110,36 @@ fun shouldAutoSendVoiceTranscript(
     if (trimmed.startsWith("/")) return false
     return true
 }
+
+private val VOICE_DRAFT_SPACE_REGEX = Regex("[ \\t]{2,}")
+
+/**
+ * Normalizes a multi-burst voice draft into a clean, single-spaced prompt before sending.
+ */
+fun cleanVoiceDraftText(raw: String): String =
+    raw
+        .lines()
+        .map { line -> line.trim().replace(VOICE_DRAFT_SPACE_REGEX, " ") }
+        .filter { it.isNotEmpty() }
+        .joinToString("\n")
+
+/**
+ * Appends a spoken STT burst into an accumulated Thought-to-Prompt voice buffer without
+ * duplicating whitespace or dropping punctuation between bursts.
+ */
+fun appendVoiceDraftFragment(
+    existing: String,
+    spoken: String,
+): String {
+    val cleanSpoken = cleanVoiceDraftText(spoken)
+    if (cleanSpoken.isEmpty()) return cleanVoiceDraftText(existing)
+    val cleanExisting = cleanVoiceDraftText(existing)
+    if (cleanExisting.isEmpty()) return cleanSpoken
+    val separator =
+        if (cleanExisting.endsWith(".") || cleanExisting.endsWith("!") || cleanExisting.endsWith("?")) {
+            "\n"
+        } else {
+            ".\n"
+        }
+    return "$cleanExisting$separator$cleanSpoken"
+}

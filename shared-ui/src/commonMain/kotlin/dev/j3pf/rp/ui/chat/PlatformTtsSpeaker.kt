@@ -1,14 +1,19 @@
 package dev.j3pf.rp.ui.chat
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -63,70 +68,147 @@ fun HandsFreeControlBar(
     onToggleAutoSend: (() -> Unit)? = null,
     autoSendCountdownSec: Int? = null,
     onCancelAutoSend: (() -> Unit)? = null,
+    voiceBufferEnabled: Boolean = false,
+    onToggleVoiceBuffer: (() -> Unit)? = null,
+    voiceBufferDraft: String = "",
+    onDictateMoreVoiceBuffer: (() -> Unit)? = null,
+    onClearVoiceBuffer: (() -> Unit)? = null,
+    onSendVoiceBuffer: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
         modifier = modifier.fillMaxWidth(),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            val statusLabel =
-                when {
-                    autoSendCountdownSec != null -> "Enviando en ${autoSendCountdownSec}s…"
-                    isSpeaking -> "Hablando…"
-                    else -> "Manos libres"
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val statusLabel =
+                    when {
+                        autoSendCountdownSec != null -> "Enviando en ${autoSendCountdownSec}s…"
+                        isSpeaking -> "Hablando…"
+                        voiceBufferEnabled -> "Borrador voz"
+                        else -> "Manos libres"
+                    }
+                Text(
+                    text = statusLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (autoSendCountdownSec != null && onCancelAutoSend != null) {
+                    TextButton(
+                        onClick = onCancelAutoSend,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier.height(30.dp),
+                    ) {
+                        Text("Cancelar", style = MaterialTheme.typography.labelMedium)
+                    }
+                } else if (isSpeaking) {
+                    TextButton(
+                        onClick = onStopSpeaking,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier.height(30.dp),
+                    ) {
+                        Text("Parar", style = MaterialTheme.typography.labelMedium)
+                    }
                 }
-            Text(
-                text = statusLabel,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (autoSendCountdownSec != null && onCancelAutoSend != null) {
-                TextButton(
-                    onClick = onCancelAutoSend,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    modifier = Modifier.height(30.dp),
-                ) {
-                    Text("Cancelar", style = MaterialTheme.typography.labelMedium)
-                }
-            } else if (isSpeaking) {
-                TextButton(
-                    onClick = onStopSpeaking,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    modifier = Modifier.height(30.dp),
-                ) {
-                    Text("Parar", style = MaterialTheme.typography.labelMedium)
-                }
-            }
-            AssistChip(
-                onClick = onCycleSpeechRate,
-                label = {
-                    Text(
-                        text = formatHandsFreeSpeechRate(speechRate),
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                },
-                modifier = Modifier.height(28.dp),
-            )
-            if (autoSendSupported && onToggleAutoSend != null) {
-                FilterChip(
-                    selected = autoSendEnabled,
-                    onClick = onToggleAutoSend,
+                AssistChip(
+                    onClick = onCycleSpeechRate,
                     label = {
                         Text(
-                            text = "Auto-enviar",
+                            text = formatHandsFreeSpeechRate(speechRate),
                             style = MaterialTheme.typography.labelSmall,
                         )
                     },
                     modifier = Modifier.height(28.dp),
                 )
+                if (autoSendSupported && onToggleVoiceBuffer != null) {
+                    FilterChip(
+                        selected = voiceBufferEnabled,
+                        onClick = onToggleVoiceBuffer,
+                        label = {
+                            Text(
+                                text = "Borrador",
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        },
+                        modifier = Modifier.height(28.dp),
+                    )
+                }
+                if (autoSendSupported && onToggleAutoSend != null) {
+                    FilterChip(
+                        selected = autoSendEnabled,
+                        onClick = onToggleAutoSend,
+                        label = {
+                            Text(
+                                text = "Auto",
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        },
+                        modifier = Modifier.height(28.dp),
+                    )
+                }
+            }
+            if (voiceBufferEnabled && voiceBufferDraft.isNotBlank()) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = voiceBufferDraft,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (onDictateMoreVoiceBuffer != null) {
+                            OutlinedButton(
+                                onClick = onDictateMoreVoiceBuffer,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                modifier = Modifier.height(32.dp),
+                            ) {
+                                Text("+ Dictar", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        if (onClearVoiceBuffer != null) {
+                            TextButton(
+                                onClick = onClearVoiceBuffer,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier.height(32.dp),
+                            ) {
+                                Text("Limpiar", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        if (onSendVoiceBuffer != null) {
+                            Button(
+                                onClick = onSendVoiceBuffer,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                modifier = Modifier.height(32.dp),
+                            ) {
+                                Text("Enviar", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
