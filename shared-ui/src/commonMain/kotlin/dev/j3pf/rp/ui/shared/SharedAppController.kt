@@ -1212,6 +1212,13 @@ class SharedAppController(
         closeOrForgetAgent(agentId)
     }
 
+    fun cleanWorktree(agent: AgentSummary?) {
+        if (agent == null || !isManagedWorktreePath(agent.cwd)) return
+        scope.launch {
+            removeManagedWorktreeIfRequested(agent, removeWorktree = true)
+        }
+    }
+
     private suspend fun removeManagedWorktreeIfRequested(
         target: AgentSummary?,
         removeWorktree: Boolean,

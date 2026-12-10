@@ -399,6 +399,24 @@ class ChatViewModel
             }
         }
 
+        fun cleanWorktree() {
+            val targetAgent = state.value.agent ?: return
+            val cwd = targetAgent.cwd?.takeIf { isManagedWorktreePath(it) } ?: return
+            viewModelScope.launch {
+                val msg =
+                    when (val wt = hostRepo.removeWorktree(targetAgent.machineId, cwd, force = false)) {
+                        is HostResult.Ok ->
+                            when {
+                                wt.value.ok -> "Worktree eliminado"
+                                wt.value.dirty -> "Worktree conservado: tiene cambios sin commitear"
+                                else -> wt.value.error ?: "No se pudo eliminar el worktree"
+                            }
+                        is HostResult.Failed -> "No se pudo limpiar worktree: ${wt.message}"
+                    }
+                extra.update { it.copy(message = msg) }
+            }
+        }
+
         /** Cierra limpiamente el agente activo enviando `/quit`. */
         fun quit(onDone: () -> Unit = {}) {
             viewModelScope.launch {

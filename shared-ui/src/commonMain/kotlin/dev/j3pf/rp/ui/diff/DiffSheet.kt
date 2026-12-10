@@ -2,6 +2,7 @@ package dev.j3pf.rp.ui.diff
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -74,6 +75,7 @@ fun DiffSheet(
     discardLabel: String = "Descartar",
     requestAdjustmentLabel: String = "Pedir ajuste",
     onQuickPrompt: ((String) -> Unit)? = null,
+    onCommentHunk: ((filePath: String, promptPrefix: String) -> Unit)? = null,
     onDownloadFile: ((String) -> Unit)? = null,
     downloadingFile: String? = null,
 ) {
@@ -353,7 +355,15 @@ fun DiffSheet(
                 Spacer(Modifier.height(8.dp))
 
                 // Diff viewer
-                DiffFileContent(activeFile)
+                DiffFileContent(
+                    file = activeFile,
+                    onCommentHunk =
+                        onCommentHunk?.let { handler ->
+                            { hunkHeader ->
+                                handler(activeFile.path, formatHunkCommentPrompt(activeFile.path, hunkHeader))
+                            }
+                        },
+                )
             }
         }
     }
@@ -409,8 +419,45 @@ internal fun parseDiffRows(patch: String): List<DiffRow> =
         DiffRow(index = index, kind = kind, text = line)
     }
 
+private val HUNK_NEW_RANGE_REGEX = Regex("""@@\s+-\d+(?:,\d+)?\s+\+(\d+)(?:,(\d+))?\s+@@""")
+
+/**
+ * Parses the target (new-file) line range from a unified diff hunk header (`@@ -a,b +c,d @@`).
+ * Returns a human-readable span like `"L42-L58"` or `"L42"`, or `null` when unavailable.
+ */
+internal fun parseHunkLineRange(hunkHeader: String): String? {
+    val match = HUNK_NEW_RANGE_REGEX.find(hunkHeader) ?: return null
+    val start = match.groupValues[1].toIntOrNull() ?: return null
+    val count = match.groupValues.getOrNull(2)?.toIntOrNull() ?: 1
+    if (start <= 0) return null
+    return if (count <= 1) {
+        "L$start"
+    } else {
+        val end = start + count - 1
+        "L$start-L$end"
+    }
+}
+
+/**
+ * Formats a concise composer prompt prefix referencing a specific diff hunk.
+ */
+internal fun formatHunkCommentPrompt(
+    filePath: String,
+    hunkHeader: String,
+): String {
+    val range = parseHunkLineRange(hunkHeader)
+    return if (range != null) {
+        "En `$filePath` ($range): "
+    } else {
+        "En `$filePath`: "
+    }
+}
+
 @Composable
-private fun DiffFileContent(file: HostGitDiffFile) {
+private fun DiffFileContent(
+    file: HostGitDiffFile,
+    onCommentHunk: ((String) -> Unit)? = null,
+) {
     val rows = remember(file.patch) { parseDiffRows(file.patch) }
     val horizontalScroll = rememberScrollState()
     val bodySmall = MaterialTheme.typography.bodySmall
@@ -462,18 +509,41 @@ private fun DiffFileContent(file: HostGitDiffFile) {
                         DiffRowKind.CONTEXT -> contextTextColor
                     }
 
+                val isCommentableHunk = row.kind == DiffRowKind.HUNK && onCommentHunk != null
                 Row(
                     modifier =
                         Modifier
                             .fillMaxWidth()
                             .background(bg)
-                            .padding(horizontal = 8.dp, vertical = 1.dp),
+                            .then(
+                                if (isCommentableHunk) {
+                                    Modifier.clickable { onCommentHunk.invoke(row.text) }
+                                } else {
+                                    Modifier
+                                },
+                            ).padding(horizontal = 8.dp, vertical = if (isCommentableHunk) 4.dp else 1.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
                         text = row.text,
                         style = diffLineStyle,
                         color = textColor,
                     )
+                    if (isCommentableHunk) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                        ) {
+                            Text(
+                                text = "Comentar",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
                 }
             }
         }

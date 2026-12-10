@@ -133,6 +133,7 @@ fun ChatContent(
     onTermInput: (suspend (String, String?, String?, List<String>?) -> Result<HostTermInputResult>)? = null,
     onClearTermUnlock: () -> Unit = {},
     onOpenDevPort: ((Int) -> Unit)? = null,
+    onCleanWorktree: (() -> Unit)? = null,
     onSendTerminalCommand: ((String) -> Unit)? = null,
     onSwitchAgent: (String) -> Unit = {},
     onOpenPrompt: ((String) -> Unit)? = null,
@@ -363,6 +364,7 @@ fun ChatContent(
                                 null
                             },
                         onOpenDevPort = onOpenDevPort,
+                        onCleanWorktree = onCleanWorktree,
                     ),
             )
         },
@@ -907,6 +909,7 @@ fun ChatScreen(
                     }
             }
         },
+        onCleanWorktree = vm::cleanWorktree,
         onSendTerminalCommand = vm::sendTerminalCommand,
         onSwitchAgent = onSwitchAgent,
         onOpenPrompt = onOpenPrompt,
@@ -936,6 +939,12 @@ fun ChatScreen(
             onQuickPrompt = { quickText ->
                 text = quickText
                 vm.setDraft(quickText)
+                vm.closeDiffSheet()
+            },
+            onCommentHunk = { _, prefix ->
+                val next = if (text.isBlank()) prefix else "$text\n$prefix"
+                text = next
+                vm.setDraft(next)
                 vm.closeDiffSheet()
             },
             onDownloadFile =

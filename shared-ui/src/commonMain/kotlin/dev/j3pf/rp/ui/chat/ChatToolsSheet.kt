@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Info
@@ -63,6 +64,7 @@ internal enum class ChatToolActionId {
     SEARCH,
     DOWNLOAD,
     SNAPSHOT_TERM,
+    CLEAN_WORKTREE,
     INFO,
 }
 
@@ -121,8 +123,10 @@ internal fun resolveAvailableChatToolActions(
     hasGentleControl: Boolean,
     hasDownloadFile: Boolean,
     canPeekTerminal: Boolean,
+    hasCleanWorktree: Boolean = false,
 ): List<ChatToolActionId> {
     val canHostInteract = !readOnly && agent?.online == true && !agent.redacted
+    val isWorktree = agent != null && !agent.redacted && dev.j3pf.rp.protocol.isManagedWorktreePath(agent.cwd)
     return buildList {
         if (agent != null) add(ChatToolActionId.DIFF)
         if (canHostInteract && hasBrowseFiles) add(ChatToolActionId.FILES)
@@ -132,6 +136,7 @@ internal fun resolveAvailableChatToolActions(
         add(ChatToolActionId.SEARCH)
         if (canHostInteract && hasDownloadFile) add(ChatToolActionId.DOWNLOAD)
         if (canPeekTerminal) add(ChatToolActionId.SNAPSHOT_TERM)
+        if (!readOnly && isWorktree && hasCleanWorktree) add(ChatToolActionId.CLEAN_WORKTREE)
         add(ChatToolActionId.INFO)
     }
 }
@@ -163,6 +168,7 @@ internal fun ChatToolsSheet(
     hasGentleControl: Boolean,
     hasDownloadFile: Boolean,
     canPeekTerminal: Boolean,
+    hasCleanWorktree: Boolean = false,
     hasHandsFreeVoice: Boolean,
     hasToggleQuickShortcuts: Boolean,
     onDismiss: () -> Unit,
@@ -187,6 +193,7 @@ internal fun ChatToolsSheet(
             hasGentleControl = hasGentleControl,
             hasDownloadFile = hasDownloadFile,
             canPeekTerminal = canPeekTerminal,
+            hasCleanWorktree = hasCleanWorktree,
         )
     val gentleModeRaw = agent?.gentleMode?.trim()?.lowercase()?.takeIf { it.isNotBlank() && it != "unknown" }
     val tiles =
@@ -220,6 +227,8 @@ internal fun ChatToolsSheet(
                     ChatToolTileSpec(id = id, label = "Descargar", icon = Icons.Filled.Download)
                 ChatToolActionId.SNAPSHOT_TERM ->
                     ChatToolTileSpec(id = id, label = "Snapshot", icon = Icons.Filled.Computer)
+                ChatToolActionId.CLEAN_WORKTREE ->
+                    ChatToolTileSpec(id = id, label = "Worktree", icon = Icons.Filled.DeleteOutline)
                 ChatToolActionId.INFO ->
                     ChatToolTileSpec(id = id, label = "Información", icon = Icons.Filled.Info)
             }

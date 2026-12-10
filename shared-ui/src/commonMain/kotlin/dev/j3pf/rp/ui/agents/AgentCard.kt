@@ -658,6 +658,12 @@ fun AgentCard(
                 }
                 modelTag?.let { MetaTag(text = it) }
                 launcherTag?.let { MetaTag(text = it) }
+                if (!a.redacted && dev.j3pf.rp.protocol.isManagedWorktreePath(a.cwd)) {
+                    MetaTag(
+                        text = "worktree",
+                        contentColor = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
                 modeTag?.let {
                     MetaTag(
                         text = it,

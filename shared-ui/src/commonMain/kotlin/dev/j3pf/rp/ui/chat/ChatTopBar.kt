@@ -145,6 +145,7 @@ data class ChatTopBarActions(
     val onStopSpeaking: (() -> Unit)? = null,
     val onOpenLiveTerminal: (() -> Unit)? = null,
     val onOpenDevPort: ((Int) -> Unit)? = null,
+    val onCleanWorktree: (() -> Unit)? = null,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -262,8 +263,10 @@ fun ChatTopBar(
     val onStopSpeaking = actions.onStopSpeaking
     val onOpenLiveTerminal = actions.onOpenLiveTerminal
     val onOpenDevPort = actions.onOpenDevPort
+    val onCleanWorktree = actions.onCleanWorktree
 
     var showQuitDialog by remember { mutableStateOf(false) }
+    var showCleanWorktreeDialog by remember { mutableStateOf(false) }
     var showDownloadFileDialog by remember { mutableStateOf(false) }
     var downloadFilePathInput by remember { mutableStateOf("") }
     var showSearchBar by remember { mutableStateOf(false) }
@@ -387,6 +390,21 @@ fun ChatTopBar(
                                                 MaterialTheme.colorScheme.onSurfaceVariant
                                             },
                                         fontWeight = FontWeight.Medium,
+                                    )
+                                }
+                            }
+                            if (!isRedacted && dev.j3pf.rp.protocol.isManagedWorktreePath(agent.cwd)) {
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                                ) {
+                                    Text(
+                                        text = "wt",
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
                                     )
                                 }
                             }
@@ -921,6 +939,7 @@ fun ChatTopBar(
             hasGentleControl = onOpenGentleControl != null,
             hasDownloadFile = onDownloadFile != null,
             canPeekTerminal = canPeekTerminal,
+            hasCleanWorktree = onCleanWorktree != null,
             hasHandsFreeVoice = onToggleHandsFreeVoice != null,
             hasToggleQuickShortcuts = onToggleQuickShortcuts != null,
             onDismiss = { showToolsSheet = false },
@@ -942,6 +961,7 @@ fun ChatTopBar(
                         showTerminalBar = true
                         onSendTerminalCommand?.invoke("/term")
                     }
+                    ChatToolActionId.CLEAN_WORKTREE -> showCleanWorktreeDialog = true
                     ChatToolActionId.INFO -> onInfo()
                 }
             },
@@ -971,6 +991,29 @@ fun ChatTopBar(
             },
             dismissButton = {
                 TextButton(onClick = { showQuitDialog = false }) { Text("Cancelar") }
+            },
+        )
+    }
+
+    if (showCleanWorktreeDialog && onCleanWorktree != null) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showCleanWorktreeDialog = false },
+            title = { Text("Limpiar worktree") },
+            text = {
+                Text(
+                    "¿Eliminar el worktree aislado de este agente en la PC? Si tiene cambios sin commitear, RemotePi lo conservará.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showCleanWorktreeDialog = false
+                    onCleanWorktree()
+                }) {
+                    Text("Eliminar", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCleanWorktreeDialog = false }) { Text("Cancelar") }
             },
         )
     }

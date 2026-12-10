@@ -1252,6 +1252,12 @@ private fun SharedChatScreen(
                                 } else {
                                     null
                                 },
+                            onCleanWorktree =
+                                if (!effectiveReadOnly && agent != null && !agent.redacted) {
+                                    { appController.cleanWorktree(agent) }
+                                } else {
+                                    null
+                                },
                         ),
                 )
                 if (handsFreeVoice) {
@@ -1594,6 +1600,12 @@ private fun SharedChatScreen(
             onQuickPrompt = { quickText ->
                 text = quickText
                 appController.setDraft(agentId, quickText)
+                appController.dismissDiffSheet()
+            },
+            onCommentHunk = { _, prefix ->
+                val next = if (text.isBlank()) prefix else "$text\n$prefix"
+                text = next
+                appController.setDraft(agentId, next)
                 appController.dismissDiffSheet()
             },
             onDownloadFile =
