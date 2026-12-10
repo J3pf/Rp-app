@@ -57,6 +57,7 @@ class ReconnectingSocket(
     }
 
     val state: StateFlow<ConnState> get() = policy.state
+    val consecutiveFailures: StateFlow<Int> get() = policy.consecutiveFailures
     val isConnected: Boolean get() = policy.isConnected
 
     fun start() = policy.start()

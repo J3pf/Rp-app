@@ -177,4 +177,74 @@ class E2eContentHubCapsTest {
             E2eContentHub.sealForAgentChecked("a1", "clear", MsgType.USER_MESSAGE, "c1", requiresEncryption = false) is SealResult.Clear,
         )
     }
+
+    @Test
+    fun `hub sealForAgentChecked refuses with MISSING_KEY when codec installed and requiresEncryption is true`() {
+        val installed = E2eContentHub.install(store) { null }
+        assertNotNull(installed, "codec must be installed (active != null)")
+
+        // Register a legacy/non-enc1 machine & agent (no pubkey, no enc1 cap, no pinned fingerprint).
+        E2eContentHub.observe(
+            MsgType.APP_WELCOME,
+            buildJsonObject {
+                put(
+                    "machines",
+                    buildJsonArray {
+                        add(buildJsonObject { put("machineId", JsonPrimitive("m-legacy")) })
+                    },
+                )
+                put(
+                    "agents",
+                    buildJsonArray {
+                        add(
+                            buildJsonObject {
+                                put("agentId", JsonPrimitive("a-legacy"))
+                                put("machineId", JsonPrimitive("m-legacy"))
+                            },
+                        )
+                    },
+                )
+            },
+        )
+
+        assertEquals(
+            SealResult.Refused(SealRefusalReason.MISSING_KEY),
+            E2eContentHub.sealForAgentChecked("a-legacy", "secret", MsgType.USER_MESSAGE, "c1", requiresEncryption = true),
+        )
+        assertTrue(
+            E2eContentHub.sealForAgentChecked(
+                "a-legacy",
+                "clear",
+                MsgType.USER_MESSAGE,
+                "c1",
+                requiresEncryption = false,
+            ) is SealResult.Clear,
+        )
+    }
+
+    @Test
+    fun `unsealFailuresFlow mirrors unseal failures on resolve and resets cleanly`() {
+        E2eContentHub.install(store)
+        assertEquals(0, E2eContentHub.unsealFailuresFlow.value)
+
+        val undecryptablePrompt =
+            buildJsonObject {
+                put("promptId", JsonPrimitive("p1"))
+                put(
+                    "title",
+                    buildJsonObject {
+                        put("s", JsonPrimitive("1"))
+                        put("k", JsonPrimitive("unknown-machine-key"))
+                        put("n", JsonPrimitive("AAAAAAAAAAAAAAAA"))
+                        put("c", JsonPrimitive("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"))
+                    },
+                )
+            }
+        E2eContentHub.resolve(MsgType.PROMPT_OPENED, undecryptablePrompt, "p1")
+        assertEquals(1, E2eContentHub.unsealFailures)
+        assertEquals(1, E2eContentHub.unsealFailuresFlow.value)
+
+        E2eContentHub.reset()
+        assertEquals(0, E2eContentHub.unsealFailuresFlow.value)
+    }
 }

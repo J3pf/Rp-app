@@ -251,4 +251,48 @@ class ReconnectingSocketPolicyTest {
             assertEquals(ConnState.Connecting, policy.state.value)
             policy.stop()
         }
+
+    @Test
+    fun consecutiveFailuresTracksReconnectAttemptsAndResetsOnOpenOrStop() =
+        runTest {
+            val driver = FakeSocketDriver()
+            val policy =
+                ReconnectingSocketPolicy(
+                    scope = backgroundScope,
+                    driver = driver,
+                    requestProvider = { "request" },
+                    onSocketOpen = {},
+                    onSocketText = {},
+                    randomDouble = { 0.5 },
+                )
+            assertEquals(0, policy.consecutiveFailures.value)
+            policy.start()
+            runCurrent()
+
+            driver.listeners.last().onFailure(null, "offline-1")
+            assertEquals(1, policy.consecutiveFailures.value)
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            driver.listeners.last().onFailure(530, "tunnel-down-2")
+            assertEquals(2, policy.consecutiveFailures.value)
+            advanceTimeBy(2_000)
+            runCurrent()
+
+            driver.listeners.last().onFailure(530, "tunnel-down-3")
+            assertEquals(3, policy.consecutiveFailures.value)
+
+            // retryNow keeps consecutiveFailures visible until a connection actually succeeds.
+            policy.retryNow(force = false)
+            runCurrent()
+            assertEquals(3, policy.consecutiveFailures.value)
+
+            driver.listeners.last().onOpen(driver.listeners.lastIndex)
+            assertEquals(0, policy.consecutiveFailures.value)
+
+            driver.listeners.last().onFailure(null, "offline-again")
+            assertEquals(1, policy.consecutiveFailures.value)
+            policy.stop()
+            assertEquals(0, policy.consecutiveFailures.value)
+        }
 }

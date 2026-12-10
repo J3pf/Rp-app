@@ -27,6 +27,8 @@ class ReconnectingSocketPolicy<Request, Socket>(
 ) {
     private val mutableState = MutableStateFlow<ConnState>(ConnState.Disconnected)
     val state: StateFlow<ConnState> = mutableState.asStateFlow()
+    private val mutableConsecutiveFailures = MutableStateFlow(0)
+    val consecutiveFailures: StateFlow<Int> = mutableConsecutiveFailures.asStateFlow()
     private var socket: Socket? = null
     private var running = false
     private var attempt = 0
@@ -40,6 +42,7 @@ class ReconnectingSocketPolicy<Request, Socket>(
             if (running) return@withLock
             running = true
             attempt = 0
+            mutableConsecutiveFailures.value = 0
             connectLoop(immediate = true)
             onStart()
         }
@@ -57,6 +60,7 @@ class ReconnectingSocketPolicy<Request, Socket>(
                 driver.close(ws, 1000, "bye")
                 onSocketClosed(1000)
             }
+            mutableConsecutiveFailures.value = 0
             mutableState.value = ConnState.Disconnected
         }
 
@@ -121,6 +125,7 @@ class ReconnectingSocketPolicy<Request, Socket>(
     private fun scheduleReconnect() {
         if (!running) return
         attempt++
+        mutableConsecutiveFailures.value += 1
         connectLoop(immediate = false)
     }
 
@@ -140,6 +145,7 @@ class ReconnectingSocketPolicy<Request, Socket>(
                     return@withLock
                 }
                 attempt = 0
+                mutableConsecutiveFailures.value = 0
                 mutableState.value = ConnState.Connected
                 onSocketOpen(socket)
             }

@@ -4,6 +4,9 @@ import dev.j3pf.rp.client.ws.RelayLock
 import dev.j3pf.rp.data.ports.SecureCrypto
 import dev.j3pf.rp.data.secure.SecretKeyValueBacking
 import dev.j3pf.rp.protocol.TextOrSealed
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlin.concurrent.Volatile
 
 /**
@@ -51,6 +54,11 @@ object E2eContentHub {
 
     private var announced = false
 
+    private val mutableUnsealFailures = MutableStateFlow(0)
+
+    /** Reactive mirror of [unsealFailures], updated on resolve, install, and reset. */
+    val unsealFailuresFlow: StateFlow<Int> = mutableUnsealFailures.asStateFlow()
+
     fun current(): E2eContent? = lock.withLock { codec }
 
     /** Campos sellados que no se pudieron abrir desde el último `install`/`reset`. */
@@ -62,6 +70,7 @@ object E2eContentHub {
         lock.withLock {
             codec = content
             announced = false
+            mutableUnsealFailures.value = content?.unsealFailures ?: 0
         }
     }
 
@@ -95,6 +104,7 @@ object E2eContentHub {
         lock.withLock {
             codec = installed
             announced = false
+            mutableUnsealFailures.value = 0
         }
         return installed
     }
@@ -163,13 +173,16 @@ object E2eContentHub {
     ): kotlinx.serialization.json.JsonObject {
         val active = current() ?: return body
         observe(type, body)
-        return active.unsealEnvelope(type, body, id)
+        val result = active.unsealEnvelope(type, body, id)
+        mutableUnsealFailures.value = active.unsealFailures
+        return result
     }
 
     fun reset() {
         lock.withLock {
             codec = null
             announced = false
+            mutableUnsealFailures.value = 0
         }
     }
 }

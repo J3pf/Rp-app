@@ -103,6 +103,7 @@ class RelayConnection
             )
 
         val state: StateFlow<ConnState> get() = socket.state
+        val consecutiveFailures: StateFlow<Int> get() = socket.consecutiveFailures
         val messages: SharedFlow<Envelope> get() = core.messages
         val isConnected: Boolean get() = socket.isConnected
 

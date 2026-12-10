@@ -583,4 +583,36 @@ class DirectPushServiceRoutingTest {
                 dev.j3pf.rp.protocol.ContentCodec.unseal = previousUnseal
             }
         }
+
+    @Test
+    fun `service notification text surfaces expired quick tunnel hint instead of generic reconnecting`() {
+        val (expiredTitle, expiredSubtitle) =
+            DirectPushService.resolveServiceNotificationText(
+                pcs = 1,
+                connected = false,
+                sleeping = false,
+                expiredQuickTunnel = true,
+            )
+        assertEquals("Túnel vencido — escanea el nuevo QR de /rp serve", expiredTitle)
+        assertTrue(expiredSubtitle.contains("Ajustes"))
+
+        val (reconnectingTitle, reconnectingSubtitle) =
+            DirectPushService.resolveServiceNotificationText(
+                pcs = 1,
+                connected = false,
+                sleeping = false,
+                expiredQuickTunnel = false,
+            )
+        assertEquals("RP reconectando…", reconnectingTitle)
+        assertEquals("Reintentando conexión en segundo plano", reconnectingSubtitle)
+
+        val (connectedTitle, _) =
+            DirectPushService.resolveServiceNotificationText(
+                pcs = 1,
+                connected = true,
+                sleeping = false,
+                expiredQuickTunnel = true,
+            )
+        assertEquals("RP conectado · 1 PC", connectedTitle)
+    }
 }

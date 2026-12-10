@@ -63,5 +63,5 @@ fun testClient(): OkHttpClient =
     OkHttpClient
         .Builder()
         .connectTimeout(3, TimeUnit.SECONDS)
-        .readTimeout(0, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
         .build()

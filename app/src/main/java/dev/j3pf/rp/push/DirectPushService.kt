@@ -19,6 +19,7 @@ import dev.j3pf.rp.BuildConfig
 import dev.j3pf.rp.MainActivity
 import dev.j3pf.rp.R
 import dev.j3pf.rp.data.net.ConnState
+import dev.j3pf.rp.data.net.DirectTunnelHint
 import dev.j3pf.rp.data.net.MessageBus
 import dev.j3pf.rp.data.net.ReconnectingSocket
 import dev.j3pf.rp.data.ports.AppLifecycleMonitor
@@ -114,6 +115,7 @@ class DirectPushService : LifecycleService() {
                         totalAgents = st.totalAgents,
                         waitingCount = st.waitingCount,
                         projectNames = st.projectNames,
+                        expiredQuickTunnel = st.expiredQuickTunnel,
                     )
                 } else {
                     buildNotification(0, true, false)
@@ -310,28 +312,44 @@ class DirectPushService : LifecycleService() {
                 hasAlt && (constrained || standby)
             }.distinctUntilChanged()
 
+        val expiredQuickTunnel =
+            combine(secrets.session, socket.consecutiveFailures) { session, failures ->
+                DirectTunnelHint.isLikelyExpiredQuickTunnel(
+                    relayUrl = session?.relayUrl,
+                    isDirect = session?.isDirect == true,
+                    consecutiveFailures = failures,
+                )
+            }.distinctUntilChanged()
+
         val connAndPower =
             combine(
                 socket.state,
                 lifecycleMonitor.isForeground,
                 machines.machinesState,
                 powerSleepEligible,
-            ) { st, fg, ms, canSleep ->
+                expiredQuickTunnel,
+            ) { st, fg, ms, canSleep, tunnelExpired ->
                 val connected = (st == ConnState.Connected) || fg
                 val sleeping = !fg && !connected && canSleep
-                Triple(connected, ms.size, sleeping)
+                ConnTrayState(
+                    connected = connected,
+                    pcs = ms.size,
+                    sleeping = sleeping,
+                    expiredQuickTunnel = !connected && !sleeping && tunnelExpired,
+                )
             }.distinctUntilChanged()
 
         lifecycleScope.launch {
-            combine(connAndPower, agentStats) { (connected, pcs, sleeping), stats ->
+            combine(connAndPower, agentStats) { conn, stats ->
                 ServiceTrayState(
-                    pcs = pcs,
-                    connected = connected,
-                    sleeping = sleeping,
+                    pcs = conn.pcs,
+                    connected = conn.connected,
+                    sleeping = conn.sleeping,
                     workingCount = stats.workingCount,
                     totalAgents = stats.totalAgents,
                     waitingCount = stats.waitingCount,
                     projectNames = stats.projectNames,
+                    expiredQuickTunnel = conn.expiredQuickTunnel,
                 )
             }.distinctUntilChanged()
                 .collect { st ->
@@ -346,6 +364,7 @@ class DirectPushService : LifecycleService() {
                                 totalAgents = st.totalAgents,
                                 waitingCount = st.waitingCount,
                                 projectNames = st.projectNames,
+                                expiredQuickTunnel = st.expiredQuickTunnel,
                             )
                         runCatching { notify(n) }
                     }
@@ -490,6 +509,13 @@ class DirectPushService : LifecycleService() {
         val projectNames: List<String>,
     )
 
+    private data class ConnTrayState(
+        val connected: Boolean,
+        val pcs: Int,
+        val sleeping: Boolean,
+        val expiredQuickTunnel: Boolean,
+    )
+
     private data class ServiceTrayState(
         val pcs: Int,
         val connected: Boolean,
@@ -498,6 +524,7 @@ class DirectPushService : LifecycleService() {
         val totalAgents: Int,
         val waitingCount: Int,
         val projectNames: List<String>,
+        val expiredQuickTunnel: Boolean = false,
     )
 
     private fun buildNotification(
@@ -508,6 +535,7 @@ class DirectPushService : LifecycleService() {
         totalAgents: Int = 0,
         waitingCount: Int = 0,
         projectNames: List<String> = emptyList(),
+        expiredQuickTunnel: Boolean = false,
     ): Notification {
         val open =
             PendingIntent.getActivity(
@@ -516,34 +544,18 @@ class DirectPushService : LifecycleService() {
                 Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-        val title =
-            when {
-                sleeping -> "RP en reposo · ahorro de batería"
-                !connected -> "RP reconectando…"
-                workingCount > 0 ->
-                    "RP activo · $workingCount ${if (workingCount == 1) "agente trabajando" else "agentes trabajando"}"
-                totalAgents > 0 ->
-                    "RP conectado · $totalAgents ${if (totalAgents == 1) "agente en línea" else "agentes en línea"}"
-                pcs == 1 -> "RP conectado · 1 PC"
-                pcs > 1 -> "RP conectado · $pcs PCs"
-                else -> getString(R.string.service_title)
-            }
-        val subtitle =
-            when {
-                sleeping -> "Se reactivará al encender la pantalla o recibir actividad"
-                !connected -> "Reintentando conexión en segundo plano"
-                workingCount > 0 -> {
-                    val projects = projectNames.joinToString(", ").ifEmpty { "$totalAgents en línea" }
-                    val waitSuffix = if (waitingCount > 0) " · $waitingCount esperando respuesta" else ""
-                    "En curso: $projects$waitSuffix"
-                }
-                totalAgents > 0 -> {
-                    val projects = projectNames.joinToString(", ")
-                    val pcSuffix = if (pcs > 0) " · $pcs ${if (pcs == 1) "PC" else "PCs"}" else ""
-                    if (projects.isNotEmpty()) "Proyectos: $projects$pcSuffix" else "Listo para recibir avisos$pcSuffix"
-                }
-                else -> "Canal directo activo para notificaciones en tiempo real"
-            }
+        val (title, subtitle) =
+            resolveServiceNotificationText(
+                pcs = pcs,
+                connected = connected,
+                sleeping = sleeping,
+                workingCount = workingCount,
+                totalAgents = totalAgents,
+                waitingCount = waitingCount,
+                projectNames = projectNames,
+                expiredQuickTunnel = expiredQuickTunnel,
+                defaultTitle = getString(R.string.service_title),
+            )
         return NotificationCompat
             .Builder(this, NotificationChannels.SERVICE_CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_rp)
@@ -568,6 +580,51 @@ class DirectPushService : LifecycleService() {
 
         internal fun encodeAppState(screenOn: Boolean): String =
             Envelope.of(MsgType.APP_STATE, AppState(screenOn = screenOn)).encode()
+
+        internal fun resolveServiceNotificationText(
+            pcs: Int,
+            connected: Boolean,
+            sleeping: Boolean,
+            workingCount: Int = 0,
+            totalAgents: Int = 0,
+            waitingCount: Int = 0,
+            projectNames: List<String> = emptyList(),
+            expiredQuickTunnel: Boolean = false,
+            defaultTitle: String = "RemotePi conectado",
+        ): Pair<String, String> {
+            val title =
+                when {
+                    sleeping -> "RP en reposo · ahorro de batería"
+                    !connected && expiredQuickTunnel -> "Túnel vencido — escanea el nuevo QR de /rp serve"
+                    !connected -> "RP reconectando…"
+                    workingCount > 0 ->
+                        "RP activo · $workingCount ${if (workingCount == 1) "agente trabajando" else "agentes trabajando"}"
+                    totalAgents > 0 ->
+                        "RP conectado · $totalAgents ${if (totalAgents == 1) "agente en línea" else "agentes en línea"}"
+                    pcs == 1 -> "RP conectado · 1 PC"
+                    pcs > 1 -> "RP conectado · $pcs PCs"
+                    else -> defaultTitle
+                }
+            val subtitle =
+                when {
+                    sleeping -> "Se reactivará al encender la pantalla o recibir actividad"
+                    !connected && expiredQuickTunnel ->
+                        "La URL temporal de Cloudflare cambió. Abre Ajustes para actualizar la URL."
+                    !connected -> "Reintentando conexión en segundo plano"
+                    workingCount > 0 -> {
+                        val projects = projectNames.joinToString(", ").ifEmpty { "$totalAgents en línea" }
+                        val waitSuffix = if (waitingCount > 0) " · $waitingCount esperando respuesta" else ""
+                        "En curso: $projects$waitSuffix"
+                    }
+                    totalAgents > 0 -> {
+                        val projects = projectNames.joinToString(", ")
+                        val pcSuffix = if (pcs > 0) " · $pcs ${if (pcs == 1) "PC" else "PCs"}" else ""
+                        if (projects.isNotEmpty()) "Proyectos: $projects$pcSuffix" else "Listo para recibir avisos$pcSuffix"
+                    }
+                    else -> "Canal directo activo para notificaciones en tiempo real"
+                }
+            return title to subtitle
+        }
 
         internal fun resolveHasAlternatePushChannel(
             flavor: String,
