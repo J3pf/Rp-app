@@ -21,6 +21,7 @@ class SessionPolicy(
     private val putPush: suspend (String?, Boolean, String?, String?, String?) -> ApiResult<OkResponse>,
     private val revokeDevice: suspend (String) -> ApiResult<OkResponse>,
     private val platform: SessionPlatform,
+    private val pairDeviceWithPubkey: (suspend (String, String, String, String?, String?) -> ApiResult<PairDeviceResponse>)? = null,
 ) {
     /**
      * Empareja el dispositivo. Con `endpointKind = direct` la huella del QR es obligatoria: sin ella no
@@ -52,8 +53,13 @@ class SessionPolicy(
         }
 
         val fcm = platform.currentToken()
+        val pubkey = platform.devicePubkey()
         val paired =
-            when (val res = pairDevice(url, code, platform.deviceName(), fcm)) {
+            when (
+                val res =
+                    pairDeviceWithPubkey?.invoke(url, code, platform.deviceName(), fcm, pubkey)
+                        ?: pairDevice(url, code, platform.deviceName(), fcm)
+            ) {
                 is ApiResult.Ok -> res.value
                 is ApiResult.Http -> return PairResult.Failure(
                     when (res.code) {
@@ -82,6 +88,7 @@ class SessionPolicy(
                 fingerprint = pinned,
             ),
         )
+        platform.onSessionPaired()
         val direct = platform.directPush()
         updatePush(fcm, direct)
         if (direct) platform.startDirectPush()
@@ -169,6 +176,7 @@ class SessionPolicy(
         platform.stopDirectPush()
         platform.clearLocalSession()
         platform.clearCredentialsAndSettings()
+        platform.onSessionCleared()
     }
 }
 

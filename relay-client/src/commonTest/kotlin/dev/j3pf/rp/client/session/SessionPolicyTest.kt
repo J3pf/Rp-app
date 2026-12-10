@@ -516,6 +516,87 @@ class SessionPolicyTest {
     }
 
     @Test
+    fun pairForwardsDevicePubkeyAndInvokesLifecycleHooksOnPairAndLogout() =
+        runTest {
+            val capturedPubkeys = mutableListOf<String?>()
+            var pairedHookCount = 0
+            var clearedHookCount = 0
+            var storedSession: Session? = null
+            val platform =
+                object : SessionPlatform {
+                    override fun currentSession(): Session? = storedSession
+
+                    override fun newRelayId(): String = "r-new"
+
+                    override fun saveSession(session: Session) {
+                        storedSession = session
+                    }
+
+                    override suspend fun clearLocalSession() {}
+
+                    override suspend fun clearCredentialsAndSettings() {
+                        storedSession = null
+                    }
+
+                    override suspend fun currentToken(): String? = null
+
+                    override fun deviceName(): String = "Pixel"
+
+                    override fun devicePubkey(): String = "SPKI-DEVICE-PUBKEY"
+
+                    override fun onSessionPaired() {
+                        pairedHookCount++
+                    }
+
+                    override fun onSessionCleared() {
+                        clearedHookCount++
+                    }
+
+                    override suspend fun directPush(): Boolean = false
+
+                    override suspend fun setDirectPush(direct: Boolean) {}
+
+                    override fun startDirectPush() {}
+
+                    override fun stopDirectPush() {}
+
+                    override fun startConnection() {}
+                }
+
+            var pairReply: ApiResult<PairDeviceResponse> = ApiResult.Http(400, "bad")
+            val policy =
+                SessionPolicy(
+                    normalizeUrl = { it.trim().trimEnd('/') },
+                    healthz = { ApiResult.Ok(HealthResponse(ok = true)) },
+                    pairDevice = { _, _, _, _ -> error("must use pairDeviceWithPubkey") },
+                    pairDeviceWithPubkey = { _, _, _, _, pubkey ->
+                        capturedPubkeys += pubkey
+                        pairReply
+                    },
+                    putPush = { _, _, _, _, _ -> ApiResult.Ok(OkResponse()) },
+                    revokeDevice = { ApiResult.Ok(OkResponse()) },
+                    platform = platform,
+                )
+
+            // Failed pair must not fire onSessionPaired.
+            assertTrue(policy.pair("https://direct.example", "ABCDEF", Session.ENDPOINT_DIRECT, "qLNV4haRjb3tLsm-JOmlOP") is PairResult.Failure)
+            assertEquals(listOf<String?>("SPKI-DEVICE-PUBKEY"), capturedPubkeys)
+            assertEquals(0, pairedHookCount)
+
+            // Successful pair forwards pubkey and fires onSessionPaired.
+            pairReply = ApiResult.Ok(PairDeviceResponse("dev-1", "tok-1", "push-1"))
+            assertEquals(PairResult.Success, policy.pair("https://direct.example", "ABCDEF", Session.ENDPOINT_DIRECT, "qLNV4haRjb3tLsm-JOmlOP"))
+            assertEquals(listOf<String?>("SPKI-DEVICE-PUBKEY", "SPKI-DEVICE-PUBKEY"), capturedPubkeys)
+            assertEquals(1, pairedHookCount)
+            assertEquals(0, clearedHookCount)
+
+            // Logout fires onSessionCleared after clearing credentials.
+            policy.logout()
+            assertEquals(1, clearedHookCount)
+            assertNull(storedSession)
+        }
+
+    @Test
     fun sessionWsBaseRetainsExistingConversionBehavior() {
         val s = Fixture().old
         assertEquals("wss://relay/path", s.copy(relayUrl = "https://relay/path///").wsBase)

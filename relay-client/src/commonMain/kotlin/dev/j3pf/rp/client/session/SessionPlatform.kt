@@ -37,6 +37,15 @@ interface SessionPlatform {
 
     fun deviceName(): String
 
+    /** Device P-256 public key (SPKI base64url) to register during pairing, or null if unavailable. */
+    fun devicePubkey(): String? = null
+
+    /** Called after a new session is persisted so in-memory E2E state resets/reinstalls cleanly. */
+    fun onSessionPaired() {}
+
+    /** Called during logout after credentials are cleared so in-memory E2E state is reset. */
+    fun onSessionCleared() {}
+
     suspend fun directPush(): Boolean
 
     suspend fun setDirectPush(direct: Boolean)

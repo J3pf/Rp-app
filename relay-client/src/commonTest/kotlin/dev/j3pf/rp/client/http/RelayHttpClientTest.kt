@@ -105,6 +105,23 @@ class RelayHttpClientTest {
         }
 
     @Test
+    fun pairDeviceIncludesPubkeyInJsonBodyWhenProvided() =
+        runTest {
+            reply = RelayHttpResponse(200, """{"deviceId":"D","deviceToken":"T","pushKey":"K"}""")
+            val pubkey = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEdSiuop9zlQ75KkgLJGa9BxJg-1cQZNWzDgGBS-cgW5qOkAXT6SYq0aQliM9YN-NobvqUEkzQE_Kfj0fKWxRMxw"
+            assertIs<ApiResult.Ok<PairDeviceResponse>>(
+                client.pairDevice("https://new", "CODE", "Phone", "fcm-1", pubkey),
+            )
+            val request = requests.single()
+            assertEquals("POST", request.method)
+            assertEquals("https://new/v1/pair/device", request.url)
+            assertEquals(
+                """{"code":"CODE","name":"Phone","fcmToken":"fcm-1","pubkey":"$pubkey"}""",
+                request.body,
+            )
+        }
+
+    @Test
     fun endpointMethodsBodiesAndTimeoutsRemainUnchanged() =
         runTest {
             client.putPush("fcm", false)

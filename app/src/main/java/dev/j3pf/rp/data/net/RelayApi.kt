@@ -77,7 +77,8 @@ class RelayApi
             code: String,
             name: String,
             fcmToken: String?,
-        ): ApiResult<PairDeviceResponse> = shared.pairDevice(baseUrl, code, name, fcmToken)
+            pubkey: String? = null,
+        ): ApiResult<PairDeviceResponse> = shared.pairDevice(baseUrl, code, name, fcmToken, pubkey)
 
         suspend fun putPush(
             fcmToken: String?,

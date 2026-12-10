@@ -8,6 +8,7 @@ import dev.j3pf.rp.client.chat.ChatSession
 import dev.j3pf.rp.client.chat.ChatSessionRegistry
 import dev.j3pf.rp.client.chat.ChatSocketConnection
 import dev.j3pf.rp.client.chat.OutboxItem
+import dev.j3pf.rp.client.chat.TextSealResult
 import dev.j3pf.rp.client.http.RelayCredentials
 import dev.j3pf.rp.client.http.RelayHttpClient
 import dev.j3pf.rp.client.http.RelayHttpRequest
@@ -24,6 +25,9 @@ import dev.j3pf.rp.client.ws.RelaySocketListener
 import dev.j3pf.rp.client.ws.RelayWsClient
 import dev.j3pf.rp.data.crypto.DeviceKeyStore
 import dev.j3pf.rp.data.crypto.E2eContentHub
+import dev.j3pf.rp.data.crypto.SealResult
+import dev.j3pf.rp.data.crypto.loadOrCreateDeviceIdentity
+import dev.j3pf.rp.data.crypto.userMessage
 import dev.j3pf.rp.data.net.AnswerOutcome
 import dev.j3pf.rp.data.net.ApiResult
 import dev.j3pf.rp.data.net.ConnState
@@ -111,7 +115,6 @@ import dev.j3pf.rp.protocol.PromptCategory
 import dev.j3pf.rp.protocol.PromptResolved
 import dev.j3pf.rp.protocol.QuietHours
 import dev.j3pf.rp.protocol.ResolvedBy
-import dev.j3pf.rp.protocol.TextOrSealed
 import dev.j3pf.rp.protocol.Ulid
 import dev.j3pf.rp.protocol.UserMessage
 import dev.j3pf.rp.protocol.normalized
@@ -516,9 +519,23 @@ class SharedAppController(
             isWsConnected = isSocketConnected,
             requestWs = { wsClient.request(it) },
             httpSendMessage = { httpClient.sendMessage(it) },
-            sealText = { agentId, text, clientMsgId ->
-                E2eContentHub.current()?.sealForAgent(agentId, text, "user.message", clientMsgId)
-                    ?: TextOrSealed.Clear(text)
+            sealTextResult = { agentId, text, clientMsgId ->
+                val session = secrets.current()
+                val requiresEncryption = session != null && (session.isDirect || !session.fingerprint.isNullOrBlank())
+                when (
+                    val res =
+                        E2eContentHub.sealForAgentChecked(
+                            agentId = agentId,
+                            plain = text,
+                            type = MsgType.USER_MESSAGE,
+                            id = clientMsgId,
+                            requiresEncryption = requiresEncryption,
+                        )
+                ) {
+                    is SealResult.Sealed -> TextSealResult.Ok(res.value)
+                    is SealResult.Clear -> TextSealResult.Ok(res.value)
+                    is SealResult.Refused -> TextSealResult.Refused(res.reason.userMessage())
+                }
             },
             newId = ::newId,
             now = ::currentTimeMillis,
@@ -560,6 +577,7 @@ class SharedAppController(
             normalizeUrl = ::normalizeRelayUrl,
             healthz = { httpClient.healthz(it) },
             pairDevice = { url, code, name, fcm -> httpClient.pairDevice(url, code, name, fcm) },
+            pairDeviceWithPubkey = { url, code, name, fcm, pubkey -> httpClient.pairDevice(url, code, name, fcm, pubkey) },
             putPush = { fcm, direct, platform, apns, env -> httpClient.putPush(fcm, direct, platform, apns, env) },
             revokeDevice = { httpClient.revokeDevice(it) },
             platform =
@@ -602,6 +620,18 @@ class SharedAppController(
                     override fun pushPlatform(): SessionPushPlatform = pushPlatform
 
                     override fun deviceName(): String = deviceNameProvider()
+
+                    override fun devicePubkey(): String? =
+                        (secrets as? DeviceKeyStore)?.let { loadOrCreateDeviceIdentity(it)?.pubkeyBase64Url }
+
+                    override fun onSessionPaired() {
+                        E2eContentHub.reset()
+                        (secrets as? DeviceKeyStore)?.let { E2eContentHub.install(it) { secrets.current()?.fingerprint } }
+                    }
+
+                    override fun onSessionCleared() {
+                        E2eContentHub.reset()
+                    }
 
                     override suspend fun directPush(): Boolean = _settings.value.directPush
 

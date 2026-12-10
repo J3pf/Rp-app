@@ -738,4 +738,84 @@ class ChatRepositoryTest {
 
             session.stop()
         }
+
+    @Test
+    fun `direct mode session fails closed on missing key or pin mismatch without enqueueing outbox or sending plaintext`() =
+        runBlocking {
+            val appCtx = ApplicationProvider.getApplicationContext<Application>()
+            val baseUrl = server.url("/").toString()
+            val pinnedFingerprint = "qLNV4haRjb3tLsm-JOmlOP"
+            val directSecrets =
+                FakeSecretStore(
+                    appCtx,
+                    testSession(baseUrl).copy(
+                        endpointKind = dev.j3pf.rp.data.secure.Session.ENDPOINT_DIRECT,
+                        fingerprint = pinnedFingerprint,
+                    ),
+                )
+            val directApi = RelayApi(testClient(), directSecrets)
+            val directSettings = SettingsRepository(appCtx)
+            val directFactory =
+                dev.j3pf.rp.push.NotificationFactory(
+                    appCtx,
+                    dev.j3pf.rp.push.NotificationChannels(appCtx),
+                    directSettings,
+                    dev.j3pf.rp.push.NotificationDeduper(db.dedup()),
+                )
+            val directPrompts =
+                PromptsRepository(
+                    appCtx,
+                    db.prompts(),
+                    directSecrets,
+                    bus,
+                    connection,
+                    directApi,
+                    directFactory,
+                    repoScope,
+                )
+            val directRepo =
+                ChatRepository(
+                    appCtx,
+                    db.chat(),
+                    db.outbox(),
+                    connection,
+                    bus,
+                    directSecrets,
+                    directPrompts,
+                    directApi,
+                    repoScope,
+                    db.agents(),
+                )
+            try {
+                // Case 1: Hub installed with pinned fingerprint, no machine key learned yet -> refuse
+                dev.j3pf.rp.data.crypto.E2eContentHub.install(directSecrets) { directSecrets.current()?.fingerprint }
+                val chatSession = directRepo.open("m:secret-agent")
+                val missingKeyResult = chatSession.send("never send in clear")
+                assertTrue(missingKeyResult is SendResult.Failed, "Missing key on pinned session must fail closed")
+                assertTrue(db.outbox().all("r1").isEmpty(), "Refused send must not write plaintext to outbox")
+                assertEquals(0, server.requestCount, "Refused send must not issue HTTP fallback requests")
+                assertEquals(0, receivedClientMsgIds.size, "Refused send must not send over WS")
+
+                // Case 2: Pin mismatch (MITM key swap) -> refuse
+                val wrongPubkey =
+                    "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEdSiuop9zlQ75KkgLJGa9BxJg-1cQZNWzDgGBS-cgW5qOkAXT6SYq0aQliM9YN-NobvqUEkzQE_Kfj0fKWxRMxw"
+                dev.j3pf.rp.data.crypto.E2eContentHub.observe(
+                    MsgType.AGENTS_UPDATE,
+                    dev.j3pf.rp.protocol.RpJson.parseToJsonElement(
+                        """{"upsert":[{"agentId":"m:secret-agent","machineId":"m","pubkey":"$wrongPubkey"}]}""",
+                    ) as kotlinx.serialization.json.JsonObject,
+                )
+                val mismatchResult = chatSession.send("still never send in clear")
+                assertTrue(mismatchResult is SendResult.Failed, "Pin mismatch must fail closed")
+                assertTrue(
+                    (mismatchResult as SendResult.Failed).reason.contains("huella"),
+                    "Failure reason should explain fingerprint mismatch: ${mismatchResult.reason}",
+                )
+                assertTrue(db.outbox().all("r1").isEmpty(), "Pin mismatch must not write plaintext to outbox")
+                assertEquals(0, server.requestCount, "Pin mismatch must not send HTTP requests")
+                chatSession.stop()
+            } finally {
+                dev.j3pf.rp.data.crypto.E2eContentHub.reset()
+            }
+        }
 }

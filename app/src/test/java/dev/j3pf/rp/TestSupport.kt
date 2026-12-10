@@ -13,11 +13,31 @@ class FakeSecretStore(
     context: Context,
     initialSession: Session?,
 ) : SecretStore(context) {
+    private val deviceKeys = mutableMapOf<String, String>()
+
     init {
         sessionState.value = initialSession
     }
 
     override fun current(): Session? = sessionState.value
+
+    override fun save(session: Session) {
+        sessionState.value = session
+    }
+
+    override fun clear() {
+        deviceKeys.clear()
+        super.clear()
+    }
+
+    override fun readDeviceKey(tag: String): String? = deviceKeys[tag]
+
+    override fun writeDeviceKey(
+        tag: String,
+        value: String,
+    ) {
+        deviceKeys[tag] = value
+    }
 
     fun set(s: Session?) {
         sessionState.value = s

@@ -8,6 +8,8 @@ import dev.j3pf.rp.BuildConfig
 import dev.j3pf.rp.client.session.PushRegistrationResult
 import dev.j3pf.rp.client.session.SessionPlatform
 import dev.j3pf.rp.client.session.SessionPolicy
+import dev.j3pf.rp.data.crypto.E2eContentHub
+import dev.j3pf.rp.data.crypto.loadOrCreateDeviceIdentity
 import dev.j3pf.rp.data.db.DedupDao
 import dev.j3pf.rp.data.net.RelayApi
 import dev.j3pf.rp.data.net.RelayConnection
@@ -47,7 +49,8 @@ class SessionRepository
             SessionPolicy(
                 normalizeUrl = ::normalizeUrl,
                 healthz = api::healthz,
-                pairDevice = api::pairDevice,
+                pairDevice = { url, code, name, fcm -> api.pairDevice(url, code, name, fcm) },
+                pairDeviceWithPubkey = api::pairDevice,
                 putPush = api::putPush,
                 revokeDevice = api::revokeDevice,
                 platform =
@@ -73,6 +76,17 @@ class SessionRepository
                         override suspend fun currentToken(): String? = tokens.currentToken()
 
                         override fun deviceName(): String = Build.MODEL ?: "Android"
+
+                        override fun devicePubkey(): String? = loadOrCreateDeviceIdentity(secrets)?.pubkeyBase64Url
+
+                        override fun onSessionPaired() {
+                            E2eContentHub.reset()
+                            E2eContentHub.install(secrets) { secrets.current()?.fingerprint }
+                        }
+
+                        override fun onSessionCleared() {
+                            E2eContentHub.reset()
+                        }
 
                         override suspend fun directPush(): Boolean = settings.current().directPush
 

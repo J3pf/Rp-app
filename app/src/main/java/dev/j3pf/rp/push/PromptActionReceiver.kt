@@ -13,6 +13,7 @@ import dev.j3pf.rp.data.net.AnswerOutcome
 import dev.j3pf.rp.data.net.ApiResult
 import dev.j3pf.rp.data.net.RelayApi
 import dev.j3pf.rp.data.crypto.E2eContentHub
+import dev.j3pf.rp.data.crypto.SealResult
 import dev.j3pf.rp.data.repo.ChatRepository
 import dev.j3pf.rp.data.repo.PromptsRepository
 import dev.j3pf.rp.data.secure.SecretStore
@@ -20,11 +21,11 @@ import dev.j3pf.rp.di.AppScope
 import dev.j3pf.rp.domain.model.toModel
 import dev.j3pf.rp.protocol.Answer
 import dev.j3pf.rp.protocol.Danger
+import dev.j3pf.rp.protocol.MsgType
 import dev.j3pf.rp.protocol.PromptCategory
 import dev.j3pf.rp.protocol.ResolvedBy
 import dev.j3pf.rp.protocol.RpJson
 import dev.j3pf.rp.protocol.Ulid
-import dev.j3pf.rp.protocol.TextOrSealed
 import dev.j3pf.rp.protocol.UserMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -189,13 +190,32 @@ class PromptActionHandler
                     ?.trim()
             if (text.isNullOrEmpty()) return
             val s = secrets.current() ?: return
-            // El push llega del mismo extremo: si el par tiene claves, la respuesta también sale sellada.
+            // Fail closed on pinned or enc1 peers: never downgrade to plaintext or enqueue unsealed text.
             val clientMsgId = Ulid.new()
+            val requiresEncryption = s.isDirect || !s.fingerprint.isNullOrBlank()
+            val sealedText =
+                when (
+                    val res =
+                        E2eContentHub.sealForAgentChecked(
+                            agentId = agentId,
+                            plain = text,
+                            type = MsgType.USER_MESSAGE,
+                            id = clientMsgId,
+                            requiresEncryption = requiresEncryption,
+                        )
+                ) {
+                    is SealResult.Sealed -> res.value
+                    is SealResult.Clear -> res.value
+                    is SealResult.Refused -> {
+                        Log.w("PromptActionHandler", "Refusing plaintext reply to agent=$agentId: ${res.reason}")
+                        return
+                    }
+                }
             val msg =
                 UserMessage(
                     agentId = agentId,
                     clientMsgId = clientMsgId,
-                    text = E2eContentHub.current()?.sealForAgent(agentId, text, "user.message", clientMsgId) ?: TextOrSealed.Clear(text),
+                    text = sealedText,
                     deviceId = s.deviceId,
                 )
             outboxDao.put(

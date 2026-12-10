@@ -11,13 +11,18 @@ import androidx.work.Worker
 import androidx.work.WorkerParameters
 import androidx.work.testing.WorkManagerTestInitHelper
 import dev.j3pf.rp.FakeSecretStore
+import dev.j3pf.rp.data.crypto.E2eContentHub
+import dev.j3pf.rp.data.crypto.loadOrCreateDeviceIdentity
 import dev.j3pf.rp.data.db.MachineEntity
 import dev.j3pf.rp.data.db.RpDatabase
 import dev.j3pf.rp.data.net.ConnState
 import dev.j3pf.rp.data.net.MessageBus
 import dev.j3pf.rp.data.net.RelayApi
 import dev.j3pf.rp.data.net.RelayConnection
+import dev.j3pf.rp.data.secure.Session
 import dev.j3pf.rp.inMemoryDb
+import dev.j3pf.rp.protocol.MsgType
+import dev.j3pf.rp.protocol.RpJson
 import dev.j3pf.rp.push.NotificationChannels
 import dev.j3pf.rp.push.NotificationDeduper
 import dev.j3pf.rp.push.NotificationFactory
@@ -145,6 +150,7 @@ class SessionRepositoryLifecycleTest {
         server.shutdown()
         settingsFile.delete()
         WorkManagerTestInitHelper.closeWorkDatabase()
+        E2eContentHub.reset()
     }
 
     private fun response(
@@ -313,5 +319,54 @@ class SessionRepositoryLifecycleTest {
             val request = server.takeRequest(5, TimeUnit.SECONDS)!!
             assertEquals("""{"fcmToken":"fcm-test","direct":false}""", request.body.readUtf8())
             println("T3_NATIVE applyPush:direct=false;tokenReads=1;503-ignored")
+        }
+
+    @Test
+    fun pairSendsDevicePubkeyAndLogoutAndRepairResetAndReinstallE2eContentHub() =
+        runBlocking {
+            val machinePubkey =
+                "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEBpNgzSIKWvYRmsv643aOPjva7-nOoWjHenfLsHUrqpOas6QhTKYc9wcUCLmzxyvIP-cIEKyV5nSuPWiNLc-tMw"
+            E2eContentHub.install(secrets) { secrets.current()?.fingerprint }
+            val initialPubkey = loadOrCreateDeviceIdentity(secrets)!!.pubkeyBase64Url
+            E2eContentHub.observe(
+                MsgType.APP_WELCOME,
+                RpJson.parseToJsonElement(
+                    """{"machines":[{"machineId":"m-old","pubkey":"$machinePubkey"}],"agents":[{"agentId":"m-old:s","machineId":"m-old"}]}""",
+                ) as kotlinx.serialization.json.JsonObject,
+            )
+            assertEquals(listOf(E2eContentHub.CAP_ENC), E2eContentHub.advertisedCaps())
+
+            // Logout must reset E2eContentHub and wipe stored device identity.
+            server.enqueue(response(200, """{"ok":true}"""))
+            repository.logout()
+            assertEquals("/v1/devices/01DEVICE", server.takeRequest(5, TimeUnit.SECONDS)?.path)
+            assertNull(E2eContentHub.current(), "logout must clear E2eContentHub from RAM")
+            assertNull(E2eContentHub.advertisedCaps())
+
+            // Pairing after logout generates a fresh identity, sends its pubkey, and reinstalls E2eContentHub cleanly.
+            server.enqueue(response(200, """{"ok":true}""")) // /healthz
+            server.enqueue(
+                response(
+                    200,
+                    """{"deviceId":"dev-new","deviceToken":"tok-new","pushKey":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=","relayName":"Direct PC"}""",
+                ),
+            ) // /v1/pair/device
+            server.enqueue(response(200, """{"ok":true}""")) // /v1/devices/me/push
+
+            val fingerprint = "qLNV4haRjb3tLsm-JOmlOP"
+            assertEquals(
+                PairResult.Success,
+                repository.pair(server.url("/").toString(), "ABCDEF", Session.ENDPOINT_DIRECT, fingerprint),
+            )
+            assertEquals("/healthz", server.takeRequest(5, TimeUnit.SECONDS)?.path)
+            val pairReq = server.takeRequest(5, TimeUnit.SECONDS)!!
+            assertEquals("/v1/pair/device", pairReq.path)
+            val pairBody = RpJson.parseToJsonElement(pairReq.body.readUtf8()) as kotlinx.serialization.json.JsonObject
+            val sentPubkey = (pairBody["pubkey"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+            assertTrue(!sentPubkey.isNullOrBlank(), "POST /v1/pair/device must include non-null device pubkey")
+            assertTrue(sentPubkey != initialPubkey, "Post-logout pairing must generate and send a fresh device pubkey")
+            assertEquals(loadOrCreateDeviceIdentity(secrets)!!.pubkeyBase64Url, sentPubkey)
+            assertTrue(E2eContentHub.current() != null, "pair must reinstall E2eContentHub")
+            assertNull(E2eContentHub.advertisedCaps(), "reinstalled hub starts with clean peer directory")
         }
 }

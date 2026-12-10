@@ -1005,4 +1005,44 @@ class ChatDeliveryPolicyTest {
             assertFalse(platform.outbox.containsKey("poison-1"), "Poisoned item must be pruned after 8 attempts")
             assertEquals(8, bumpCalls)
         }
+
+    @Test
+    fun sendFailsClosedWhenSealTextResultRefusesWithoutWritingOutboxOrSending() =
+        runTest {
+            val platform = TestChatPlatform()
+            var wsCalls = 0
+            var httpCalls = 0
+            var state = ChatState()
+            val policy =
+                ChatDeliveryPolicy(
+                    scope = this,
+                    platform = platform,
+                    isWsConnected = { true },
+                    requestWs = {
+                        wsCalls++
+                        WsReply.NotConnected
+                    },
+                    httpSendMessage = {
+                        httpCalls++
+                        ApiResult.Ok(Unit)
+                    },
+                    newId = { "c-refused" },
+                    now = { 1_000L },
+                    sealTextResult = { _, _, _ -> TextSealResult.Refused("fingerprint mismatch") },
+                )
+
+            val result =
+                policy.send(
+                    agentId = "agent-1",
+                    getState = { state },
+                    updateState = { transform -> state = transform(state) },
+                    text = "top secret",
+                )
+
+            assertEquals(SendResult.Failed("fingerprint mismatch"), result)
+            assertTrue(platform.outbox.isEmpty(), "Refused send must never persist plaintext to outbox")
+            assertEquals(0, wsCalls, "Refused send must never transmit over WebSocket")
+            assertEquals(0, httpCalls, "Refused send must never transmit over HTTP")
+            assertTrue(state.items.isEmpty(), "Refused send must not insert an optimistic local message")
+        }
 }

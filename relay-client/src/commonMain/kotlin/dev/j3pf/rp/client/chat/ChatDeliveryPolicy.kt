@@ -24,6 +24,20 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 
+/**
+ * Outcome of outbound text sealing before message enqueueing/delivery.
+ * Returning [Refused] fails closed: no outbox record is persisted and no plaintext frame is sent.
+ */
+sealed interface TextSealResult {
+    data class Ok(
+        val value: TextOrSealed,
+    ) : TextSealResult
+
+    data class Refused(
+        val reason: String,
+    ) : TextSealResult
+}
+
 class ChatDeliveryPolicy(
     private val scope: CoroutineScope,
     private val platform: ChatPlatform,
@@ -33,13 +47,21 @@ class ChatDeliveryPolicy(
     private val newId: () -> String,
     private val now: () -> Long,
     /** Sella el texto según las claves disponibles del par (PROTOCOLO-V2 §4). */
-    private val sealText: (agentId: String, text: String, clientMsgId: String) -> TextOrSealed,
+    private val sealText: (agentId: String, text: String, clientMsgId: String) -> TextOrSealed = { _, text, _ ->
+        TextOrSealed.Clear(text)
+    },
     private val delayMs: suspend (Long) -> Unit = { delay(it) },
     private val bumpOutboxAttempt: (suspend (String) -> Int?)? = null,
     private val maxOutboxAttempts: Int = MAX_OUTBOX_ATTEMPTS,
+    /**
+     * Fail-closed sealing hook (PROTOCOLO-V2 §4). When provided, replaces [sealText] and can refuse
+     * sending before writing to the outbox or touching the network.
+     */
+    private val sealTextResult: ((agentId: String, text: String, clientMsgId: String) -> TextSealResult)? = null,
 ) {
     private val attemptLock = RelayLock()
     private val outboxAttempts = mutableMapOf<String, Int>()
+
     suspend fun send(
         agentId: String,
         getState: () -> ChatState,
@@ -53,11 +75,17 @@ class ChatDeliveryPolicy(
     ): SendResult {
         val s = platform.currentSession() ?: return SendResult.Failed("sin sesión")
         val cId = clientMsgId ?: newId()
+        val sealedText =
+            when (val res = sealTextResult?.invoke(agentId, text, cId)) {
+                null -> sealText(agentId, text, cId)
+                is TextSealResult.Ok -> res.value
+                is TextSealResult.Refused -> return SendResult.Failed(res.reason)
+            }
         val msg =
             UserMessage(
                 agentId = agentId,
                 clientMsgId = cId,
-                text = sealText(agentId, text, cId),
+                text = sealedText,
                 attachments = attachments,
                 delivery = delivery,
                 method = method,

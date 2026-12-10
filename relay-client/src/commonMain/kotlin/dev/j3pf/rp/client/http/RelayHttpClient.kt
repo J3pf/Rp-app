@@ -49,12 +49,13 @@ class RelayHttpClient(
         code: String,
         name: String,
         fcmToken: String?,
+        pubkey: String? = null,
     ): ApiResult<PairDeviceResponse> =
         call(
             RelayHttpRequest(
                 url(baseUrl, "/v1/pair/device"),
                 "POST",
-                encode(PairDeviceRequest.serializer(), PairDeviceRequest(code, name, fcmToken)),
+                encode(PairDeviceRequest.serializer(), PairDeviceRequest(code, name, fcmToken, pubkey)),
             ),
             PairDeviceResponse.serializer(),
         )

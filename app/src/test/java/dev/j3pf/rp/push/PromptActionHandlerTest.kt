@@ -335,4 +335,61 @@ class PromptActionHandlerTest {
             assertEquals(0, server.requestCount)
         }
     }
+
+    @Test
+    fun `responder agente en modo directo rechaza envio sin clave o con huella distinta sin encolar ni enviar`() {
+        runBlocking {
+            val db = inMemoryDb(ctx)
+            val pinnedFingerprint = "qLNV4haRjb3tLsm-JOmlOP"
+            val directSecrets =
+                FakeSecretStore(
+                    ctx,
+                    testSession(server.url("/").toString()).copy(
+                        endpointKind = dev.j3pf.rp.data.secure.Session.ENDPOINT_DIRECT,
+                        fingerprint = pinnedFingerprint,
+                    ),
+                )
+            val localHandler = PromptActionHandler(RelayApi(testClient(), directSecrets), factory, db.prompts(), db.outbox(), directSecrets)
+
+            fun replyIntent(text: String) =
+                Intent(PromptActionReceiver.ACTION_REPLY_AGENT).apply {
+                    putExtra(PromptActionReceiver.EXTRA_AGENT_ID, "m:s")
+                    putExtra(PromptActionReceiver.EXTRA_NOTIF_ID, 42)
+                }.also { intent ->
+                    val results = android.os.Bundle().apply { putCharSequence(PromptActionReceiver.KEY_TEXT, text) }
+                    androidx.core.app.RemoteInput.addResultsToIntent(
+                        arrayOf(
+                            androidx.core.app.RemoteInput
+                                .Builder(PromptActionReceiver.KEY_TEXT)
+                                .build(),
+                        ),
+                        intent,
+                        results,
+                    )
+                }
+
+            try {
+                // Missing key on pinned session -> refuse
+                dev.j3pf.rp.data.crypto.E2eContentHub.install(directSecrets) { directSecrets.current()?.fingerprint }
+                localHandler.handle(ctx, replyIntent("secret without key"))
+                assertEquals(0, db.outbox().all("r1").size, "Refused reply must not persist plaintext in outbox")
+                assertEquals(0, server.requestCount, "Refused reply must not send HTTP request")
+
+                // Pin mismatch -> refuse
+                val wrongPubkey =
+                    "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEdSiuop9zlQ75KkgLJGa9BxJg-1cQZNWzDgGBS-cgW5qOkAXT6SYq0aQliM9YN-NobvqUEkzQE_Kfj0fKWxRMxw"
+                dev.j3pf.rp.data.crypto.E2eContentHub.observe(
+                    dev.j3pf.rp.protocol.MsgType.AGENTS_UPDATE,
+                    dev.j3pf.rp.protocol.RpJson.parseToJsonElement(
+                        """{"upsert":[{"agentId":"m:s","machineId":"m","pubkey":"$wrongPubkey"}]}""",
+                    ) as kotlinx.serialization.json.JsonObject,
+                )
+                localHandler.handle(ctx, replyIntent("secret with wrong key"))
+                assertEquals(0, db.outbox().all("r1").size, "Pin mismatch reply must not persist plaintext in outbox")
+                assertEquals(0, server.requestCount, "Pin mismatch reply must not send HTTP request")
+            } finally {
+                dev.j3pf.rp.data.crypto.E2eContentHub.reset()
+            }
+        }
+    }
 }
