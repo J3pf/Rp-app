@@ -14,6 +14,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -71,6 +72,7 @@ fun HandsFreeControlBar(
     voiceBufferEnabled: Boolean = false,
     onToggleVoiceBuffer: (() -> Unit)? = null,
     voiceBufferDraft: String = "",
+    onVoiceBufferDraftChange: ((String) -> Unit)? = null,
     onDictateMoreVoiceBuffer: (() -> Unit)? = null,
     onClearVoiceBuffer: (() -> Unit)? = null,
     onSendVoiceBuffer: (() -> Unit)? = null,
@@ -161,19 +163,30 @@ fun HandsFreeControlBar(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = voiceBufferDraft,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface,
+                    if (onVoiceBufferDraftChange != null) {
+                        OutlinedTextField(
+                            value = voiceBufferDraft,
+                            onValueChange = onVoiceBufferDraftChange,
+                            textStyle = MaterialTheme.typography.bodySmall,
                             maxLines = 4,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
                         )
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = voiceBufferDraft,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            )
+                        }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),

@@ -408,6 +408,7 @@ fun ChatContent(
                         }
                     },
                     voiceBufferDraft = voiceBufferDraft,
+                    onVoiceBufferDraftChange = { voiceBufferDraft = it },
                     onDictateMoreVoiceBuffer = { autoListenSignal++ },
                     onClearVoiceBuffer = { voiceBufferDraft = "" },
                     onSendVoiceBuffer = {
@@ -682,6 +683,7 @@ fun ChatContent(
             onGroupingModeChange = { onMultitaskGroupingChange(it.id) },
             onSelectAgent = onSwitchAgent,
             onOpenPrompt = onOpenPrompt,
+            pinnedAgentIds = ui.pinnedAgentIds,
             onDismiss = { showMultitaskSwitcher = false },
         )
     }

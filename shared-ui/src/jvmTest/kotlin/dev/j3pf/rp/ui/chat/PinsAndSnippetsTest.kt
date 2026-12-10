@@ -40,6 +40,24 @@ class PinsAndSnippetsTest {
 
         val switcherSorted = sortAgentsForMultitask(listOf(working, idlePinned), pinnedAgentIds = setOf("m1:pinned"))
         assertEquals(listOf("m1:pinned", "m1:working"), switcherSorted.map { it.agentId })
+
+        val statusPages =
+            buildMultitaskPages(
+                agents = listOf(working, idlePinned),
+                selectedMachineId = null,
+                mode = MultitaskGroupingMode.STATUS,
+                pinnedAgentIds = setOf("m1:pinned"),
+            )
+        assertEquals(listOf("m1:pinned", "m1:working"), statusPages.first().agents.map { it.agentId })
+
+        val folderPages =
+            buildMultitaskPages(
+                agents = listOf(working.copy(cwd = "/work/alpha"), idlePinned.copy(cwd = "/work/zeta")),
+                selectedMachineId = null,
+                mode = MultitaskGroupingMode.FOLDER,
+                pinnedAgentIds = setOf("m1:pinned"),
+            )
+        assertEquals("m1:pinned", folderPages.first().agents.first().agentId)
     }
 
     @Test

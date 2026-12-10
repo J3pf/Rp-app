@@ -1,10 +1,15 @@
 package dev.j3pf.rp.ui.chat
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import dev.j3pf.rp.protocol.AgentControlResult
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.HostMemoryResult
@@ -73,5 +78,32 @@ class AndroidGentleParityTest {
         assertNull(gentleControlBiometricPrompt(action = "set_review_mode", enabled = true, scope = "clone"))
         assertNotNull(gentleControlBiometricPrompt(action = "apply_profile", profileMode = "default"))
         assertNull(gentleControlBiometricPrompt(action = "apply_profile", profileMode = "session"))
+    }
+
+    @Test
+    fun voiceBufferCardExposesEditableTextFieldBeforeSending() {
+        var draft by mutableStateOf("texto dictado inicial")
+        compose.setContent {
+            RpTheme {
+                HandsFreeControlBar(
+                    speechRate = 1.0f,
+                    onCycleSpeechRate = {},
+                    isSpeaking = false,
+                    onStopSpeaking = {},
+                    autoSendSupported = true,
+                    voiceBufferEnabled = true,
+                    onToggleVoiceBuffer = {},
+                    voiceBufferDraft = draft,
+                    onVoiceBufferDraftChange = { draft = it },
+                    onClearVoiceBuffer = { draft = "" },
+                    onSendVoiceBuffer = {},
+                )
+            }
+        }
+
+        val editableNode = compose.onNode(hasSetTextAction())
+        editableNode.assertIsDisplayed()
+        editableNode.performTextReplacement("texto editado antes de enviar")
+        org.junit.Assert.assertEquals("texto editado antes de enviar", draft)
     }
 }

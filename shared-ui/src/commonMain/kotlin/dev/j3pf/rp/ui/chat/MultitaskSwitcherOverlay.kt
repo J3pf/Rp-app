@@ -88,6 +88,7 @@ fun MultitaskSwitcherOverlay(
     onGroupingModeChange: (MultitaskGroupingMode) -> Unit,
     onSelectAgent: (String) -> Unit,
     onOpenPrompt: ((String) -> Unit)? = null,
+    pinnedAgentIds: Set<String> = emptySet(),
     onDismiss: () -> Unit,
 ) {
     val currentAgent = remember(agents, currentAgentId) { agents.firstOrNull { it.agentId == currentAgentId } }
@@ -111,12 +112,13 @@ fun MultitaskSwitcherOverlay(
     var machineMenuExpanded by remember { mutableStateOf(false) }
 
     val pages =
-        remember(agents, effectiveSelectedMachineId, groupingMode) {
+        remember(agents, effectiveSelectedMachineId, groupingMode, pinnedAgentIds) {
             buildMultitaskPages(
                 agents = agents,
                 selectedMachineId = effectiveSelectedMachineId,
                 mode = groupingMode,
                 pageSize = 4,
+                pinnedAgentIds = pinnedAgentIds,
             )
         }
     val initialPage =

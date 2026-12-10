@@ -109,6 +109,7 @@ fun buildMultitaskPages(
     selectedMachineId: String?,
     mode: MultitaskGroupingMode,
     pageSize: Int = 4,
+    pinnedAgentIds: Set<String> = emptySet(),
 ): List<MultitaskPage> {
     val safePageSize = pageSize.coerceAtLeast(1)
     val filtered =
@@ -121,7 +122,7 @@ fun buildMultitaskPages(
 
     return when (mode) {
         MultitaskGroupingMode.STATUS -> {
-            val sorted = sortAgentsForMultitask(filtered)
+            val sorted = sortAgentsForMultitask(filtered, pinnedAgentIds)
             val chunks = sorted.chunked(safePageSize)
             chunks.mapIndexed { idx, chunk ->
                 val title =
@@ -139,9 +140,11 @@ fun buildMultitaskPages(
                 filtered
                     .groupBy { folderNameOf(it) }
                     .entries
-                    .map { (folder, list) -> folder to sortAgentsForMultitask(list) }
+                    .map { (folder, list) -> folder to sortAgentsForMultitask(list, pinnedAgentIds) }
                     .sortedWith(
                         compareByDescending<Pair<String, List<AgentSummary>>> { (_, list) ->
+                            list.any { it.agentId in pinnedAgentIds }
+                        }.thenByDescending { (_, list) ->
                             list.maxOfOrNull { multitaskUrgencyRank(it) } ?: 0
                         }.thenByDescending { (_, list) ->
                             list.maxOfOrNull { it.lastSeenAt ?: Long.MIN_VALUE } ?: Long.MIN_VALUE

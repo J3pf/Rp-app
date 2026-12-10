@@ -1511,6 +1511,7 @@ private fun SharedChatScreen(
                 onSwitchAgent?.invoke(targetId) ?: appController.navigateTo(ChatRoute(targetId))
             },
             onOpenPrompt = appController::openPromptSheet,
+            pinnedAgentIds = settings.pinnedAgents,
             onDismiss = { showMultitaskSwitcher = false },
         )
     }

@@ -95,6 +95,7 @@ data class ChatUiState(
     val readOnly: Boolean = false,
     val requireUnlockToApprove: Boolean = true,
     val promptSnippets: List<String> = AppSettings.DEFAULT_PROMPT_SNIPPETS,
+    val pinnedAgentIds: Set<String> = emptySet(),
 ) {
     val isAuto get() = agent?.gentleMode == "auto"
     val canSend get() = !sending && attachments.none { it.state != UploadState.DONE && it.state != UploadState.ERROR }
@@ -224,6 +225,7 @@ class ChatViewModel
                     multitaskGrouping = st.multitaskGrouping,
                     requireUnlockToApprove = st.requireUnlockToApprove,
                     promptSnippets = st.promptSnippets,
+                    pinnedAgentIds = st.pinnedAgents,
                 )
             }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ChatUiState(readOnly = route.readOnly))
 
