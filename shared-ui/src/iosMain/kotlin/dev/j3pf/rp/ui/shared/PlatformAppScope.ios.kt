@@ -537,6 +537,7 @@ object IosAppScope {
                 sendSocketText = { socketPolicy.send(it) },
                 connState = socketPolicy.state,
                 onFileDownloaded = { meta, bytes -> IosFileExportBridge.presentDownloadedFile(meta, bytes) },
+                consecutiveFailures = socketPolicy.consecutiveFailures,
             )
         controllerRef = controller
         activeController = controller

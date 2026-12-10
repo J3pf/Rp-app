@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.j3pf.rp.data.net.ConnState
+import dev.j3pf.rp.data.net.DirectTunnelHint
 import dev.j3pf.rp.data.net.RelayConnection
 import dev.j3pf.rp.data.repo.AgentsRepository
 import dev.j3pf.rp.data.repo.AppSettings
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -55,6 +57,16 @@ class MainViewModel
         val session: StateFlow<Session?> = secrets.session
         val settings: StateFlow<AppSettings?> = settingsRepo.settings.stateIn(viewModelScope, SharingStarted.Eagerly, null)
         val connState: StateFlow<ConnState> = connection.state
+        val isLikelyExpiredQuickTunnel: StateFlow<Boolean> =
+            combine(secrets.session, connection.state, connection.consecutiveFailures) { session, conn, failures ->
+                conn != ConnState.Connected &&
+                    conn !is ConnState.Fatal &&
+                    DirectTunnelHint.isLikelyExpiredQuickTunnel(
+                        relayUrl = session?.relayUrl,
+                        isDirect = session?.isDirect == true,
+                        consecutiveFailures = failures,
+                    )
+            }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
         val machines: StateFlow<List<MachineSummary>> = machinesRepo.machines.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
         val agents: StateFlow<List<AgentSummary>> = agentsRepo.agents.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 

@@ -5,6 +5,7 @@ import dev.j3pf.rp.data.net.ConnState
 import dev.j3pf.rp.protocol.AgentStatus
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.MachineSummary
+import dev.j3pf.rp.ui.settings.EXPIRED_QUICK_TUNNEL_HINT
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -44,6 +45,19 @@ class CommonTest {
         assertEquals(
             "Conexión cerrada (5000)",
             connectionBannerMessage(ConnState.Fatal(5000, "Unexpected error")),
+        )
+        assertNull(connectionBannerMessage(ConnState.Connected, expiredQuickTunnel = true))
+        assertEquals(
+            EXPIRED_QUICK_TUNNEL_HINT,
+            connectionBannerMessage(ConnState.Disconnected, expiredQuickTunnel = true),
+        )
+        assertEquals(
+            EXPIRED_QUICK_TUNNEL_HINT,
+            connectionBannerMessage(ConnState.Connecting, expiredQuickTunnel = true),
+        )
+        assertEquals(
+            "Token revocado · Vuelve a emparejar el dispositivo",
+            connectionBannerMessage(ConnState.Fatal(4001, "Token revoked"), expiredQuickTunnel = true),
         )
     }
 

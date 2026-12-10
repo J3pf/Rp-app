@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.j3pf.rp.data.crypto.E2eContentHub
 import dev.j3pf.rp.data.net.ApiResult
 import dev.j3pf.rp.data.net.RelayApi
 import dev.j3pf.rp.data.net.RelayConnection
@@ -53,8 +54,15 @@ class SettingsViewModel
                     SettingsUiState(s, c, st, ms, h)
                 },
                 agentsRepo.agents,
-            ) { ui, ags -> ui.copy(agents = ags) }
-                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SettingsUiState())
+                E2eContentHub.unsealFailuresFlow,
+                connection.consecutiveFailures,
+            ) { ui, ags, unsealFailures, consecutiveFailures ->
+                ui.copy(
+                    agents = ags,
+                    unsealFailures = unsealFailures,
+                    consecutiveFailures = consecutiveFailures,
+                )
+            }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SettingsUiState())
 
         private val _devices = MutableStateFlow<List<DeviceInfo>>(emptyList())
         val devices: StateFlow<List<DeviceInfo>> = _devices

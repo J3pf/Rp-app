@@ -38,11 +38,13 @@ fun AgentsScreen(
     onOpenArchived: () -> Unit = {},
     selectedAgentId: String? = null,
     onAgentForgotten: ((String) -> Unit)? = null,
+    onRepair: (() -> Unit)? = null,
     mainVm: MainViewModel,
     vm: AgentsViewModel = hiltViewModel(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val conn by mainVm.connState.collectAsStateWithLifecycle()
+    val expiredQuickTunnel by mainVm.isLikelyExpiredQuickTunnel.collectAsStateWithLifecycle()
     val lifecycle by vm.lifecycleState.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -76,6 +78,8 @@ fun AgentsScreen(
         selectedAgentId = selectedAgentId,
         onToggleViewMode = vm::toggleViewMode,
         onTogglePin = vm::togglePinAgent,
+        expiredQuickTunnel = expiredQuickTunnel,
+        onRepair = onRepair,
     )
 
     lifecycle.forgetAgentId?.let { forgetId ->

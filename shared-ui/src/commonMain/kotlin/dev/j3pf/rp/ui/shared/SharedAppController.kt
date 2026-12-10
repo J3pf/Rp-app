@@ -31,6 +31,7 @@ import dev.j3pf.rp.data.crypto.userMessage
 import dev.j3pf.rp.data.net.AnswerOutcome
 import dev.j3pf.rp.data.net.ApiResult
 import dev.j3pf.rp.data.net.ConnState
+import dev.j3pf.rp.data.net.DirectTunnelHint
 import dev.j3pf.rp.data.net.WsReply
 import dev.j3pf.rp.data.pairing.PairingQr
 import dev.j3pf.rp.data.pairing.PairingQrParser
@@ -214,6 +215,7 @@ class SharedAppController(
     val connState: StateFlow<ConnState> = MutableStateFlow(ConnState.Disconnected),
     private val onFileDownloaded: ((HostFileExportResult, ByteArray) -> Unit)? = null,
     private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    val consecutiveFailures: StateFlow<Int> = MutableStateFlow(0),
 ) {
     init {
         // Modo directo: si el almacén de secretos también guarda el par E2E, desde aquí los campos
@@ -675,15 +677,35 @@ class SharedAppController(
             )
         }
 
+    val isLikelyExpiredQuickTunnel: Flow<Boolean> =
+        combine(secrets.session, connState, consecutiveFailures) { session, conn, failures ->
+            conn != ConnState.Connected &&
+                conn !is ConnState.Fatal &&
+                DirectTunnelHint.isLikelyExpiredQuickTunnel(
+                    relayUrl = session?.relayUrl,
+                    isDirect = session?.isDirect == true,
+                    consecutiveFailures = failures,
+                )
+        }
+
     val settingsUiState: Flow<SettingsUiState> =
-        combine(secrets.session, connState, _settings, _machines, _agents) { session, conn, cfg, machines, agents ->
-            SettingsUiState(
-                session = session,
-                conn = conn,
-                settings = cfg,
-                machines = machines,
-                health = HealthState(),
-                agents = agents,
+        combine(
+            combine(secrets.session, connState, _settings, _machines, _agents) { session, conn, cfg, machines, agents ->
+                SettingsUiState(
+                    session = session,
+                    conn = conn,
+                    settings = cfg,
+                    machines = machines,
+                    health = HealthState(),
+                    agents = agents,
+                )
+            },
+            E2eContentHub.unsealFailuresFlow,
+            consecutiveFailures,
+        ) { ui, unsealFailures, failures ->
+            ui.copy(
+                unsealFailures = unsealFailures,
+                consecutiveFailures = failures,
             )
         }
 
@@ -2698,6 +2720,11 @@ class SharedAppController(
                 SettingsDest.About -> AboutRoute
             }
         navigateTo(route)
+    }
+
+    /** Opens the QR pairing scanner directly so users can update a rotated tunnel URL without logging out first. */
+    fun openRepairScanner() {
+        navigateTo(ScanRoute)
     }
 
     fun loadDevices() {

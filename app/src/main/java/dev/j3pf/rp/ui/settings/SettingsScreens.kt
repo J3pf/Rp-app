@@ -26,6 +26,7 @@ import java.util.TimeZone
 fun SettingsScreen(
     nav: (SettingsDest) -> Unit,
     onLoggedOut: () -> Unit,
+    onRepair: (() -> Unit)? = null,
     vm: SettingsViewModel = hiltViewModel(),
 ) {
     val st by vm.state.collectAsStateWithLifecycle()
@@ -39,6 +40,7 @@ fun SettingsScreen(
         onSelectMultitaskGrouping = vm::setMultitaskGrouping,
         onLogout = { vm.logout(onLoggedOut) },
         versionName = BuildConfig.VERSION_NAME,
+        onRepair = onRepair,
     )
 }
 

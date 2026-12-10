@@ -357,7 +357,8 @@ fun RpRoot(
                                 onPaired = {
                                     selectedSplitAgentId = null
                                     selectedSplitReadOnly = false
-                                    nav.navigate(PermissionsRoute) {
+                                    val next = if (loaded.onboardingDone) AgentsRoute else PermissionsRoute
+                                    nav.navigate(next) {
                                         popUpTo(nav.graph.findStartDestination().id) { inclusive = true }
                                     }
                                 },
@@ -388,6 +389,7 @@ fun RpRoot(
                                     onNewAgent = { nav.navigate(NewAgentRoute) },
                                     onOpenArchived = { nav.navigate(ArchivedAgentsRoute) },
                                     onOpenPrompt = mainVm::openPrompt,
+                                    onRepair = { nav.navigate(ScanRoute) },
                                     mainVm = mainVm,
                                 )
                             } else {
@@ -401,6 +403,7 @@ fun RpRoot(
                                             selectedSplitReadOnly = false
                                         }
                                     },
+                                    onRepair = { nav.navigate(ScanRoute) },
                                     mainVm = mainVm,
                                 )
                             }
@@ -457,6 +460,7 @@ fun RpRoot(
                                     )
                                 },
                                 onLoggedOut = {},
+                                onRepair = { nav.navigate(ScanRoute) },
                             )
                         }
                         composable<ChatRoute> { entry ->
@@ -563,6 +567,7 @@ private fun SplitAgentsPane(
     onNewAgent: () -> Unit,
     onOpenArchived: () -> Unit,
     onOpenPrompt: (String) -> Unit,
+    onRepair: (() -> Unit)? = null,
     mainVm: MainViewModel,
 ) {
     val detailNav = rememberNavController()
@@ -602,6 +607,7 @@ private fun SplitAgentsPane(
                 onOpenArchived = onOpenArchived,
                 selectedAgentId = selectedAgentId,
                 onAgentForgotten = onAgentForgotten,
+                onRepair = onRepair,
                 mainVm = mainVm,
             )
         }

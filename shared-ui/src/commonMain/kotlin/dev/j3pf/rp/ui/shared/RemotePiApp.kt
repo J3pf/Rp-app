@@ -296,8 +296,12 @@ fun RemotePiApp(controller: SharedAppController? = null) {
                                     initialUrl = current.url,
                                     initialCode = current.code,
                                     onScan = { appController.navigateTo(ScanRoute) },
-                                    onPair = appController::pair,
+                                    onPair = { url, code ->
+                                        appController.pair(url, code, current.endpointKind, current.fingerprint)
+                                    },
                                     onClearError = appController::clearPairError,
+                                    endpointKind = current.endpointKind,
+                                    fingerprint = current.fingerprint,
                                 )
                             }
 
@@ -661,6 +665,7 @@ private fun SharedTabBody(
         AppTab.AGENTS -> {
             val agentsState by appController.agentsUiState.collectAsState(initial = AgentsUiState())
             val conn by appController.connState.collectAsState()
+            val expiredQuickTunnel by appController.isLikelyExpiredQuickTunnel.collectAsState(initial = false)
             AgentsContent(
                 state = agentsState,
                 conn = conn,
@@ -677,6 +682,8 @@ private fun SharedTabBody(
                 selectedAgentId = selectedAgentId,
                 onToggleViewMode = appController::toggleAgentsViewMode,
                 onTogglePin = appController::togglePinAgent,
+                expiredQuickTunnel = expiredQuickTunnel,
+                onRepair = appController::openRepairScanner,
             )
         }
 
@@ -726,6 +733,7 @@ private fun SharedTabBody(
                 onSelectMessageSpacing = appController::setChatMessageSpacing,
                 onSelectMultitaskGrouping = appController::setMultitaskGrouping,
                 versionName = appController.appVersion,
+                onRepair = appController::openRepairScanner,
             )
         }
     }
@@ -1355,7 +1363,12 @@ private fun SharedChatScreen(
                     .padding(padding)
                     .fillMaxSize(),
         ) {
-            ConnectionBanner(conn)
+            val expiredQuickTunnel by appController.isLikelyExpiredQuickTunnel.collectAsState(initial = false)
+            ConnectionBanner(
+                state = conn,
+                expiredQuickTunnel = expiredQuickTunnel,
+                onRepair = appController::openRepairScanner,
+            )
             SyncingBanner(
                 syncing = conn == ConnState.Connected && syncing && chatState.items.isNotEmpty(),
             )

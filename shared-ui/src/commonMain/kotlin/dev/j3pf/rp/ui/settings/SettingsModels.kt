@@ -1,6 +1,7 @@
 package dev.j3pf.rp.ui.settings
 
 import dev.j3pf.rp.data.net.ConnState
+import dev.j3pf.rp.data.net.DirectTunnelHint
 import dev.j3pf.rp.data.repo.AppSettings
 import dev.j3pf.rp.data.repo.NotifyCategory
 import dev.j3pf.rp.data.secure.Session
@@ -22,7 +23,42 @@ data class SettingsUiState(
     val machines: List<MachineSummary> = emptyList(),
     val health: HealthState = HealthState(),
     val agents: List<AgentSummary> = emptyList(),
-)
+    val unsealFailures: Int = 0,
+    val consecutiveFailures: Int = 0,
+) {
+    val isLikelyExpiredQuickTunnel: Boolean
+        get() =
+            conn != ConnState.Connected &&
+                conn !is ConnState.Fatal &&
+                DirectTunnelHint.isLikelyExpiredQuickTunnel(
+                    relayUrl = session?.relayUrl,
+                    isDirect = session?.isDirect == true,
+                    consecutiveFailures = consecutiveFailures,
+                )
+}
+
+const val EXPIRED_QUICK_TUNNEL_HINT = "URL de túnel vencida — escanea el nuevo QR de /rp serve"
+
+/** Formats a pinned E2E endpoint fingerprint for compact monospace display in Settings. */
+fun formatFingerprintBadge(fingerprint: String?): String? {
+    val trimmed = fingerprint?.trim().orEmpty()
+    if (trimmed.isEmpty()) return null
+    val short =
+        if (trimmed.length <= 12) {
+            trimmed
+        } else {
+            "${trimmed.take(6)}…${trimmed.takeLast(6)}"
+        }
+    return "E2E · $short"
+}
+
+/** Returns a concise warning label when E2E content unsealing has failed at least once. */
+fun e2eUnsealWarningText(unsealFailures: Int): String? =
+    when {
+        unsealFailures <= 0 -> null
+        unsealFailures == 1 -> "⚠ 1 fallo al descifrar E2E"
+        else -> "⚠ $unsealFailures fallos al descifrar E2E"
+    }
 
 enum class SettingsDest {
     Devices,

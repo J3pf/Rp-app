@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -70,6 +71,7 @@ import dev.j3pf.rp.data.net.ConnState
 import dev.j3pf.rp.data.repo.AppSettings
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.MachineSummary
+import dev.j3pf.rp.ui.settings.EXPIRED_QUICK_TUNNEL_HINT
 import dev.j3pf.rp.ui.theme.LocalReducedMotion
 import dev.j3pf.rp.ui.theme.RpColors
 import dev.j3pf.rp.ui.theme.rpSkeleton
@@ -747,11 +749,12 @@ fun PrimaryButton(
     }
 }
 
-fun connectionBannerMessage(state: ConnState): String? =
+fun connectionBannerMessage(
+    state: ConnState,
+    expiredQuickTunnel: Boolean = false,
+): String? =
     when (state) {
         ConnState.Connected -> null
-        ConnState.Connecting -> "Conectando con el relay…"
-        ConnState.Disconnected -> "Sin conexión con el relay · reintentando"
         is ConnState.Fatal -> {
             when (state.code) {
                 4001 -> "Token revocado · Vuelve a emparejar el dispositivo"
@@ -759,6 +762,10 @@ fun connectionBannerMessage(state: ConnState): String? =
                 else -> "Conexión cerrada (${state.code})"
             }
         }
+        ConnState.Connecting ->
+            if (expiredQuickTunnel) EXPIRED_QUICK_TUNNEL_HINT else "Conectando con el relay…"
+        ConnState.Disconnected ->
+            if (expiredQuickTunnel) EXPIRED_QUICK_TUNNEL_HINT else "Sin conexión con el relay · reintentando"
     }
 
 /** Banner flotante de estado de la conexión con el relay (cápsula animada y centrada). */
@@ -766,11 +773,14 @@ fun connectionBannerMessage(state: ConnState): String? =
 fun ConnectionBanner(
     state: ConnState,
     modifier: Modifier = Modifier,
+    expiredQuickTunnel: Boolean = false,
+    onRepair: (() -> Unit)? = null,
 ) {
     val isVisible = state !is ConnState.Connected
-    val text = connectionBannerMessage(state)
+    val text = connectionBannerMessage(state, expiredQuickTunnel = expiredQuickTunnel)
     val fatal = state is ConnState.Fatal
-    val connecting = state is ConnState.Connecting
+    val showExpired = expiredQuickTunnel && !fatal && isVisible
+    val connecting = state is ConnState.Connecting && !showExpired
 
     AnimatedVisibility(
         visible = isVisible && text != null,
@@ -786,14 +796,14 @@ fun ConnectionBanner(
             contentAlignment = Alignment.Center,
         ) {
             val containerColor =
-                if (fatal) {
+                if (fatal || showExpired) {
                     MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.95f)
                 } else {
                     MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f)
                 }
 
             val contentColor =
-                if (fatal) {
+                if (fatal || showExpired) {
                     MaterialTheme.colorScheme.onErrorContainer
                 } else if (connecting) {
                     MaterialTheme.colorScheme.primary
@@ -802,7 +812,7 @@ fun ConnectionBanner(
                 }
 
             val borderColor =
-                if (fatal) {
+                if (fatal || showExpired) {
                     MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
                 } else if (connecting) {
                     MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
@@ -817,6 +827,12 @@ fun ConnectionBanner(
                 border = BorderStroke(1.dp, borderColor),
                 tonalElevation = 4.dp,
                 shadowElevation = 2.dp,
+                modifier =
+                    if (showExpired && onRepair != null) {
+                        Modifier.clickable(onClick = onRepair)
+                    } else {
+                        Modifier
+                    },
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
@@ -839,7 +855,7 @@ fun ConnectionBanner(
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         }
-                    } else if (fatal) {
+                    } else if (fatal || showExpired) {
                         Box(
                             modifier =
                                 Modifier
@@ -878,7 +894,16 @@ fun ConnectionBanner(
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
+                    if (showExpired && onRepair != null) {
+                        Text(
+                            text = "Actualizar URL",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                 }
             }
         }

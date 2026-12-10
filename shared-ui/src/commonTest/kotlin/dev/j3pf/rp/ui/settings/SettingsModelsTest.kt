@@ -1,6 +1,8 @@
 package dev.j3pf.rp.ui.settings
 
+import dev.j3pf.rp.data.net.ConnState
 import dev.j3pf.rp.data.repo.NotifyCategory
+import dev.j3pf.rp.data.secure.Session
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -76,5 +78,63 @@ class SettingsModelsTest {
         assertEquals("Terminó", categoryLabel(NotifyCategory.FINISHED))
         assertEquals("Errores", categoryLabel(NotifyCategory.ERRORS))
         assertEquals("Errores", categoryLabel("custom"))
+    }
+
+    @Test
+    fun fingerprintBadgeFormatting() {
+        assertNull(formatFingerprintBadge(null))
+        assertNull(formatFingerprintBadge("   "))
+        assertEquals("E2E · abc123", formatFingerprintBadge("abc123"))
+        assertEquals("E2E · qLNV4h…JOmlOP", formatFingerprintBadge("qLNV4haRjb3tLsm-JOmlOP"))
+    }
+
+    @Test
+    fun e2eUnsealWarningFormatting() {
+        assertNull(e2eUnsealWarningText(0))
+        assertNull(e2eUnsealWarningText(-1))
+        assertEquals("⚠ 1 fallo al descifrar E2E", e2eUnsealWarningText(1))
+        assertEquals("⚠ 4 fallos al descifrar E2E", e2eUnsealWarningText(4))
+    }
+
+    @Test
+    fun settingsUiStateExpiredQuickTunnelDetection() {
+        val directQuickTunnel =
+            Session(
+                relayId = "r1",
+                relayUrl = "https://amber-tiger-42.trycloudflare.com",
+                relayName = "PC Directa",
+                deviceId = "d1",
+                deviceToken = "tok",
+                pushKey = "key",
+                endpointKind = Session.ENDPOINT_DIRECT,
+                fingerprint = "qLNV4haRjb3tLsm-JOmlOP",
+            )
+        assertFalse(
+            SettingsUiState(session = directQuickTunnel, conn = ConnState.Disconnected, consecutiveFailures = 2)
+                .isLikelyExpiredQuickTunnel,
+        )
+        assertTrue(
+            SettingsUiState(session = directQuickTunnel, conn = ConnState.Disconnected, consecutiveFailures = 3)
+                .isLikelyExpiredQuickTunnel,
+        )
+        assertTrue(
+            SettingsUiState(session = directQuickTunnel, conn = ConnState.Connecting, consecutiveFailures = 4)
+                .isLikelyExpiredQuickTunnel,
+        )
+        assertFalse(
+            SettingsUiState(session = directQuickTunnel, conn = ConnState.Connected, consecutiveFailures = 4)
+                .isLikelyExpiredQuickTunnel,
+        )
+        assertFalse(
+            SettingsUiState(session = directQuickTunnel, conn = ConnState.Fatal(4001, "revoked"), consecutiveFailures = 4)
+                .isLikelyExpiredQuickTunnel,
+        )
+        assertFalse(
+            SettingsUiState(
+                session = directQuickTunnel.copy(endpointKind = Session.ENDPOINT_RELAY),
+                conn = ConnState.Disconnected,
+                consecutiveFailures = 5,
+            ).isLikelyExpiredQuickTunnel,
+        )
     }
 }

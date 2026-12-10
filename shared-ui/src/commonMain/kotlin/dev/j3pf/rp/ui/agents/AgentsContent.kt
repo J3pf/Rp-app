@@ -490,6 +490,8 @@ fun AgentsContent(
     onToggleViewMode: (() -> Unit)? = null,
     onTogglePin: ((String) -> Unit)? = null,
     listState: LazyListState = rememberLazyListState(),
+    expiredQuickTunnel: Boolean = false,
+    onRepair: (() -> Unit)? = null,
 ) {
     val isFabExpanded by remember {
         derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 40 }
@@ -564,7 +566,11 @@ fun AgentsContent(
                     .padding(padding)
                     .fillMaxSize(),
         ) {
-            ConnectionBanner(conn)
+            ConnectionBanner(
+                state = conn,
+                expiredQuickTunnel = expiredQuickTunnel,
+                onRepair = onRepair,
+            )
 
             AppHeader(
                 greeting = "",

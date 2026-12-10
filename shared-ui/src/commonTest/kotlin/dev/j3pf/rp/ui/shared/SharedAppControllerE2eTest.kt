@@ -6,6 +6,7 @@ import dev.j3pf.rp.client.http.RelayHttpTransport
 import dev.j3pf.rp.data.crypto.E2eContentHub
 import dev.j3pf.rp.data.crypto.loadOrCreateDeviceIdentity
 import dev.j3pf.rp.data.net.ApiResult
+import dev.j3pf.rp.data.net.ConnState
 import dev.j3pf.rp.data.repo.PairResult
 import dev.j3pf.rp.data.repo.SendResult
 import dev.j3pf.rp.data.secure.EncryptedKeyValueSecretStore
@@ -15,11 +16,15 @@ import dev.j3pf.rp.protocol.ContentCodec
 import dev.j3pf.rp.protocol.Envelope
 import dev.j3pf.rp.protocol.MsgType
 import dev.j3pf.rp.protocol.RpJson
+import dev.j3pf.rp.ui.nav.ScanRoute
+import dev.j3pf.rp.ui.nav.SettingsRoute
+import dev.j3pf.rp.ui.settings.SettingsUiState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.launch
@@ -167,6 +172,90 @@ class SharedAppControllerE2eTest {
                 }
             failure?.let { throw it }
             assertTrue(job.isCompleted && completed, "Coroutine test body must run to completion synchronously")
+        } finally {
+            controller?.dispose()
+            scope.cancel()
+            E2eContentHub.reset()
+            ContentCodec.unseal = previousResolver
+            E2eContentHub.onDirectoryUsable = previousDirectoryCallback
+        }
+    }
+
+    @Test
+    fun `shared controller surfaces direct mode expired tunnel state and navigates to scanner on repair without logout`() {
+        val previousResolver = ContentCodec.unseal
+        val previousDirectoryCallback = E2eContentHub.onDirectoryUsable
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val secrets = EncryptedKeyValueSecretStore(InMemorySecretKeyValueBacking())
+        val connState = MutableStateFlow<ConnState>(ConnState.Disconnected)
+        val failures = MutableStateFlow(0)
+        var controller: SharedAppController? = null
+
+        try {
+            val directSession =
+                Session(
+                    relayId = "r-direct",
+                    relayUrl = "https://amber-tiger-42.trycloudflare.com",
+                    relayName = "Direct PC",
+                    deviceId = "dev-1",
+                    deviceToken = "tok-1",
+                    pushKey = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+                    endpointKind = Session.ENDPOINT_DIRECT,
+                    fingerprint = "qLNV4haRjb3tLsm-JOmlOP",
+                )
+            secrets.save(directSession)
+
+            val active =
+                SharedAppController(
+                    scope = scope,
+                    secrets = secrets,
+                    connState = connState,
+                    consecutiveFailures = failures,
+                )
+            controller = active
+
+            var latestSettings: SettingsUiState? = null
+            val collector =
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    active.settingsUiState.collect { latestSettings = it }
+                }
+
+            assertEquals(false, assertNotNull(latestSettings).isLikelyExpiredQuickTunnel)
+
+            failures.value = 3
+            val expiredState = assertNotNull(latestSettings)
+            assertEquals(3, expiredState.consecutiveFailures)
+            assertEquals(true, expiredState.isLikelyExpiredQuickTunnel)
+            assertEquals(directSession.fingerprint, expiredState.session?.fingerprint)
+
+            // Trigger an E2E unseal failure and verify SettingsUiState updates reactively.
+            E2eContentHub.resolve(
+                MsgType.PROMPT_OPENED,
+                buildJsonObject {
+                    put("promptId", JsonPrimitive("p1"))
+                    put(
+                        "title",
+                        buildJsonObject {
+                            put("s", JsonPrimitive("1"))
+                            put("k", JsonPrimitive("unknown-key"))
+                            put("n", JsonPrimitive("AAAAAAAAAAAAAAAA"))
+                            put("c", JsonPrimitive("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"))
+                        },
+                    )
+                },
+                "p1",
+            )
+            assertEquals(1, assertNotNull(latestSettings).unsealFailures)
+
+            // openRepairScanner opens ScanRoute directly while keeping the active session intact.
+            active.navigateTo(SettingsRoute)
+            active.openRepairScanner()
+            assertEquals(ScanRoute, active.currentRoute.value)
+            assertEquals(directSession, secrets.current())
+            assertTrue(active.navigateBack())
+            assertEquals(SettingsRoute, active.currentRoute.value)
+
+            collector.cancel()
         } finally {
             controller?.dispose()
             scope.cancel()

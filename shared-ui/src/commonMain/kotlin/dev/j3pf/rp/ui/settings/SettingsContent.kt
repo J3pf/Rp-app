@@ -7,12 +7,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,6 +27,7 @@ import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material3.AlertDialog
@@ -43,6 +46,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -59,6 +63,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.j3pf.rp.data.net.ConnState
 import dev.j3pf.rp.data.repo.AppSettings
@@ -155,6 +160,7 @@ fun SettingsContent(
     onSelectMessageSpacing: (String) -> Unit = {},
     onSelectMultitaskGrouping: (String) -> Unit = {},
     versionName: String = "0.10.1",
+    onRepair: (() -> Unit)? = null,
 ) {
     var confirmLogout by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
@@ -174,7 +180,12 @@ fun SettingsContent(
             title = "Ajustes",
         )
 
-        SectionTitle("Relay")
+        val isDirect = state.session?.isDirect == true
+        val fingerprintBadge = formatFingerprintBadge(state.session?.fingerprint)
+        val unsealWarning = e2eUnsealWarningText(state.unsealFailures)
+        val expiredQuickTunnel = state.isLikelyExpiredQuickTunnel
+
+        SectionTitle(if (isDirect) "Modo Directo" else "Relay")
         SurfaceCard(
             modifier =
                 Modifier
@@ -185,18 +196,46 @@ fun SettingsContent(
         ) {
             ListItem(
                 headlineContent = {
-                    Text(
-                        state.session?.relayName?.ifBlank { null } ?: "Relay",
-                        fontWeight = FontWeight.Bold,
-                    )
+                    if (isDirect) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = state.session.relayName.ifBlank { null } ?: "Modo Directo",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ) {
+                                Text(
+                                    text = "Modo Directo",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        Text(
+                            state.session?.relayName?.ifBlank { null } ?: "Relay",
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 },
                 supportingContent = { Text(state.session?.relayUrl.orEmpty(), style = MaterialTheme.typography.bodySmall) },
                 trailingContent = {
                     val (statusText, statusColor) =
-                        when (state.conn) {
-                            ConnState.Connected -> "● conectado" to RpColors.success
-                            ConnState.Connecting -> "conectando…" to MaterialTheme.colorScheme.primary
-                            is ConnState.Fatal -> "✕ cerrado" to MaterialTheme.colorScheme.error
+                        when {
+                            expiredQuickTunnel -> "⚠ túnel vencido" to MaterialTheme.colorScheme.error
+                            state.conn == ConnState.Connected -> "● conectado" to RpColors.success
+                            state.conn == ConnState.Connecting -> "conectando…" to MaterialTheme.colorScheme.primary
+                            state.conn is ConnState.Fatal -> "✕ cerrado" to MaterialTheme.colorScheme.error
                             else -> "○ sin conexión" to MaterialTheme.colorScheme.outline
                         }
                     Text(
@@ -208,6 +247,84 @@ fun SettingsContent(
                 },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
             )
+            if (fingerprintBadge != null || unsealWarning != null) {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (fingerprintBadge != null) {
+                        Text(
+                            text = fingerprintBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (unsealWarning != null) {
+                        Text(
+                            text = unsealWarning,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
+            if (expiredQuickTunnel) {
+                Surface(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = if (onRepair != null) 8.dp else 12.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                ) {
+                    Text(
+                        text = EXPIRED_QUICK_TUNNEL_HINT,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
+            if (onRepair != null) {
+                val repairLabel = if (isDirect) "Actualizar URL" else "Re-emparejar"
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (expiredQuickTunnel) {
+                        Button(onClick = onRepair) {
+                            Icon(
+                                Icons.Filled.QrCodeScanner,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(repairLabel)
+                        }
+                    } else {
+                        OutlinedButton(onClick = onRepair) {
+                            Icon(
+                                Icons.Filled.QrCodeScanner,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(repairLabel)
+                        }
+                    }
+                }
+            }
         }
 
         SectionTitle("Equipos")
