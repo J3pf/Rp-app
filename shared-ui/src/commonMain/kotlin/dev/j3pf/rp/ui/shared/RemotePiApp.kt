@@ -1326,6 +1326,7 @@ private fun SharedChatScreen(
                             onVoiceStop = {},
                             onAbort = { chatSession.abort() },
                             onDismissShortcuts = { showQuickShortcuts = false },
+                            onToggleQuickShortcuts = { showQuickShortcuts = !showQuickShortcuts },
                             onSendTerminalCommand = sendTerminalCommand,
                             onSelectFileSuggestion = { path ->
                                 val next = applyAtMention(text, path)

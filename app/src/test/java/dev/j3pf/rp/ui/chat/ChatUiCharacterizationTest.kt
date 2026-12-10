@@ -201,7 +201,7 @@ class ChatUiCharacterizationTest {
         rule.onNodeWithContentDescription("Interrumpir").performClick()
         assertEquals(1, aborted)
 
-        rule.onNodeWithContentDescription("Menú").performClick()
+        rule.onNodeWithContentDescription("Adjuntar y acciones rápidas").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Comandos rápidos (/)").performClick()
         rule.waitForIdle()
@@ -340,8 +340,8 @@ class ChatUiCharacterizationTest {
             text = "",
             onOpenDiff = { opened = true },
         )
-        rule.onNodeWithText("⎇ main *").assertIsDisplayed()
-        rule.onNodeWithText("⎇ main *").performClick()
+        rule.onNodeWithText("⎇ main · 1").assertIsDisplayed()
+        rule.onNodeWithText("⎇ main · 1").performClick()
         assertTrue(opened, "La chip de rama abre la hoja de diff")
     }
 

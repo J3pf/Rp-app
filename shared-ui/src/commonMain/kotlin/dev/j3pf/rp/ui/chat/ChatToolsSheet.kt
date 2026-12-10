@@ -1,0 +1,516 @@
+package dev.j3pf.rp.ui.chat
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.j3pf.rp.protocol.AgentSummary
+import dev.j3pf.rp.ui.theme.RpColors
+
+internal enum class ChatToolActionId {
+    DIFF,
+    FILES,
+    LIVE_TERMINAL,
+    MEMORY,
+    GENTLE_CONTROL,
+    SEARCH,
+    DOWNLOAD,
+    SNAPSHOT_TERM,
+    INFO,
+}
+
+/**
+ * Formats the clickable Git branch pill for the chat header subtitle, folding the changed-file
+ * count directly into the branch pill so we never need a duplicate `Diff (N)` chip in top bar actions.
+ */
+internal fun formatGitBranchBadge(
+    rawBranch: String?,
+    diffFileCount: Int,
+): Pair<String, Boolean>? {
+    val trimmed = rawBranch?.trim().orEmpty()
+    if (trimmed.isEmpty()) return null
+    val hadDirtyMarker = trimmed.endsWith(" *") || trimmed.endsWith("*")
+    val cleanBranch = trimmed.removeSuffix(" *").removeSuffix("*").trim()
+    if (cleanBranch.isEmpty()) return null
+    return when {
+        diffFileCount > 0 -> "⎇ $cleanBranch · $diffFileCount" to true
+        hadDirtyMarker -> "⎇ $cleanBranch *" to true
+        else -> "⎇ $cleanBranch" to false
+    }
+}
+
+/**
+ * Voice mode only claims header space while actively listening/speaking or enabled;
+ * when inactive it lives inside [ChatToolsSheet].
+ */
+internal fun shouldShowVoiceHeaderAction(
+    hasVoiceToggle: Boolean,
+    handsFreeVoice: Boolean,
+    isSpeaking: Boolean,
+): Boolean = hasVoiceToggle && (handsFreeVoice || isSpeaking)
+
+internal fun resolveAvailableChatToolActions(
+    agent: AgentSummary?,
+    readOnly: Boolean,
+    hasBrowseFiles: Boolean,
+    hasLiveTerminal: Boolean,
+    hasBrowseMemory: Boolean,
+    hasGentleControl: Boolean,
+    hasDownloadFile: Boolean,
+    canPeekTerminal: Boolean,
+): List<ChatToolActionId> {
+    val canHostInteract = !readOnly && agent?.online == true && !agent.redacted
+    return buildList {
+        if (agent != null) add(ChatToolActionId.DIFF)
+        if (canHostInteract && hasBrowseFiles) add(ChatToolActionId.FILES)
+        if (canHostInteract && hasLiveTerminal) add(ChatToolActionId.LIVE_TERMINAL)
+        if (canHostInteract && hasBrowseMemory) add(ChatToolActionId.MEMORY)
+        if (!readOnly && hasGentleControl && supportsGentleControl(agent)) add(ChatToolActionId.GENTLE_CONTROL)
+        add(ChatToolActionId.SEARCH)
+        if (canHostInteract && hasDownloadFile) add(ChatToolActionId.DOWNLOAD)
+        if (canPeekTerminal) add(ChatToolActionId.SNAPSHOT_TERM)
+        add(ChatToolActionId.INFO)
+    }
+}
+
+private data class ChatToolTileSpec(
+    val id: ChatToolActionId,
+    val label: String,
+    val icon: ImageVector,
+    val badge: String? = null,
+    val emphasized: Boolean = false,
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ChatToolsSheet(
+    agent: AgentSummary?,
+    readOnly: Boolean,
+    diffFileCount: Int,
+    handsFreeVoice: Boolean,
+    hideToolCalls: Boolean,
+    showQuickShortcuts: Boolean,
+    hasQuickShortcuts: Boolean,
+    muted: Boolean,
+    chatFontScale: Float,
+    chatMessageSpacing: String,
+    hasBrowseFiles: Boolean,
+    hasLiveTerminal: Boolean,
+    hasBrowseMemory: Boolean,
+    hasGentleControl: Boolean,
+    hasDownloadFile: Boolean,
+    canPeekTerminal: Boolean,
+    hasHandsFreeVoice: Boolean,
+    hasToggleQuickShortcuts: Boolean,
+    onDismiss: () -> Unit,
+    onAction: (ChatToolActionId) -> Unit,
+    onToggleHandsFreeVoice: () -> Unit,
+    onToggleHideToolCalls: () -> Unit,
+    onToggleQuickShortcuts: () -> Unit,
+    onToggleMute: () -> Unit,
+    onFontScaleChange: (Float) -> Unit,
+    onMessageSpacingChange: (String) -> Unit,
+    onRequestQuit: () -> Unit,
+    onForget: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val availableIds =
+        resolveAvailableChatToolActions(
+            agent = agent,
+            readOnly = readOnly,
+            hasBrowseFiles = hasBrowseFiles,
+            hasLiveTerminal = hasLiveTerminal,
+            hasBrowseMemory = hasBrowseMemory,
+            hasGentleControl = hasGentleControl,
+            hasDownloadFile = hasDownloadFile,
+            canPeekTerminal = canPeekTerminal,
+        )
+    val gentleModeRaw = agent?.gentleMode?.trim()?.lowercase()?.takeIf { it.isNotBlank() && it != "unknown" }
+    val tiles =
+        availableIds.map { id ->
+            when (id) {
+                ChatToolActionId.DIFF ->
+                    ChatToolTileSpec(
+                        id = id,
+                        label = "Diff Git",
+                        icon = Icons.Filled.Code,
+                        badge = if (diffFileCount > 0) "$diffFileCount" else null,
+                        emphasized = diffFileCount > 0,
+                    )
+                ChatToolActionId.FILES ->
+                    ChatToolTileSpec(id = id, label = "Archivos", icon = Icons.Filled.Folder)
+                ChatToolActionId.LIVE_TERMINAL ->
+                    ChatToolTileSpec(id = id, label = "Terminal", icon = Icons.Filled.Terminal)
+                ChatToolActionId.MEMORY ->
+                    ChatToolTileSpec(id = id, label = "Engram", icon = Icons.Filled.Psychology)
+                ChatToolActionId.GENTLE_CONTROL ->
+                    ChatToolTileSpec(
+                        id = id,
+                        label = "Gentle",
+                        icon = Icons.Filled.Tune,
+                        badge = gentleModeRaw?.uppercase(),
+                        emphasized = gentleModeRaw == "yolo" || gentleModeRaw == "super-yolo",
+                    )
+                ChatToolActionId.SEARCH ->
+                    ChatToolTileSpec(id = id, label = "Buscar", icon = Icons.Filled.Search)
+                ChatToolActionId.DOWNLOAD ->
+                    ChatToolTileSpec(id = id, label = "Descargar", icon = Icons.Filled.Download)
+                ChatToolActionId.SNAPSHOT_TERM ->
+                    ChatToolTileSpec(id = id, label = "Snapshot", icon = Icons.Filled.Computer)
+                ChatToolActionId.INFO ->
+                    ChatToolTileSpec(id = id, label = "Información", icon = Icons.Filled.Info)
+            }
+        }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Herramientas del chat",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    val subtitle =
+                        listOfNotNull(
+                            agent?.launcher?.takeIf { it.isNotBlank() },
+                            agent?.gitBranch?.takeIf { it.isNotBlank() && !agent.redacted }?.let { "⎇ $it" },
+                        ).joinToString(" · ")
+                    if (subtitle.isNotBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Filled.Close, contentDescription = "Cerrar")
+                }
+            }
+
+            // 1. Quick actions grid (3 columns)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                tiles.chunked(3).forEach { rowTiles ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        rowTiles.forEach { tile ->
+                            ChatToolGridTile(
+                                spec = tile,
+                                onClick = {
+                                    onDismiss()
+                                    onAction(tile.id)
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        repeat(3 - rowTiles.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+            // 2. Quick toggles
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Opciones rápidas",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+                if (hasHandsFreeVoice) {
+                    ChatToolSwitchRow(
+                        label = "Modo manos libres (voz)",
+                        checked = handsFreeVoice,
+                        onToggle = onToggleHandsFreeVoice,
+                    )
+                }
+                ChatToolSwitchRow(
+                    label = "Ocultar bloques de herramientas",
+                    checked = hideToolCalls,
+                    onToggle = onToggleHideToolCalls,
+                )
+                if (!readOnly && hasToggleQuickShortcuts && hasQuickShortcuts) {
+                    ChatToolSwitchRow(
+                        label = "Comandos rápidos (/)",
+                        checked = showQuickShortcuts,
+                        onToggle = onToggleQuickShortcuts,
+                    )
+                }
+                ChatToolSwitchRow(
+                    label = "Silenciar notificaciones del agente",
+                    checked = muted,
+                    onToggle = onToggleMute,
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+            // 3. Reading preferences
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Lectura",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Tamaño de letra (${(chatFontScale * 100).toInt()}%)",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(
+                            onClick = { onFontScaleChange((chatFontScale - 0.10f).coerceAtLeast(0.80f)) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        ) {
+                            Text("A-", fontWeight = FontWeight.Bold)
+                        }
+                        if (kotlin.math.abs(chatFontScale - 1.0f) > 0.03f) {
+                            TextButton(
+                                onClick = { onFontScaleChange(1.0f) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text("100%", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                        TextButton(
+                            onClick = { onFontScaleChange((chatFontScale + 0.10f).coerceAtMost(1.45f)) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        ) {
+                            Text("A+", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Espaciado",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            "compact" to "Compacto",
+                            "normal" to "Normal",
+                            "spacious" to "Amplio",
+                        ).forEach { (id, label) ->
+                            FilterChip(
+                                selected = chatMessageSpacing == id,
+                                onClick = { onMessageSpacingChange(id) },
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                                shape = RoundedCornerShape(999.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 4. Session lifecycle action
+            if (!readOnly && agent != null) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                if (agent.online) {
+                    OutlinedButton(
+                        onClick = {
+                            onDismiss()
+                            onRequestQuit()
+                        },
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Cerrar agente (/quit)", color = MaterialTheme.colorScheme.error)
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = {
+                            onDismiss()
+                            onForget()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Olvidar agente")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatToolGridTile(
+    spec: ChatToolTileSpec,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val containerColor =
+        if (spec.emphasized) {
+            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        }
+    val contentColor =
+        if (spec.emphasized) {
+            MaterialTheme.colorScheme.onTertiaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        }
+    val borderColor =
+        if (spec.emphasized) {
+            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)
+        } else {
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier =
+            modifier
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(onClick = onClick),
+    ) {
+        Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp)) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = spec.icon,
+                    contentDescription = spec.label,
+                    tint = contentColor,
+                    modifier = Modifier.size(22.dp),
+                )
+                Text(
+                    text = spec.label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = contentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            if (!spec.badge.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = if (spec.emphasized) RpColors.warning.copy(alpha = 0.25f) else MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.align(Alignment.TopEnd),
+                ) {
+                    Text(
+                        text = spec.badge,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        color = if (spec.emphasized) RpColors.warning else MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatToolSwitchRow(
+    label: String,
+    checked: Boolean,
+    onToggle: () -> Unit,
+) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(onClick = onToggle)
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f).padding(end = 12.dp),
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = { onToggle() },
+        )
+    }
+}

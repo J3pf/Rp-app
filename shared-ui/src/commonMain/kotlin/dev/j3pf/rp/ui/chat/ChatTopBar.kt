@@ -20,16 +20,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -272,6 +268,7 @@ fun ChatTopBar(
     var downloadFilePathInput by remember { mutableStateOf("") }
     var showSearchBar by remember { mutableStateOf(false) }
     var showTerminalBar by remember { mutableStateOf(false) }
+    var showToolsSheet by remember { mutableStateOf(false) }
     val catalog =
         remember(agent?.launcher, agent?.model?.id, agent?.model?.provider) {
             SlashCommandCatalogs.resolve(agent)
@@ -366,9 +363,9 @@ fun ChatTopBar(
                                 }
                             }
                             val rawBranch = if (isRedacted) null else agent.gitBranch
-                            val hasChanges = diffFileCount > 0 || rawBranch?.endsWith(" *") == true
-                            if (!rawBranch.isNullOrBlank()) {
-                                val cleanBranch = rawBranch.removeSuffix(" *").trim()
+                            val branchBadge = formatGitBranchBadge(rawBranch, diffFileCount)
+                            if (branchBadge != null) {
+                                val (branchLabel, hasChanges) = branchBadge
                                 Surface(
                                     shape = RoundedCornerShape(4.dp),
                                     color =
@@ -380,7 +377,7 @@ fun ChatTopBar(
                                     modifier = Modifier.clickable { onOpenDiff() },
                                 ) {
                                     Text(
-                                        "⎇ $cleanBranch${if (hasChanges) " *" else ""}",
+                                        branchLabel,
                                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
                                         style = MaterialTheme.typography.labelSmall,
                                         color =
@@ -425,47 +422,29 @@ fun ChatTopBar(
                 }
             },
             actions = {
-                if (diffFileCount > 0) {
-                    AssistChip(
-                        onClick = onOpenDiff,
-                        label = { Text("Diff ($diffFileCount)", style = MaterialTheme.typography.labelSmall) },
-                        colors =
-                            AssistChipDefaults.assistChipColors(
-                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                                labelColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                            ),
-                        border = null,
-                        modifier = Modifier.padding(end = 4.dp),
-                    )
-                }
-                if (onToggleHandsFreeVoice != null) {
+                if (shouldShowVoiceHeaderAction(onToggleHandsFreeVoice != null, handsFreeVoice, isSpeaking)) {
                     IconButton(
                         onClick = {
                             if (isSpeaking && onStopSpeaking != null) {
                                 onStopSpeaking()
                             } else {
-                                onToggleHandsFreeVoice()
+                                onToggleHandsFreeVoice?.invoke()
                             }
                         },
                     ) {
                         Icon(
-                            imageVector =
-                                if (handsFreeVoice) {
-                                    Icons.AutoMirrored.Filled.VolumeUp
-                                } else {
-                                    Icons.AutoMirrored.Filled.VolumeOff
-                                },
+                            imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                             contentDescription =
-                                when {
-                                    isSpeaking -> "Detener lectura en voz alta"
-                                    handsFreeVoice -> "Desactivar modo manos libres (voz)"
-                                    else -> "Activar modo manos libres (voz)"
+                                if (isSpeaking) {
+                                    "Detener lectura en voz alta"
+                                } else {
+                                    "Desactivar modo manos libres (voz)"
                                 },
                             tint =
-                                when {
-                                    isSpeaking -> MaterialTheme.colorScheme.tertiary
-                                    handsFreeVoice -> MaterialTheme.colorScheme.primary
-                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                if (isSpeaking) {
+                                    MaterialTheme.colorScheme.tertiary
+                                } else {
+                                    MaterialTheme.colorScheme.primary
                                 },
                         )
                     }
@@ -479,17 +458,10 @@ fun ChatTopBar(
                         )
                     }
                 }
-                IconButton(
-                    onClick = {
-                        showSearchBar = !showSearchBar
-                        if (!showSearchBar && searchQuery.isNotEmpty()) {
-                            onSearchQueryChange("")
-                        }
-                    },
-                ) {
+                IconButton(onClick = { showToolsSheet = true }) {
                     Icon(
-                        Icons.Filled.Search,
-                        contentDescription = "Buscar en el chat",
+                        Icons.Filled.MoreVert,
+                        contentDescription = "Herramientas del chat",
                         tint =
                             if (showSearchBar || searchQuery.isNotBlank() || hideToolCalls) {
                                 MaterialTheme.colorScheme.primary
@@ -497,211 +469,6 @@ fun ChatTopBar(
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
                     )
-                }
-                var menu by remember { mutableStateOf(false) }
-                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Menú") }
-                DropdownMenu(menu, { menu = false }) {
-                    if (agent != null) {
-                        DropdownMenuItem(
-                            text = { Text("Revisar cambios Git (Diff)") },
-                            onClick = {
-                                menu = false
-                                onOpenDiff()
-                            },
-                        )
-                    }
-                    if (onToggleHandsFreeVoice != null) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    if (handsFreeVoice) {
-                                        "Desactivar manos libres (voz)"
-                                    } else {
-                                        "Modo manos libres (voz)"
-                                    },
-                                )
-                            },
-                            onClick = {
-                                menu = false
-                                onToggleHandsFreeVoice()
-                            },
-                        )
-                    }
-                    if (!readOnly && onBrowseFiles != null && agent?.online == true && !agent.redacted) {
-                        DropdownMenuItem(
-                            text = { Text("Explorar archivos…") },
-                            onClick = {
-                                menu = false
-                                onBrowseFiles()
-                            },
-                        )
-                    }
-                    if (!readOnly && onBrowseMemory != null && agent?.online == true && !agent.redacted) {
-                        DropdownMenuItem(
-                            text = { Text("Memoria Engram…") },
-                            onClick = {
-                                menu = false
-                                onBrowseMemory()
-                            },
-                        )
-                    }
-                    if (!readOnly && onOpenGentleControl != null && supportsGentleControl(agent)) {
-                        DropdownMenuItem(
-                            text = { Text("Control Gentle…") },
-                            onClick = {
-                                menu = false
-                                onOpenGentleControl()
-                            },
-                        )
-                    }
-                    if (!readOnly && onDownloadFile != null && agent?.online == true && !agent.redacted) {
-                        DropdownMenuItem(
-                            text = { Text("Descargar archivo de la PC…") },
-                            onClick = {
-                                menu = false
-                                showDownloadFileDialog = true
-                            },
-                        )
-                    }
-                    if (!readOnly && onOpenLiveTerminal != null && agent?.online == true && !agent.redacted) {
-                        DropdownMenuItem(
-                            text = { Text("Terminal en vivo") },
-                            onClick = {
-                                menu = false
-                                onOpenLiveTerminal()
-                            },
-                        )
-                    }
-                    if (canPeekTerminal) {
-                        DropdownMenuItem(
-                            text = { Text("Snapshot terminal (/term)") },
-                            onClick = {
-                                menu = false
-                                showTerminalBar = true
-                                onSendTerminalCommand("/term")
-                            },
-                        )
-                    }
-                    if (!readOnly && onToggleQuickShortcuts != null && catalog.quickShortcuts.isNotEmpty()) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    if (showQuickShortcuts) {
-                                        "Ocultar comandos (/)"
-                                    } else {
-                                        "Comandos rápidos (/)"
-                                    },
-                                )
-                            },
-                            onClick = {
-                                menu = false
-                                onToggleQuickShortcuts()
-                            },
-                        )
-                    }
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                if (hideToolCalls) {
-                                    "Mostrar bloques de herramientas"
-                                } else {
-                                    "Ocultar bloques de herramientas"
-                                },
-                            )
-                        },
-                        onClick = {
-                            menu = false
-                            onToggleHideToolCalls()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text("Letra (${(chatFontScale * 100).toInt()}%)")
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    TextButton(
-                                        onClick = { onFontScaleChange((chatFontScale - 0.10f).coerceAtLeast(0.80f)) },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                    ) {
-                                        Text("A-", fontWeight = FontWeight.Bold)
-                                    }
-                                    if (kotlin.math.abs(chatFontScale - 1.0f) > 0.03f) {
-                                        TextButton(
-                                            onClick = { onFontScaleChange(1.0f) },
-                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                                        ) {
-                                            Text("100%", style = MaterialTheme.typography.labelSmall)
-                                        }
-                                    }
-                                    TextButton(
-                                        onClick = { onFontScaleChange((chatFontScale + 0.10f).coerceAtMost(1.45f)) },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                    ) {
-                                        Text("A+", fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
-                        },
-                        onClick = {},
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Espaciado de mensajes", style = MaterialTheme.typography.labelMedium)
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    listOf(
-                                        "compact" to "Compacto",
-                                        "normal" to "Normal",
-                                        "spacious" to "Amplio",
-                                    ).forEach { (id, label) ->
-                                        val selected = chatMessageSpacing == id
-                                        FilterChip(
-                                            selected = selected,
-                                            onClick = { onMessageSpacingChange(id) },
-                                            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
-                                            shape = RoundedCornerShape(999.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        },
-                        onClick = {},
-                    )
-                    DropdownMenuItem(text = { Text("Información") }, onClick = {
-                        menu = false
-                        onInfo()
-                    })
-                    DropdownMenuItem(
-                        text = {
-                            Text(if (muted) "Activar notificaciones del agente" else "Silenciar notificaciones del agente")
-                        },
-                        onClick = {
-                            menu = false
-                            onToggleMute()
-                        },
-                    )
-                    if (!readOnly && agent != null && agent.online) {
-                        DropdownMenuItem(
-                            text = { Text("Cerrar agente (/quit)", color = MaterialTheme.colorScheme.error) },
-                            onClick = {
-                                menu = false
-                                showQuitDialog = true
-                            },
-                        )
-                    }
-                    if (!readOnly && agent != null && !agent.online) {
-                        DropdownMenuItem(text = { Text("Olvidar agente") }, onClick = {
-                            menu = false
-                            onForget()
-                        })
-                    }
                 }
             },
         )
@@ -726,7 +493,7 @@ fun ChatTopBar(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .clickable { onInfo() },
+                        .clickable { showToolsSheet = true },
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
@@ -1061,6 +828,13 @@ fun ChatTopBar(
                                             Icon(Icons.Filled.Close, "Limpiar búsqueda", modifier = Modifier.size(16.dp))
                                         }
                                     }
+                                } else {
+                                    IconButton(
+                                        onClick = { showSearchBar = false },
+                                        modifier = Modifier.size(30.dp),
+                                    ) {
+                                        Icon(Icons.Filled.Close, "Cerrar búsqueda", modifier = Modifier.size(16.dp))
+                                    }
                                 }
                             },
                             modifier = Modifier.weight(1f),
@@ -1127,6 +901,59 @@ fun ChatTopBar(
                 }
             }
         }
+    }
+
+    if (showToolsSheet) {
+        ChatToolsSheet(
+            agent = agent,
+            readOnly = readOnly,
+            diffFileCount = diffFileCount,
+            handsFreeVoice = handsFreeVoice,
+            hideToolCalls = hideToolCalls,
+            showQuickShortcuts = showQuickShortcuts,
+            hasQuickShortcuts = catalog.quickShortcuts.isNotEmpty(),
+            muted = muted,
+            chatFontScale = chatFontScale,
+            chatMessageSpacing = chatMessageSpacing,
+            hasBrowseFiles = onBrowseFiles != null,
+            hasLiveTerminal = onOpenLiveTerminal != null,
+            hasBrowseMemory = onBrowseMemory != null,
+            hasGentleControl = onOpenGentleControl != null,
+            hasDownloadFile = onDownloadFile != null,
+            canPeekTerminal = canPeekTerminal,
+            hasHandsFreeVoice = onToggleHandsFreeVoice != null,
+            hasToggleQuickShortcuts = onToggleQuickShortcuts != null,
+            onDismiss = { showToolsSheet = false },
+            onAction = { actionId ->
+                when (actionId) {
+                    ChatToolActionId.DIFF -> onOpenDiff()
+                    ChatToolActionId.FILES -> onBrowseFiles?.invoke()
+                    ChatToolActionId.LIVE_TERMINAL -> onOpenLiveTerminal?.invoke()
+                    ChatToolActionId.MEMORY -> onBrowseMemory?.invoke()
+                    ChatToolActionId.GENTLE_CONTROL -> onOpenGentleControl?.invoke()
+                    ChatToolActionId.SEARCH -> {
+                        showSearchBar = !showSearchBar
+                        if (!showSearchBar && searchQuery.isNotEmpty()) {
+                            onSearchQueryChange("")
+                        }
+                    }
+                    ChatToolActionId.DOWNLOAD -> showDownloadFileDialog = true
+                    ChatToolActionId.SNAPSHOT_TERM -> {
+                        showTerminalBar = true
+                        onSendTerminalCommand?.invoke("/term")
+                    }
+                    ChatToolActionId.INFO -> onInfo()
+                }
+            },
+            onToggleHandsFreeVoice = { onToggleHandsFreeVoice?.invoke() },
+            onToggleHideToolCalls = onToggleHideToolCalls,
+            onToggleQuickShortcuts = { onToggleQuickShortcuts?.invoke() },
+            onToggleMute = onToggleMute,
+            onFontScaleChange = onFontScaleChange,
+            onMessageSpacingChange = onMessageSpacingChange,
+            onRequestQuit = { showQuitDialog = true },
+            onForget = onForget,
+        )
     }
 
     if (showQuitDialog) {

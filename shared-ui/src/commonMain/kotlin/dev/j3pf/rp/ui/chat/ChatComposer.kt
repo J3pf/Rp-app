@@ -21,17 +21,23 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -103,6 +109,26 @@ data class ChatComposerState(
     val fileSuggestions: List<HostFileEntry> = emptyList(),
 )
 
+internal enum class ComposerPlusActionId {
+    DOCUMENT,
+    GALLERY,
+    CAMERA,
+    QUICK_TERMINAL,
+    QUICK_SHORTCUTS,
+}
+
+internal fun resolveComposerPlusItems(
+    canQuickTerm: Boolean,
+    hasQuickShortcuts: Boolean,
+): List<ComposerPlusActionId> =
+    buildList {
+        add(ComposerPlusActionId.DOCUMENT)
+        add(ComposerPlusActionId.GALLERY)
+        add(ComposerPlusActionId.CAMERA)
+        if (canQuickTerm) add(ComposerPlusActionId.QUICK_TERMINAL)
+        if (hasQuickShortcuts) add(ComposerPlusActionId.QUICK_SHORTCUTS)
+    }
+
 @Immutable
 data class ChatComposerActions(
     val onTextChange: (String) -> Unit,
@@ -118,6 +144,7 @@ data class ChatComposerActions(
     val onVoiceStop: () -> Unit,
     val onAbort: () -> Unit = {},
     val onDismissShortcuts: () -> Unit = {},
+    val onToggleQuickShortcuts: (() -> Unit)? = null,
     val onPreviewAttachment: (String) -> Unit = {},
     val onSendTerminalCommand: ((String) -> Unit)? = null,
     val onSelectFileSuggestion: ((String) -> Unit)? = null,
@@ -222,6 +249,7 @@ fun ChatComposer(
     val onVoiceStop = actions.onVoiceStop
     val onAbort = actions.onAbort
     val onDismissShortcuts = actions.onDismissShortcuts
+    val onToggleQuickShortcuts = actions.onToggleQuickShortcuts
     val onSendTerminalCommand = actions.onSendTerminalCommand
 
     var attachMenu by remember { mutableStateOf(false) }
@@ -558,40 +586,14 @@ fun ChatComposer(
                 }
             }
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val hasQuickShortcutsAction = onToggleQuickShortcuts != null && catalog.quickShortcuts.isNotEmpty()
+                val plusItems = resolveComposerPlusItems(canQuickTerm = canQuickTerm, hasQuickShortcuts = hasQuickShortcutsAction)
+                val hasActiveComposerTool = (showQuickTermBar && canQuickTerm) || showShortcuts
                 Column {
                     Surface(
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                    ) {
-                        IconButton(onClick = { attachMenu = true }, modifier = Modifier.size(40.dp)) {
-                            Icon(Icons.Filled.AttachFile, "Adjuntar", modifier = Modifier.size(19.dp))
-                        }
-                    }
-                    DropdownMenu(attachMenu, { attachMenu = false }) {
-                        DropdownMenuItem(text = { Text("Archivo") }, onClick = {
-                            attachMenu = false
-                            onPickDocuments()
-                        })
-                        DropdownMenuItem(text = { Text("Foto de la galería") }, onClick = {
-                            attachMenu = false
-                            onPickImages()
-                        })
-                        DropdownMenuItem(text = { Text("Cámara") }, onClick = {
-                            attachMenu = false
-                            onCameraCapture()
-                        })
-                    }
-                }
-                if (canQuickTerm) {
-                    Surface(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            showQuickTermBar = !showQuickTermBar
-                        },
-                        shape = CircleShape,
                         color =
-                            if (showQuickTermBar) {
+                            if (hasActiveComposerTool) {
                                 MaterialTheme.colorScheme.primaryContainer
                             } else {
                                 MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
@@ -599,40 +601,101 @@ fun ChatComposer(
                         border =
                             BorderStroke(
                                 1.dp,
-                                if (showQuickTermBar) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                                if (hasActiveComposerTool) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
                                 } else {
                                     MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
                                 },
                             ),
-                        modifier =
-                            Modifier
-                                .size(40.dp)
-                                .semantics {
-                                    contentDescription =
-                                        if (showQuickTermBar) {
-                                            "Ocultar barra de teclas de terminal"
-                                        } else {
-                                            "Mostrar barra de teclas de terminal"
-                                        }
-                                },
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = ">_",
-                                style =
-                                    MaterialTheme.typography.labelMedium.copy(
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp,
-                                    ),
-                                color =
-                                    if (showQuickTermBar) {
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                attachMenu = true
+                            },
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.Add,
+                                contentDescription = "Adjuntar y acciones rápidas",
+                                tint =
+                                    if (hasActiveComposerTool) {
                                         MaterialTheme.colorScheme.onPrimaryContainer
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     },
+                                modifier = Modifier.size(21.dp),
                             )
+                        }
+                    }
+                    DropdownMenu(attachMenu, { attachMenu = false }) {
+                        plusItems.forEachIndexed { idx, item ->
+                            if (idx == 3) {
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                            }
+                            when (item) {
+                                ComposerPlusActionId.DOCUMENT ->
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Filled.AttachFile, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                        text = { Text("Archivo") },
+                                        onClick = {
+                                            attachMenu = false
+                                            onPickDocuments()
+                                        },
+                                    )
+                                ComposerPlusActionId.GALLERY ->
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                        text = { Text("Foto de la galería") },
+                                        onClick = {
+                                            attachMenu = false
+                                            onPickImages()
+                                        },
+                                    )
+                                ComposerPlusActionId.CAMERA ->
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Filled.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                        text = { Text("Cámara") },
+                                        onClick = {
+                                            attachMenu = false
+                                            onCameraCapture()
+                                        },
+                                    )
+                                ComposerPlusActionId.QUICK_TERMINAL ->
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Filled.Terminal, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                        text = {
+                                            Text(
+                                                if (showQuickTermBar) {
+                                                    "Ocultar teclas de terminal"
+                                                } else {
+                                                    "Teclas de terminal (>_)"
+                                                },
+                                            )
+                                        },
+                                        onClick = {
+                                            attachMenu = false
+                                            showQuickTermBar = !showQuickTermBar
+                                        },
+                                    )
+                                ComposerPlusActionId.QUICK_SHORTCUTS ->
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Filled.Bolt, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                        text = {
+                                            Text(
+                                                if (showShortcuts) {
+                                                    "Ocultar comandos (/)"
+                                                } else {
+                                                    "Comandos rápidos (/)"
+                                                },
+                                            )
+                                        },
+                                        onClick = {
+                                            attachMenu = false
+                                            onToggleQuickShortcuts?.invoke()
+                                        },
+                                    )
+                            }
                         }
                     }
                 }
