@@ -569,6 +569,11 @@ class NotificationFactory internal constructor(
                 }
             val cleanTask = cleanPreview(rawTask, maxLen = 100)
 
+            val oscProgress = primary.progress?.takeIf { it in 0..100 }
+            val hasDeterminateProgress = hasTodos || oscProgress != null
+            val progressCurrent = if (hasTodos) doneTodos else (oscProgress ?: 0)
+            val progressMax = if (hasTodos) totalTodos.coerceAtLeast(1) else 100
+
             val title: String
             val subText: String
             val text: String
@@ -604,10 +609,10 @@ class NotificationFactory internal constructor(
                         }
                     }
                 shortCritical =
-                    if (hasTodos) {
-                        "${truncate(parts.project, 10)} $doneTodos/$totalTodos"
-                    } else {
-                        truncate(parts.project, 12)
+                    when {
+                        hasTodos -> "${truncate(parts.project, 10)} $doneTodos/$totalTodos"
+                        oscProgress != null -> "${truncate(parts.project, 10)} $oscProgress%"
+                        else -> truncate(parts.project, 12)
                     }
             } else {
                 val otherProjects = allWorking.drop(1).map { parseAgentParts(it).project }.distinct()
@@ -672,7 +677,7 @@ class NotificationFactory internal constructor(
                         append(',')
                     }
                 }
-            val signature = "$channel|$targetTag|$id|${allWorking.size}|$title|$subText|$text|$doneTodos/$totalTodos"
+            val signature = "$channel|$targetTag|$id|${allWorking.size}|$title|$subText|$text|$doneTodos/$totalTodos|$oscProgress"
             val isTrackedActive =
                 currentWorkingNotifId == id &&
                     currentWorkingNotifTag == targetTag &&
@@ -713,7 +718,7 @@ class NotificationFactory internal constructor(
                     .setOngoing(true)
                     .setSilent(true)
                     .setOnlyAlertOnce(true)
-                    .setProgress(if (hasTodos) totalTodos.coerceAtLeast(1) else 100, if (hasTodos) doneTodos else 0, !hasTodos)
+                    .setProgress(progressMax, progressCurrent, !hasDeterminateProgress)
                     .setWhen(startTime)
                     .setShowWhen(true)
                     .setUsesChronometer(!isPromotedCapable)
@@ -754,13 +759,13 @@ class NotificationFactory internal constructor(
                     putBoolean("android.styledByProgress", true)
                     putBoolean("android.requestPromotedOngoing", true)
                     putString("android.shortCriticalText", shortCritical)
-                    putInt(Notification.EXTRA_PROGRESS, if (hasTodos) doneTodos else 0)
-                    putInt(Notification.EXTRA_PROGRESS_MAX, if (hasTodos) totalTodos.coerceAtLeast(1) else 100)
-                    putBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, !hasTodos)
+                    putInt(Notification.EXTRA_PROGRESS, progressCurrent)
+                    putInt(Notification.EXTRA_PROGRESS_MAX, progressMax)
+                    putBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, !hasDeterminateProgress)
                     putParcelableArrayList("android.progressPoints", ArrayList<Bundle>())
                     val segment =
                         Bundle().apply {
-                            putInt("length", if (hasTodos) totalTodos.coerceAtLeast(1) else 100)
+                            putInt("length", progressMax)
                             putInt("colorInt", ACCENT_COLOR_ARGB)
                             putInt("id", 0)
                             putInt("semanticStyle", 0)

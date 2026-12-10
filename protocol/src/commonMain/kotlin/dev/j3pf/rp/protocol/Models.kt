@@ -169,7 +169,14 @@ data class AgentSummary(
     val contextWindow: Int? = null,
     val contextPercent: Int? = null,
     val devPorts: List<DevPort> = emptyList(),
-)
+    val progress: Int? = null,
+) {
+    init {
+        if (progress != null) {
+            require(progress in 0..100) { "AgentSummary.progress must be in 0..100, got $progress" }
+        }
+    }
+}
 
 data class HerdrTabMeta(
     val orderIndex: Int? = null,

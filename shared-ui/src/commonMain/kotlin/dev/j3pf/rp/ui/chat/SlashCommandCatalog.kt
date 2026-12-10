@@ -217,7 +217,7 @@ object SlashCommandCatalogs {
             launcher == "agy" || launcher == "antigravity" -> ANTIGRAVITY
             launcher == "claude" || launcher == "claude-code" -> CLAUDE
             launcher == "codex" -> CODEX
-            launcher == "gentle-shell" || launcher == "gentle-shell-desktop" || launcher == "opencode" -> GENTLE_SHELL
+            launcher == "gentle-shell" || launcher == "gentle-shell-desktop" || launcher == "gentle-shell-server" || launcher == "opencode" -> GENTLE_SHELL
             launcher == "bash" || launcher == "zsh" || launcher == "sh" || launcher == "tmux" || launcher == "terminal" -> TERMINAL
             launcher == "pi" -> PI
             modelId == "antigravity" -> ANTIGRAVITY

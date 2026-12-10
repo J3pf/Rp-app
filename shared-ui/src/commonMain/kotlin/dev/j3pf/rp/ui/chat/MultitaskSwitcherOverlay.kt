@@ -495,7 +495,7 @@ private fun galleryLauncherAccent(launcher: String?): Color =
 internal fun galleryLauncherGlyph(launcher: String?): String =
     when (launcher?.lowercase()) {
         "agy" -> "✦"
-        "pi", "gentle-shell", "gentle-shell-desktop" -> "π"
+        "pi", "gentle-shell", "gentle-shell-desktop", "gentle-shell-server" -> "π"
         "claude", "claude-code" -> "✳"
         "codex" -> "⌘"
         "gemini" -> "✧"

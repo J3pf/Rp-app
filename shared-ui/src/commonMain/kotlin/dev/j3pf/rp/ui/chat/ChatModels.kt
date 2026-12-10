@@ -48,7 +48,8 @@ fun supportsQuickTerminalBar(agent: AgentSummary?): Boolean {
         launcher.isEmpty() ||
             launcher == "pi" ||
             launcher == "gentle-shell" ||
-            launcher == "gentle-shell-desktop"
+            launcher == "gentle-shell-desktop" ||
+            launcher == "gentle-shell-server"
     return isBridged || !isNativePiLauncher
 }
 

@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
@@ -611,7 +613,11 @@ fun AgentCard(
                     ?.takeIf {
                         it.isNotBlank() && !it.equals("agy", ignoreCase = true) && !it.equals("pi", ignoreCase = true)
                     }?.let { raw ->
-                        if (raw.equals("gentle-shell-desktop", ignoreCase = true)) "desktop" else raw
+                        when {
+                            raw.equals("gentle-shell-desktop", ignoreCase = true) -> "desktop"
+                            raw.equals("gentle-shell-server", ignoreCase = true) -> "server"
+                            else -> raw
+                        }
                     }
             val modeTag = a.gentleMode?.takeIf { it != "unknown" }?.uppercase()
 
@@ -661,6 +667,30 @@ fun AgentCard(
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
+                    )
+                }
+            }
+
+            val oscProgress = a.progress?.takeIf { a.online && it in 0..100 }
+            if (oscProgress != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { oscProgress / 100f },
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(999.dp)),
+                    )
+                    Text(
+                        text = "$oscProgress%",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
             }

@@ -55,6 +55,7 @@ class AgentsRepository
         @AppScope private val scope: CoroutineScope,
     ) : AgentsGate {
         private val liveDevPorts = MutableStateFlow<Map<String, List<DevPort>>>(emptyMap())
+        private val liveProgress = MutableStateFlow<Map<String, Int>>(emptyMap())
 
         /** Todos los agentes con su contador de prompts abiertos. */
         override val agents: Flow<List<AgentSummary>> =
@@ -63,11 +64,19 @@ class AgentsRepository
                     if (s == null) {
                         emptyFlow()
                     } else {
-                        combine(dao.observe(s.relayId), liveDevPorts) { list, ports ->
+                        combine(dao.observe(s.relayId), liveDevPorts, liveProgress) { list, ports, progressByAgent ->
                             list.map { row ->
                                 val model = row.agent.toModel(row.openPrompts)
                                 val activePorts = if (model.online && !model.redacted) ports[model.agentId].orEmpty() else emptyList()
-                                if (activePorts.isEmpty()) model else model.copy(devPorts = activePorts)
+                                val activeProgress = if (model.online) progressByAgent[model.agentId] else null
+                                if (activePorts.isEmpty() && activeProgress == null) {
+                                    model
+                                } else {
+                                    model.copy(
+                                        devPorts = activePorts,
+                                        progress = activeProgress,
+                                    )
+                                }
                             }
                         }
                     }
@@ -85,10 +94,18 @@ class AgentsRepository
                     if (s == null) {
                         emptyFlow()
                     } else {
-                        combine(dao.observeOne(s.relayId, agentId), liveDevPorts) { row, ports ->
+                        combine(dao.observeOne(s.relayId, agentId), liveDevPorts, liveProgress) { row, ports, progressByAgent ->
                             val model = row?.agent?.toModel(row.openPrompts) ?: return@combine null
                             val activePorts = if (model.online && !model.redacted) ports[model.agentId].orEmpty() else emptyList()
-                            if (activePorts.isEmpty()) model else model.copy(devPorts = activePorts)
+                            val activeProgress = if (model.online) progressByAgent[model.agentId] else null
+                            if (activePorts.isEmpty() && activeProgress == null) {
+                                model
+                            } else {
+                                model.copy(
+                                    devPorts = activePorts,
+                                    progress = activeProgress,
+                                )
+                            }
                         }
                     }
                 }.distinctUntilChanged()
@@ -114,6 +131,12 @@ class AgentsRepository
                                     liveAgents
                                         .filter { it.online && !it.redacted && it.devPorts.isNotEmpty() }
                                         .associate { it.agentId to it.devPorts }
+                                liveProgress.value =
+                                    liveAgents
+                                        .mapNotNull { agent ->
+                                            val pct = agent.progress?.takeIf { agent.online && it in 0..100 }
+                                            pct?.let { agent.agentId to it }
+                                        }.toMap()
                                 dao.syncWelcome(
                                     relayId,
                                     mergedLive,
@@ -152,6 +175,19 @@ class AgentsRepository
                     u.upsert.forEach { s ->
                         if (s.online && !s.redacted && s.devPorts.isNotEmpty()) {
                             next[s.agentId] = s.devPorts
+                        } else {
+                            next.remove(s.agentId)
+                        }
+                    }
+                    u.remove.forEach { next.remove(it) }
+                    next
+                }
+                liveProgress.update { current ->
+                    val next = current.toMutableMap()
+                    u.upsert.forEach { s ->
+                        val pct = s.progress?.takeIf { s.online && it in 0..100 }
+                        if (pct != null) {
+                            next[s.agentId] = pct
                         } else {
                             next.remove(s.agentId)
                         }

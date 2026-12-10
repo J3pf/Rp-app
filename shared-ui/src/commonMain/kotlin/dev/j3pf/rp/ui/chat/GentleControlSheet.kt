@@ -120,6 +120,7 @@ internal fun supportsGentleControl(agent: AgentSummary?): Boolean {
     val launcher = agent.launcher?.lowercase()
     return launcher == "gentle-shell" ||
         launcher == "gentle-shell-desktop" ||
+        launcher == "gentle-shell-server" ||
         !agent.gentleMode.isNullOrBlank()
 }
 
