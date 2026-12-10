@@ -509,4 +509,87 @@ class NotificationFactoryTest {
             }
         }
     }
+
+    @Test
+    fun `settled publica MessagingStyle compatible con Android Auto y sanitiza markdown para voz`() {
+        runBlocking {
+            factory.showSettled(
+                PushSettledBody(
+                    agentId = "m:s",
+                    agentLabel = "api",
+                    preview = "## Listo\n```kotlin\nval x = 1\n```\nVer https://example.com/diff",
+                    machineId = "01MACH",
+                    machineName = "PC",
+                ),
+            )
+            val n = shadowOf(nm).getNotification(NotificationFactory.SETTLED_TAG, stableId("settled:m:s"))!!
+            val style = androidx.core.app.NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n)
+            assertNotNull(style)
+            assertFalse(style.isGroupConversation)
+            assertEquals("rp:user", style.user.key)
+            val msg = style.messages.single()
+            assertEquals("rp:agent:m:s", msg.person?.key)
+            assertFalse(msg.text.toString().contains("```"))
+            assertFalse(msg.text.toString().contains("https://"))
+
+            val reply = androidx.core.app.NotificationCompat.getAction(n, 0)!!
+            assertEquals(androidx.core.app.NotificationCompat.Action.SEMANTIC_ACTION_REPLY, reply.semanticAction)
+            assertFalse(reply.showsUserInterface)
+            assertFalse(reply.allowGeneratedReplies)
+            assertEquals(1, reply.remoteInputs?.size)
+            assertTrue(n.actions.single().isAuthenticationRequired)
+
+            val invisible = androidx.core.app.NotificationCompat.getInvisibleActions(n)
+            val markRead = invisible.single()
+            assertEquals(androidx.core.app.NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ, markRead.semanticAction)
+            assertFalse(markRead.showsUserInterface)
+            val markIntent = shadowOf(markRead.actionIntent).savedIntent
+            assertEquals(PromptActionReceiver.ACTION_MARK_READ, markIntent.action)
+            assertEquals(NotificationFactory.SETTLED_TAG, markIntent.getStringExtra(PromptActionReceiver.EXTRA_NOTIF_TAG))
+        }
+    }
+
+    @Test
+    fun `settled redactado nunca filtra preview en MessagingStyle`() {
+        runBlocking {
+            factory.showSettled(
+                PushSettledBody(
+                    agentId = "m:secret",
+                    agentLabel = "secret-repo",
+                    preview = "API_KEY=super-secret-value",
+                    machineId = "01MACH",
+                    machineName = "PC",
+                    redacted = true,
+                ),
+            )
+            val n = shadowOf(nm).getNotification(NotificationFactory.SETTLED_TAG, stableId("settled:m:secret"))!!
+            val style = androidx.core.app.NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n)!!
+            val msgText = style.messages.single().text.toString()
+            assertFalse(msgText.contains("super-secret-value"))
+            assertEquals(ctx.getString(R.string.channel_finished), msgText)
+        }
+    }
+
+    @Test
+    fun `prompt input publica MessagingStyle con reply y markAsRead manteniendo bloqueo en danger high`() {
+        runBlocking {
+            factory.showPrompt(body(kind = PromptKind.INPUT, category = PromptCategory.PERMISSION, danger = Danger.HIGH))
+            val n = posted()
+            val style = androidx.core.app.NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n)
+            assertNotNull(style)
+            assertFalse(style.isGroupConversation)
+            assertEquals("rp:agent:m:s", style.messages.single().person?.key)
+
+            val replyIdx = n.actions.indexOfFirst { it.title.toString() == "Responder" }
+            assertTrue(replyIdx >= 0)
+            val reply = androidx.core.app.NotificationCompat.getAction(n, replyIdx)!!
+            assertEquals(androidx.core.app.NotificationCompat.Action.SEMANTIC_ACTION_REPLY, reply.semanticAction)
+            assertFalse(reply.showsUserInterface)
+            assertTrue(n.actions[replyIdx].isAuthenticationRequired)
+
+            val markRead = androidx.core.app.NotificationCompat.getInvisibleActions(n).single()
+            assertEquals(androidx.core.app.NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ, markRead.semanticAction)
+            assertFalse(markRead.showsUserInterface)
+        }
+    }
 }

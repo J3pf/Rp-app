@@ -64,10 +64,12 @@ class PromptActionReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_ANSWER = "dev.j3pf.rp.action.ANSWER"
         const val ACTION_REPLY_AGENT = "dev.j3pf.rp.action.REPLY_AGENT"
+        const val ACTION_MARK_READ = "dev.j3pf.rp.action.MARK_AS_READ"
         const val EXTRA_PROMPT_ID = "promptId"
         const val EXTRA_AGENT_ID = "agentId"
         const val EXTRA_AGENT_LABEL = "agentLabel"
         const val EXTRA_NOTIF_ID = "notifId"
+        const val EXTRA_NOTIF_TAG = "notifTag"
         const val EXTRA_ANSWER_KIND = "answerKind"
         const val EXTRA_OPTION_ID = "optionId"
         const val EXTRA_AUTH_REQUIRED = "authRequired"
@@ -103,7 +105,16 @@ class PromptActionHandler
             when (intent.action) {
                 PromptActionReceiver.ACTION_ANSWER -> handleAnswer(context, intent)
                 PromptActionReceiver.ACTION_REPLY_AGENT -> handleReply(context, intent)
+                PromptActionReceiver.ACTION_MARK_READ -> handleMarkRead(intent)
             }
+        }
+
+        private fun handleMarkRead(intent: Intent) {
+            val tag = intent.getStringExtra(PromptActionReceiver.EXTRA_NOTIF_TAG) ?: return
+            if (tag != NotificationFactory.SETTLED_TAG && tag != NotificationFactory.PROMPT_TAG) return
+            val notifId = intent.getIntExtra(PromptActionReceiver.EXTRA_NOTIF_ID, -1)
+            if (notifId < 0) return
+            factory.cancelNotification(tag, notifId)
         }
 
         private suspend fun handleAnswer(

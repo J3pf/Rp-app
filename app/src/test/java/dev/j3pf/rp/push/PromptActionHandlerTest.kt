@@ -4,18 +4,22 @@ import android.Manifest
 import android.app.Application
 import android.app.NotificationManager
 import android.content.Intent
+import androidx.core.app.NotificationCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
 import androidx.work.testing.WorkManagerTestInitHelper
 import dev.j3pf.rp.FakeSecretStore
+import dev.j3pf.rp.R
 import dev.j3pf.rp.data.net.RelayApi
 import dev.j3pf.rp.data.repo.SettingsRepository
 import dev.j3pf.rp.inMemoryDb
 import dev.j3pf.rp.protocol.PromptKind
 import dev.j3pf.rp.protocol.PromptOption
 import dev.j3pf.rp.protocol.PushPromptBody
+import dev.j3pf.rp.protocol.PushSettledBody
 import dev.j3pf.rp.testClient
 import dev.j3pf.rp.testSession
+import dev.j3pf.rp.util.stableId
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -191,6 +195,144 @@ class PromptActionHandlerTest {
             localHandler.handle(ctx, replyIntent)
             val pending = db.outbox().all("r1")
             assertEquals(1, pending.size)
+        }
+    }
+
+    @Test
+    fun `mark as read retira la notificacion sin llamar al relay e ignora tags no permitidos`() {
+        runBlocking {
+            assertNotNull(shadowOf(nm).getNotification(NotificationFactory.PROMPT_TAG, notifId))
+
+            val bogusIntent =
+                Intent(PromptActionReceiver.ACTION_MARK_READ).apply {
+                    putExtra(PromptActionReceiver.EXTRA_NOTIF_TAG, "arbitrary_tag")
+                    putExtra(PromptActionReceiver.EXTRA_NOTIF_ID, notifId)
+                }
+            handler.handle(ctx, bogusIntent)
+            assertNotNull(shadowOf(nm).getNotification(NotificationFactory.PROMPT_TAG, notifId))
+            assertEquals(0, server.requestCount)
+
+            val validIntent =
+                Intent(PromptActionReceiver.ACTION_MARK_READ).apply {
+                    putExtra(PromptActionReceiver.EXTRA_NOTIF_TAG, NotificationFactory.PROMPT_TAG)
+                    putExtra(PromptActionReceiver.EXTRA_NOTIF_ID, notifId)
+                }
+            handler.handle(ctx, validIntent)
+            assertNull(shadowOf(nm).getNotification(NotificationFactory.PROMPT_TAG, notifId))
+            assertEquals(0, server.requestCount)
+        }
+    }
+
+    @Test
+    fun `mark as read on prompt dismisses prompt and prunes orphan group summary`() {
+        runBlocking {
+            val summaryId = stableId("summary:m:s")
+            assertNotNull(shadowOf(nm).getNotification(NotificationFactory.PROMPT_TAG, notifId))
+            assertNotNull(shadowOf(nm).getNotification(NotificationFactory.SUMMARY_TAG, summaryId))
+
+            val markReadIntent =
+                Intent(PromptActionReceiver.ACTION_MARK_READ).apply {
+                    putExtra(PromptActionReceiver.EXTRA_NOTIF_TAG, NotificationFactory.PROMPT_TAG)
+                    putExtra(PromptActionReceiver.EXTRA_NOTIF_ID, notifId)
+                }
+            handler.handle(ctx, markReadIntent)
+
+            assertNull(shadowOf(nm).getNotification(NotificationFactory.PROMPT_TAG, notifId))
+            assertNull(shadowOf(nm).getNotification(NotificationFactory.SUMMARY_TAG, summaryId))
+            assertEquals(0, server.requestCount)
+        }
+    }
+
+    @Test
+    fun `mark as read on grouped settled notifications prunes summary once last child is dismissed`() {
+        runBlocking {
+            factory.showSettled(
+                PushSettledBody(
+                    agentId = "m:a1",
+                    agentLabel = "agent-1",
+                    preview = "Done 1",
+                    machineId = "M1",
+                    machineName = "PC",
+                ),
+            )
+            factory.showSettled(
+                PushSettledBody(
+                    agentId = "m:a2",
+                    agentLabel = "agent-2",
+                    preview = "Done 2",
+                    machineId = "M1",
+                    machineName = "PC",
+                ),
+            )
+
+            val id1 = stableId("settled:m:a1")
+            val id2 = stableId("settled:m:a2")
+            val summaryId = stableId("summary:settled")
+            assertNotNull(shadowOf(nm).getNotification(NotificationFactory.SETTLED_TAG, id1))
+            assertNotNull(shadowOf(nm).getNotification(NotificationFactory.SETTLED_TAG, id2))
+            assertNotNull(shadowOf(nm).getNotification(NotificationFactory.SUMMARY_TAG, summaryId))
+
+            val firstMarkRead =
+                Intent(PromptActionReceiver.ACTION_MARK_READ).apply {
+                    putExtra(PromptActionReceiver.EXTRA_NOTIF_TAG, NotificationFactory.SETTLED_TAG)
+                    putExtra(PromptActionReceiver.EXTRA_NOTIF_ID, id1)
+                }
+            handler.handle(ctx, firstMarkRead)
+
+            assertNull(shadowOf(nm).getNotification(NotificationFactory.SETTLED_TAG, id1))
+            assertNotNull(shadowOf(nm).getNotification(NotificationFactory.SETTLED_TAG, id2))
+            assertNotNull(shadowOf(nm).getNotification(NotificationFactory.SUMMARY_TAG, summaryId))
+
+            val secondMarkRead =
+                Intent(PromptActionReceiver.ACTION_MARK_READ).apply {
+                    putExtra(PromptActionReceiver.EXTRA_NOTIF_TAG, NotificationFactory.SETTLED_TAG)
+                    putExtra(PromptActionReceiver.EXTRA_NOTIF_ID, id2)
+                }
+            handler.handle(ctx, secondMarkRead)
+
+            assertNull(shadowOf(nm).getNotification(NotificationFactory.SETTLED_TAG, id2))
+            assertNull(shadowOf(nm).getNotification(NotificationFactory.SUMMARY_TAG, summaryId))
+            assertEquals(0, server.requestCount)
+        }
+    }
+
+    @Test
+    fun `mark as read dismisses notification with id 0 and ignores missing or negative id`() {
+        runBlocking {
+            NotificationChannels(ctx).ensureServiceChannel()
+            val zeroNotif =
+                NotificationCompat
+                    .Builder(ctx, NotificationChannels.SERVICE_CHANNEL)
+                    .setSmallIcon(R.drawable.ic_stat_rp)
+                    .setContentTitle("PC · zero")
+                    .setContentText("Done")
+                    .build()
+            nm.notify(NotificationFactory.SETTLED_TAG, 0, zeroNotif)
+            assertNotNull(shadowOf(nm).getNotification(NotificationFactory.SETTLED_TAG, 0))
+
+            val missingIdIntent =
+                Intent(PromptActionReceiver.ACTION_MARK_READ).apply {
+                    putExtra(PromptActionReceiver.EXTRA_NOTIF_TAG, NotificationFactory.SETTLED_TAG)
+                }
+            handler.handle(ctx, missingIdIntent)
+            assertNotNull(shadowOf(nm).getNotification(NotificationFactory.SETTLED_TAG, 0))
+
+            val negativeIdIntent =
+                Intent(PromptActionReceiver.ACTION_MARK_READ).apply {
+                    putExtra(PromptActionReceiver.EXTRA_NOTIF_TAG, NotificationFactory.SETTLED_TAG)
+                    putExtra(PromptActionReceiver.EXTRA_NOTIF_ID, -1)
+                }
+            handler.handle(ctx, negativeIdIntent)
+            assertNotNull(shadowOf(nm).getNotification(NotificationFactory.SETTLED_TAG, 0))
+
+            val zeroIdIntent =
+                Intent(PromptActionReceiver.ACTION_MARK_READ).apply {
+                    putExtra(PromptActionReceiver.EXTRA_NOTIF_TAG, NotificationFactory.SETTLED_TAG)
+                    putExtra(PromptActionReceiver.EXTRA_NOTIF_ID, 0)
+                }
+            handler.handle(ctx, zeroIdIntent)
+            assertNull(shadowOf(nm).getNotification(NotificationFactory.SETTLED_TAG, 0))
+            assertEquals(0, server.requestCount)
         }
     }
 }

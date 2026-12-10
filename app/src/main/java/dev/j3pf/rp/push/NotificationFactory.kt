@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -26,6 +27,7 @@ import dev.j3pf.rp.protocol.PushKind
 import dev.j3pf.rp.protocol.PushPromptBody
 import dev.j3pf.rp.protocol.PushSettledBody
 import dev.j3pf.rp.protocol.str
+import dev.j3pf.rp.ui.chat.sanitizeForSpeech
 import dev.j3pf.rp.util.agentTitle
 import dev.j3pf.rp.util.lastSegment
 import dev.j3pf.rp.util.stableId
@@ -144,22 +146,37 @@ class NotificationFactory internal constructor(
                     p.title
                 }
             val displayMessage = if (p.redacted) null else p.message
+            val isReplyablePrompt = (p.kind == PromptKind.INPUT || p.allowFreeText) && p.kind != PromptKind.QUESTIONNAIRE
+            val promptFullText =
+                listOfNotNull(
+                    displayTitle.takeIf { it.isNotBlank() },
+                    displayMessage?.takeIf { it.isNotBlank() },
+                ).joinToString("\n")
+            val promptStyle: NotificationCompat.Style =
+                if (isReplyablePrompt) {
+                    val spokenText =
+                        if (p.redacted) {
+                            displayTitle
+                        } else {
+                            sanitizeForSpeech(promptFullText, maxChars = 280).ifEmpty { displayTitle }
+                        }
+                    buildAgentMessagingStyle(
+                        agentId = p.agentId,
+                        senderLabel = contentTitle,
+                        messageText = spokenText,
+                        timestampMs = nowMs(),
+                    )
+                } else {
+                    NotificationCompat.BigTextStyle().bigText(promptFullText)
+                }
             val builder =
                 NotificationCompat
                     .Builder(context, channel)
                     .setSmallIcon(R.drawable.ic_stat_rp)
                     .setContentTitle(contentTitle)
                     .setContentText(displayTitle)
-                    .setStyle(
-                        NotificationCompat
-                            .BigTextStyle()
-                            .bigText(
-                                listOfNotNull(
-                                    displayTitle.takeIf { it.isNotBlank() },
-                                    displayMessage?.takeIf { it.isNotBlank() },
-                                ).joinToString("\n"),
-                            ),
-                    ).setContentIntent(open)
+                    .setStyle(promptStyle)
+                    .setContentIntent(open)
                     .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
@@ -210,8 +227,9 @@ class NotificationFactory internal constructor(
                     builder.addAction(openAction(R.string.action_open, open))
                 }
             }
-            if ((p.kind == PromptKind.INPUT || p.allowFreeText) && p.kind != PromptKind.QUESTIONNAIRE) {
+            if (isReplyablePrompt) {
                 builder.addAction(replyAction(p, id, authRequired))
+                builder.addInvisibleAction(markAsReadAction(PROMPT_TAG, id, salt = 17))
             }
             // Se avisa la primera vez con sonido; cada actualización posterior es silenciosa.
             nm.notify(PROMPT_TAG, id, builder.build())
@@ -281,9 +299,60 @@ class NotificationFactory internal constructor(
             return NotificationCompat.Action
                 .Builder(0, context.getString(R.string.action_reply), pi)
                 .addRemoteInput(remote)
+                .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+                .setShowsUserInterface(false)
                 .setAllowGeneratedReplies(false)
                 .also { if (auth && Build.VERSION.SDK_INT >= 31) it.setAuthenticationRequired(true) }
                 .build()
+        }
+
+        private fun markAsReadAction(
+            tag: String,
+            id: Int,
+            salt: Int,
+        ): NotificationCompat.Action {
+            val intent =
+                Intent(context, PromptActionReceiver::class.java).apply {
+                    action = PromptActionReceiver.ACTION_MARK_READ
+                    putExtra(PromptActionReceiver.EXTRA_NOTIF_TAG, tag)
+                    putExtra(PromptActionReceiver.EXTRA_NOTIF_ID, id)
+                }
+            val pi =
+                PendingIntent.getBroadcast(
+                    context,
+                    id * 31 + salt,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+            return NotificationCompat.Action
+                .Builder(0, context.getString(R.string.action_mark_read), pi)
+                .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
+                .setShowsUserInterface(false)
+                .build()
+        }
+
+        private fun buildAgentMessagingStyle(
+            agentId: String,
+            senderLabel: String,
+            messageText: String,
+            timestampMs: Long,
+        ): NotificationCompat.MessagingStyle {
+            val user =
+                Person
+                    .Builder()
+                    .setName(context.getString(R.string.notif_me_label))
+                    .setKey("rp:user")
+                    .build()
+            val sender =
+                Person
+                    .Builder()
+                    .setName(senderLabel.ifBlank { "RP" })
+                    .setKey("rp:agent:$agentId")
+                    .build()
+            return NotificationCompat
+                .MessagingStyle(user)
+                .setGroupConversation(false)
+                .addMessage(messageText, timestampMs, sender)
         }
 
         private fun openAction(
@@ -322,6 +391,13 @@ class NotificationFactory internal constructor(
                     val rawBody = s.preview ?: s.message ?: "Terminó"
                     cleanPreview(rawBody, maxLen = 140) ?: "Terminó"
                 }
+            val spokenBody =
+                if (s.redacted) {
+                    context.getString(R.string.channel_finished)
+                } else {
+                    val rawBody = s.preview ?: s.message ?: "Terminó"
+                    sanitizeForSpeech(rawBody, maxChars = 280).ifEmpty { bodyText }
+                }
             val contentTitle =
                 "${s.machineName.ifEmpty { "RP" }} · ${s.agentLabel.ifEmpty { "agente" }}".trim()
             val publicVersion =
@@ -338,8 +414,14 @@ class NotificationFactory internal constructor(
                     .setSmallIcon(R.drawable.ic_stat_rp)
                     .setContentTitle(contentTitle)
                     .setContentText(bodyText)
-                    .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
-                    .setContentIntent(openIntent(null, s.agentId, id))
+                    .setStyle(
+                        buildAgentMessagingStyle(
+                            agentId = s.agentId,
+                            senderLabel = contentTitle,
+                            messageText = spokenBody,
+                            timestampMs = nowMs(),
+                        ),
+                    ).setContentIntent(openIntent(null, s.agentId, id))
                     .setAutoCancel(true)
                     .setGroup(SETTLED_GROUP_KEY)
                     .setCategory(NotificationCompat.CATEGORY_MESSAGE)
@@ -349,9 +431,13 @@ class NotificationFactory internal constructor(
                         NotificationCompat.Action
                             .Builder(0, context.getString(R.string.action_reply), replyPi)
                             .addRemoteInput(remote)
+                            .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+                            .setShowsUserInterface(false)
+                            .setAllowGeneratedReplies(false)
                             .also { if (auth) it.setAuthenticationRequired(true) }
                             .build(),
-                    ).build()
+                    ).addInvisibleAction(markAsReadAction(SETTLED_TAG, id, salt = 13))
+                    .build()
             nm.notify(SETTLED_TAG, id, n)
             postSettledSummaryIfNeeded(channel)
         }
@@ -955,6 +1041,9 @@ class NotificationFactory internal constructor(
                 activeWorkingNotifIds.remove(id)
             }
             nm.cancel(tag, id)
+            if (tag == PROMPT_TAG || tag == SETTLED_TAG) {
+                pruneOrphanSummaries()
+            }
         }
 
         // ───────────────────────────── Utilidades ─────────────────────────────

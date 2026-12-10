@@ -13,6 +13,8 @@
     <string name="action_deny">Denegar</string>
     <string name="action_open">Abrir</string>
     <string name="action_reply">Responder</string>
+    <string name="action_mark_read">Marcar como leído</string>
+    <string name="notif_me_label">Tú</string>
     <string name="notif_sending">Enviando…</string>
     <string name="notif_retrying">Sin conexión · se reintentará</string>
     <string name="notif_reply_hint">Escribe tu respuesta</string>
