@@ -1,12 +1,45 @@
 package dev.j3pf.rp.data.crypto
 
+import dev.j3pf.rp.client.ws.RelayLock
 import dev.j3pf.rp.protocol.MsgType
+import dev.j3pf.rp.protocol.TextOrSealed
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+
+/** Reason an outbound send was refused under fail-closed E2E sealing. */
+enum class SealRefusalReason {
+    MISSING_KEY,
+    FINGERPRINT_MISMATCH,
+}
+
+/** User-facing neutral Spanish explanation for a fail-closed E2E refusal. */
+fun SealRefusalReason.userMessage(): String =
+    when (this) {
+        SealRefusalReason.FINGERPRINT_MISMATCH ->
+            "No se puede enviar: la clave del equipo no coincide con la huella emparejada"
+        SealRefusalReason.MISSING_KEY ->
+            "No se puede enviar: falta la clave cifrada del equipo"
+    }
+
+/** Explicit outcome of outbound content sealing distinguishing legacy clear peers from refusals. */
+sealed interface SealResult {
+    data class Sealed(
+        val value: TextOrSealed.Sealed,
+    ) : SealResult
+
+    data class Clear(
+        val value: TextOrSealed.Clear,
+    ) : SealResult
+
+    data class Refused(
+        val reason: SealRefusalReason,
+    ) : SealResult
+}
 
 /**
  * Resolución del contenido sellado en el cable (PROTOCOLO-V2 §4).
@@ -28,6 +61,7 @@ class E2eContent(
      */
     private val pinnedFingerprint: () -> String? = { null },
 ) {
+    private val lock = RelayLock()
     private val keyCache = mutableMapOf<String, ByteArray?>()
 
     /**
@@ -35,8 +69,9 @@ class E2eContent(
      * que el fallo deje de ser invisible: los consumidores descartan el cuerpo en silencio, así que sin
      * este contador un canal roto y un canal sin tráfico se ven exactamente igual desde fuera.
      */
-    var unsealFailures: Int = 0
-        private set
+    private var _unsealFailures: Int = 0
+    val unsealFailures: Int
+        get() = lock.withLock { _unsealFailures }
 
     /** `keyId` → clave pública de la máquina, aprendida de los resúmenes del relay. */
     private val keys = mutableMapOf<String, String>()
@@ -47,37 +82,42 @@ class E2eContent(
     /** `agentId` → `machineId`. */
     private val agents = mutableMapOf<String, String>()
 
+    /** `machineId` values that advertised `enc1` via `caps` or a non-empty `pubkey`. */
+    private val enc1Machines = mutableSetOf<String>()
+
     /** Clave de contenido del par con la máquina que tiene ese `keyId`, o `null` si no se conoce. */
-    fun contentKey(senderKeyId: String): ByteArray? {
-        if (keyCache.containsKey(senderKeyId)) return keyCache[senderKeyId]
-        val pinned = pinnedFingerprint()?.trim().orEmpty()
-        if (pinned.isNotEmpty() && pinned != senderKeyId) {
-            keyCache[senderKeyId] = null
-            return null
-        }
-        val pubkey = keys[senderKeyId] ?: peerPubkeys()[senderKeyId]
-        val key =
-            if (pubkey == null) {
-                null
-            } else {
-                val shared = identity.sharedSecret(pubkey)
-                if (shared == null) null else SealedContent.deriveContentKey(identity.keyId, senderKeyId, shared)
+    fun contentKey(senderKeyId: String): ByteArray? =
+        lock.withLock {
+            val pinned = pinnedFingerprint()?.trim().orEmpty()
+            if (pinned.isNotEmpty() && pinned != senderKeyId) {
+                return@withLock null
             }
-        keyCache[senderKeyId] = key
-        return key
-    }
+            keyCache[senderKeyId]?.let { return@withLock it }
+            val pubkey = keys[senderKeyId] ?: peerPubkeys()[senderKeyId] ?: return@withLock null
+            val shared = identity.sharedSecret(pubkey) ?: return@withLock null
+            val key = SealedContent.deriveContentKey(identity.keyId, senderKeyId, shared)
+            keyCache[senderKeyId] = key
+            key
+        }
 
     /** True once a known agent resolves to a machine key that can derive a usable content key. */
-    fun canSeal(): Boolean = agents.values.any { machineId -> machineKeys[machineId]?.let { contentKey(it) != null } == true }
+    fun canSeal(): Boolean =
+        lock.withLock {
+            agents.values.any { machineId -> machineKeys[machineId]?.let { contentKey(it) != null } == true }
+        }
 
     /** Invalida las claves derivadas (al cambiar el directorio de máquinas). */
-    fun reset() = keyCache.clear()
+    fun reset() {
+        lock.withLock {
+            keyCache.clear()
+        }
+    }
 
     /** Claves públicas conocidas, indexadas por `keyId`. */
-    fun knownKeyIds(): Set<String> = keys.keys
+    fun knownKeyIds(): Set<String> = lock.withLock { keys.keys.toSet() }
 
     /** Máquina de cada agente, aprendida de los mismos resúmenes. */
-    fun machineOfAgent(agentId: String): String? = agents[agentId]
+    fun machineOfAgent(agentId: String): String? = lock.withLock { agents[agentId] }
 
     /**
      * Aprende las claves públicas que traen los resúmenes de máquinas y agentes.
@@ -91,63 +131,64 @@ class E2eContent(
     ) {
         when (type) {
             MsgType.APP_WELCOME -> {
-                harvestMachines(body["machines"])
-                harvestAgents(body["agents"])
+                lock.withLock {
+                    harvestMachinesLocked(body["machines"])
+                    harvestAgentsLocked(body["agents"])
+                }
             }
 
-            MsgType.MACHINES_UPDATE -> harvestMachines(body["upsert"])
-            MsgType.AGENTS_UPDATE -> harvestAgents(body["upsert"])
+            MsgType.MACHINES_UPDATE -> lock.withLock { harvestMachinesLocked(body["upsert"]) }
+            MsgType.AGENTS_UPDATE -> lock.withLock { harvestAgentsLocked(body["upsert"]) }
             else -> return
         }
     }
 
-    private fun harvestMachines(list: JsonElement?) {
-        val items = list as? kotlinx.serialization.json.JsonArray ?: return
-        var learned = false
+    private fun hasEnc1Cap(caps: JsonElement?): Boolean {
+        val list = caps as? JsonArray ?: return false
+        return list.any { (it as? JsonPrimitive)?.contentOrNull == E2eContentHub.CAP_ENC }
+    }
+
+    private fun recordMachineKeyLocked(
+        machineId: String,
+        pubkey: String,
+    ) {
+        enc1Machines.add(machineId)
+        val keyId = EndpointIdentity.keyIdOfPubkey(pubkey) ?: return
+        val previous = keys.put(keyId, pubkey)
+        if (previous != pubkey || keyCache[keyId] == null) {
+            keyCache.remove(keyId)
+        }
+        machineKeys[machineId] = keyId
+    }
+
+    private fun harvestMachinesLocked(list: JsonElement?) {
+        val items = list as? JsonArray ?: return
         for (item in items) {
             val obj = item as? JsonObject ?: continue
             val machineId = (obj["machineId"] as? JsonPrimitive)?.contentOrNull ?: continue
+            if (hasEnc1Cap(obj["caps"])) {
+                enc1Machines.add(machineId)
+            }
             val pubkey = (obj["pubkey"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
             if (pubkey.isEmpty()) continue
-            val keyId = EndpointIdentity.keyIdOfPubkey(pubkey) ?: continue
-            if (!keys.containsKey(keyId)) {
-                keys[keyId] = pubkey
-                learned = true
-            }
-            machineKeys[machineId] = keyId
+            recordMachineKeyLocked(machineId, pubkey)
         }
-        if (learned) keyCache.clear()
     }
 
-    private fun harvestAgents(list: JsonElement?) {
-        val items = list as? kotlinx.serialization.json.JsonArray ?: return
+    private fun harvestAgentsLocked(list: JsonElement?) {
+        val items = list as? JsonArray ?: return
         for (item in items) {
             val obj = item as? JsonObject ?: continue
             val agentId = (obj["agentId"] as? JsonPrimitive)?.contentOrNull ?: continue
             val machineId = (obj["machineId"] as? JsonPrimitive)?.contentOrNull ?: continue
             agents[agentId] = machineId
-            val pubkey = (obj["pubkey"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
-            if (pubkey.isEmpty()) continue
-            val keyId = EndpointIdentity.keyIdOfPubkey(pubkey) ?: continue
-            keys.getOrPut(keyId) { pubkey }
-            machineKeys[machineId] = keyId
-        }
-    }
-
-    private fun harvest(list: JsonElement?) {
-        val items = list as? kotlinx.serialization.json.JsonArray ?: return
-        var learned = false
-        for (item in items) {
-            val obj = item as? JsonObject ?: continue
-            val pubkey = (obj["pubkey"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
-            if (pubkey.isEmpty()) continue
-            val keyId = EndpointIdentity.keyIdOfPubkey(pubkey) ?: continue
-            if (!keys.containsKey(keyId)) {
-                keys[keyId] = pubkey
-                learned = true
+            if (hasEnc1Cap(obj["caps"])) {
+                enc1Machines.add(machineId)
             }
+            val pubkey = (obj["pubkey"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            if (pubkey.isEmpty()) continue
+            recordMachineKeyLocked(machineId, pubkey)
         }
-        if (learned) keyCache.clear()
     }
 
     /** Abre un campo de un cuerpo: `String` en claro se devuelve igual, objeto sellado se descifra. */
@@ -161,12 +202,12 @@ class E2eContent(
         val sealed = sealedFrom(obj) ?: return value
         val key = contentKey(sealed.keyId)
         if (key == null) {
-            unsealFailures++
+            lock.withLock { _unsealFailures++ }
             return value
         }
         val plain = SealedContent.open(key, sealed.toField(), type, id)
         if (plain == null) {
-            unsealFailures++
+            lock.withLock { _unsealFailures++ }
             return value
         }
         return JsonPrimitive(plain)
@@ -197,7 +238,7 @@ class E2eContent(
                     body["title"]?.let { put("title", openField(it, type, promptId)!!) }
                     body["message"]?.let { put("message", openField(it, type, promptId)!!) }
                     body["options"]?.let { put("options", openLabels(it, type, promptId)) }
-                    body["questions"]?.let { put("questions", openLabels(it, type, promptId)) }
+                    body["questions"]?.let { put("questions", openQuestions(it, type, promptId)) }
                 }
             }
 
@@ -221,20 +262,57 @@ class E2eContent(
     }
 
     /**
-     * Sella un texto dirigido al agente, o devuelve el texto en claro si no hay clave del par, la huella
-     * no coincide o la máquina no anunció `enc1`. El AAD usa el tipo y el id que fija el contrato.
+     * Fail-closed outbound sealing:
+     * - If the session has a pinned fingerprint OR the agent/machine advertised `enc1`, returns
+     *   [SealResult.Refused] when no valid content key can be derived (missing key or fingerprint mismatch).
+     * - Only peers with NO pin and no `enc1` advertisement fall back to [SealResult.Clear].
+     */
+    fun sealForAgentChecked(
+        agentId: String,
+        plain: String,
+        type: String,
+        id: String? = null,
+    ): SealResult =
+        lock.withLock {
+            val pinned = pinnedFingerprint()?.trim()?.takeIf { it.isNotEmpty() }
+            val machineId = agents[agentId]
+            val keyId = machineId?.let { machineKeys[it] }
+            val peerAdvertisedEnc1 = machineId != null && (machineId in enc1Machines || keyId != null)
+
+            if (keyId != null) {
+                if (pinned != null && pinned != keyId) {
+                    return@withLock SealResult.Refused(SealRefusalReason.FINGERPRINT_MISMATCH)
+                }
+                val key = contentKey(keyId)
+                if (key != null) {
+                    val sealed = SealedContent.seal(key, identity.keyId, plain, type, id)
+                    return@withLock SealResult.Sealed(TextOrSealed.Sealed(sealed.keyId, sealed.nonce, sealed.ciphertext))
+                }
+                return@withLock SealResult.Refused(SealRefusalReason.MISSING_KEY)
+            }
+
+            if (pinned != null || peerAdvertisedEnc1) {
+                return@withLock SealResult.Refused(SealRefusalReason.MISSING_KEY)
+            }
+
+            SealResult.Clear(TextOrSealed.Clear(plain))
+        }
+
+    /**
+     * Legacy convenience wrapper preserved for existing unit tests. Production senders must use
+     * [sealForAgentChecked] so pinned or `enc1` peers fail closed instead of downgrading to clear text.
      */
     fun sealForAgent(
         agentId: String,
         plain: String,
         type: String,
         id: String? = null,
-    ): dev.j3pf.rp.protocol.TextOrSealed {
-        val keyId = agents[agentId]?.let { machineKeys[it] } ?: return dev.j3pf.rp.protocol.TextOrSealed.Clear(plain)
-        val key = contentKey(keyId) ?: return dev.j3pf.rp.protocol.TextOrSealed.Clear(plain)
-        val sealed = SealedContent.seal(key, identity.keyId, plain, type, id)
-        return dev.j3pf.rp.protocol.TextOrSealed.Sealed(sealed.keyId, sealed.nonce, sealed.ciphertext)
-    }
+    ): TextOrSealed =
+        when (val result = sealForAgentChecked(agentId, plain, type, id)) {
+            is SealResult.Sealed -> result.value
+            is SealResult.Clear -> result.value
+            is SealResult.Refused -> TextOrSealed.Clear(plain)
+        }
 
     private fun withMessages(
         body: JsonObject,
@@ -264,7 +342,7 @@ class E2eContent(
         type: String,
         id: String?,
     ): JsonElement {
-        val items = value as? kotlinx.serialization.json.JsonArray ?: return value
+        val items = value as? JsonArray ?: return value
         return buildJsonArray {
             items.forEach { item ->
                 val obj = item as? JsonObject
@@ -273,6 +351,35 @@ class E2eContent(
                     return@forEach
                 }
                 add(withField(obj, "label", openField(obj["label"], type, id)))
+            }
+        }
+    }
+
+    private fun openQuestions(
+        value: JsonElement,
+        type: String,
+        id: String?,
+    ): JsonElement {
+        val items = value as? JsonArray ?: return value
+        return buildJsonArray {
+            items.forEach { item ->
+                val obj = item as? JsonObject
+                if (obj == null) {
+                    add(item)
+                    return@forEach
+                }
+                add(
+                    buildJsonObject {
+                        obj.forEach { (k, v) ->
+                            when (k) {
+                                "question" -> put(k, openField(v, type, id) ?: v)
+                                "header" -> put(k, openField(v, type, id) ?: v)
+                                "options" -> put(k, openLabels(v, type, id))
+                                else -> put(k, v)
+                            }
+                        }
+                    },
+                )
             }
         }
     }

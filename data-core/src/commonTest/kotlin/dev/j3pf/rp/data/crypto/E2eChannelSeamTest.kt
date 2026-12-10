@@ -117,7 +117,23 @@ class E2eChannelSeamTest {
                     put(
                         "questions",
                         buildJsonArray {
-                            add(buildJsonObject { put("id", JsonPrimitive("reason")); put("label", sealedField(MsgType.PROMPT_OPENED, promptId, "Reason")) })
+                            add(
+                                buildJsonObject {
+                                    put("question", sealedField(MsgType.PROMPT_OPENED, promptId, "Why deploy now?"))
+                                    put("header", sealedField(MsgType.PROMPT_OPENED, promptId, "Reason"))
+                                    put(
+                                        "options",
+                                        buildJsonArray {
+                                            add(
+                                                buildJsonObject {
+                                                    put("id", JsonPrimitive("hotfix"))
+                                                    put("label", sealedField(MsgType.PROMPT_OPENED, promptId, "Urgent hotfix"))
+                                                },
+                                            )
+                                        },
+                                    )
+                                },
+                            )
                         },
                     )
                 },
@@ -125,7 +141,10 @@ class E2eChannelSeamTest {
         assertEquals("Confirm", opened["title"]!!.jsonPrimitive.content)
         assertEquals("Proceed?", opened["message"]!!.jsonPrimitive.content)
         assertEquals("Continue", opened["options"]!!.jsonArray.first().jsonObject["label"]!!.jsonPrimitive.content)
-        assertEquals("Reason", opened["questions"]!!.jsonArray.first().jsonObject["label"]!!.jsonPrimitive.content)
+        val firstQuestion = opened["questions"]!!.jsonArray.first().jsonObject
+        assertEquals("Why deploy now?", firstQuestion["question"]!!.jsonPrimitive.content)
+        assertEquals("Reason", firstQuestion["header"]!!.jsonPrimitive.content)
+        assertEquals("Urgent hotfix", firstQuestion["options"]!!.jsonArray.first().jsonObject["label"]!!.jsonPrimitive.content)
         assertEquals("confirm", opened["kind"]!!.jsonPrimitive.content)
 
         val resolved =

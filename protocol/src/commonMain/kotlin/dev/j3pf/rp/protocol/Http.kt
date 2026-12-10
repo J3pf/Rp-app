@@ -7,6 +7,7 @@ data class PairDeviceRequest(
     val code: String,
     val name: String,
     val fcmToken: String? = null,
+    val pubkey: String? = null,
 )
 
 @Serializable

@@ -124,4 +124,55 @@ bmLjqwpp9n+Djl9CPpQfxpg9542hRANCAAR1KK6in3OVDvkqSAskZr0HEmD7VxBk
         assertNotNull(loadOrCreateDeviceIdentity(store))
         assertTrue(stored.getValue(DEVICE_KEY_TAG).contains('.'))
     }
+
+    @Test
+    fun `E2eContent handles concurrent observe, contentKey, sealForAgentChecked and reset without races`() {
+        val content = E2eContent(fixtureIdentity(), pinnedFingerprint = { machineKeyId })
+        val errors = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+        val latch = java.util.concurrent.CountDownLatch(4)
+        val agentsBody =
+            kotlinx.serialization.json.buildJsonObject {
+                put(
+                    "upsert",
+                    kotlinx.serialization.json.buildJsonArray {
+                        add(
+                            kotlinx.serialization.json.buildJsonObject {
+                                put("agentId", kotlinx.serialization.json.JsonPrimitive("m:s"))
+                                put("machineId", kotlinx.serialization.json.JsonPrimitive("m"))
+                                put("pubkey", kotlinx.serialization.json.JsonPrimitive(machinePubkey))
+                            },
+                        )
+                    },
+                )
+            }
+        try {
+            repeat(4) { worker ->
+                pool.submit {
+                    try {
+                        repeat(150) { i ->
+                            when ((worker + i) % 4) {
+                                0 -> content.observe(dev.j3pf.rp.protocol.MsgType.AGENTS_UPDATE, agentsBody)
+                                1 -> content.sealForAgentChecked("m:s", "msg-$i", dev.j3pf.rp.protocol.MsgType.USER_MESSAGE, "c-$worker-$i")
+                                2 -> {
+                                    content.contentKey(machineKeyId)
+                                    content.canSeal()
+                                    content.knownKeyIds()
+                                }
+                                else -> content.reset()
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        errors.add(t)
+                    } finally {
+                        latch.countDown()
+                    }
+                }
+            }
+            assertTrue(latch.await(15, java.util.concurrent.TimeUnit.SECONDS))
+            assertTrue(errors.isEmpty(), "Unexpected concurrency errors: $errors")
+        } finally {
+            pool.shutdownNow()
+        }
+    }
 }

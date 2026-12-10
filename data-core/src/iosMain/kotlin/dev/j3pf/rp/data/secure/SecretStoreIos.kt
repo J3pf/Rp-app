@@ -1,6 +1,7 @@
 package dev.j3pf.rp.data.secure
 
 import dev.j3pf.rp.data.crypto.AesGcmSecureCrypto
+import dev.j3pf.rp.data.crypto.DeviceKeyStore
 import dev.j3pf.rp.data.ports.SecretStore
 import dev.j3pf.rp.data.ports.SecureCrypto
 import kotlinx.coroutines.flow.StateFlow
@@ -56,7 +57,8 @@ class SecretStoreIos(
     cryptoFactory: (masterKey: ByteArray) -> SecureCrypto = { masterKey ->
         IosNativeAeadBridge.cryptoFactory?.invoke(masterKey) ?: AesGcmSecureCrypto(masterKey)
     },
-) : SecretStore {
+) : SecretStore,
+    DeviceKeyStore {
     private val delegate =
         EncryptedKeyValueSecretStore(
             backing = backing,
@@ -76,4 +78,11 @@ class SecretStoreIos(
     override fun clear() = delegate.clear()
 
     override fun newRelayId(): String = delegate.newRelayId()
+
+    override fun readDeviceKey(tag: String): String? = delegate.readDeviceKey(tag)
+
+    override fun writeDeviceKey(
+        tag: String,
+        value: String,
+    ) = delegate.writeDeviceKey(tag, value)
 }

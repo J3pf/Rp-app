@@ -1,6 +1,8 @@
 package dev.j3pf.rp.data.crypto
 
 import dev.j3pf.rp.protocol.MsgType
+import dev.j3pf.rp.protocol.Prompt
+import dev.j3pf.rp.protocol.RpJson
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -131,6 +133,58 @@ class E2eContentTest {
     }
 
     @Test
+    fun `opens questionnaire question, header and option labels before Prompt deserialization`() {
+        val body =
+            buildJsonObject {
+                put("promptId", JsonPrimitive("P-Q"))
+                put("agentId", JsonPrimitive("m:s"))
+                put("kind", JsonPrimitive("questionnaire"))
+                put("category", JsonPrimitive("question"))
+                put("title", sealedField(MsgType.PROMPT_OPENED, "P-Q", "Deployment choices"))
+                put(
+                    "questions",
+                    buildJsonArray {
+                        add(
+                            buildJsonObject {
+                                put("question", sealedField(MsgType.PROMPT_OPENED, "P-Q", "Which environment?"))
+                                put("header", sealedField(MsgType.PROMPT_OPENED, "P-Q", "Target"))
+                                put("multiSelect", JsonPrimitive(false))
+                                put(
+                                    "options",
+                                    buildJsonArray {
+                                        add(
+                                            buildJsonObject {
+                                                put("id", JsonPrimitive("prod"))
+                                                put("label", sealedField(MsgType.PROMPT_OPENED, "P-Q", "Production"))
+                                            },
+                                        )
+                                        add(
+                                            buildJsonObject {
+                                                put("id", JsonPrimitive("staging"))
+                                                put("label", JsonPrimitive("Staging"))
+                                            },
+                                        )
+                                    },
+                                )
+                            },
+                        )
+                    },
+                )
+            }
+
+        val opened = content().unsealEnvelope(MsgType.PROMPT_OPENED, body)
+        val prompt = RpJson.decodeFromJsonElement(Prompt.serializer(), opened)
+
+        assertEquals("Deployment choices", prompt.title)
+        val questions = assertNotNull(prompt.questions)
+        assertEquals(1, questions.size)
+        val q = questions.single()
+        assertEquals("Which environment?", q.question)
+        assertEquals("Target", q.header)
+        assertEquals(listOf("Production", "Staging"), q.options.map { it.label })
+    }
+
+    @Test
     fun `unknown message types pass through untouched`() {
         val body = buildJsonObject { put("status", JsonPrimitive("working")) }
         assertEquals(body, content().unsealEnvelope("test.unknown", body))
@@ -236,6 +290,86 @@ class E2eOutboundTest {
         val pinnedOk = E2eContent(identity(), pinnedFingerprint = { machineKeyId })
         pinnedOk.observe(MsgType.MACHINES_UPDATE, machinesDirectory())
         assertEquals("secreto", pinnedOk.unsealEnvelope(MsgType.PROMPT_OPENED, body)["title"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `sealForAgentChecked fails closed on pin mismatch, missing key under pin, and enc1 peers without key`() {
+        // Legacy clear peer (no pin, no enc1 advertisement) -> Clear
+        val legacy = E2eContent(identity())
+        legacy.observe(MsgType.AGENTS_UPDATE, directory(pubkey = null))
+        val legacyRes = legacy.sealForAgentChecked("m:s", "hola", MsgType.USER_MESSAGE, "c1")
+        assertTrue(legacyRes is SealResult.Clear)
+        assertEquals("hola", legacyRes.value.text)
+
+        // Pin mismatch -> Refused(FINGERPRINT_MISMATCH)
+        val mismatch = E2eContent(identity(), pinnedFingerprint = { "AAAAAAAAAAAAAAAAAAAAAA" })
+        mismatch.observe(MsgType.AGENTS_UPDATE, directory())
+        assertEquals(
+            SealResult.Refused(SealRefusalReason.FINGERPRINT_MISMATCH),
+            mismatch.sealForAgentChecked("m:s", "secret", MsgType.USER_MESSAGE, "c1"),
+        )
+
+        // Pinned session without any learned machine key -> Refused(MISSING_KEY)
+        val pinnedNoKey = E2eContent(identity(), pinnedFingerprint = { machineKeyId })
+        assertEquals(
+            SealResult.Refused(SealRefusalReason.MISSING_KEY),
+            pinnedNoKey.sealForAgentChecked("m:s", "secret", MsgType.USER_MESSAGE, "c1"),
+        )
+
+        // Non-pinned session where machine advertised enc1 in caps without providing a pubkey -> Refused(MISSING_KEY)
+        val enc1NoKey = E2eContent(identity())
+        enc1NoKey.observe(
+            MsgType.APP_WELCOME,
+            buildJsonObject {
+                put(
+                    "machines",
+                    buildJsonArray {
+                        add(
+                            buildJsonObject {
+                                put("machineId", JsonPrimitive("m"))
+                                put("caps", buildJsonArray { add(JsonPrimitive(E2eContentHub.CAP_ENC)) })
+                            },
+                        )
+                    },
+                )
+                put(
+                    "agents",
+                    buildJsonArray {
+                        add(
+                            buildJsonObject {
+                                put("agentId", JsonPrimitive("m:s"))
+                                put("machineId", JsonPrimitive("m"))
+                            },
+                        )
+                    },
+                )
+            },
+        )
+        assertEquals(
+            SealResult.Refused(SealRefusalReason.MISSING_KEY),
+            enc1NoKey.sealForAgentChecked("m:s", "secret", MsgType.USER_MESSAGE, "c1"),
+        )
+
+        // Pinned session with matching key -> Sealed
+        val pinnedOk = E2eContent(identity(), pinnedFingerprint = { machineKeyId })
+        pinnedOk.observe(MsgType.AGENTS_UPDATE, directory())
+        assertTrue(pinnedOk.sealForAgentChecked("m:s", "secret", MsgType.USER_MESSAGE, "c1") is SealResult.Sealed)
+    }
+
+    @Test
+    fun `harvestAgents invalidates negative keyCache lookup once pubkey arrives`() {
+        val content = E2eContent(identity(), pinnedFingerprint = { machineKeyId })
+        // Negative lookup before the directory arrives must not stick permanently.
+        assertNull(content.contentKey(machineKeyId))
+        assertEquals(
+            SealResult.Refused(SealRefusalReason.MISSING_KEY),
+            content.sealForAgentChecked("m:s", "secret", MsgType.USER_MESSAGE, "c1"),
+        )
+
+        content.observe(MsgType.AGENTS_UPDATE, directory())
+
+        assertNotNull(content.contentKey(machineKeyId))
+        assertTrue(content.sealForAgentChecked("m:s", "secret", MsgType.USER_MESSAGE, "c1") is SealResult.Sealed)
     }
 
     private fun machinesDirectory() =

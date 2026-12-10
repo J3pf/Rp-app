@@ -1,7 +1,9 @@
 package dev.j3pf.rp.data.crypto
 
+import dev.j3pf.rp.client.ws.RelayLock
 import dev.j3pf.rp.data.ports.SecureCrypto
 import dev.j3pf.rp.data.secure.SecretKeyValueBacking
+import dev.j3pf.rp.protocol.TextOrSealed
 import kotlin.concurrent.Volatile
 
 /**
@@ -37,27 +39,49 @@ class EncryptedDeviceKeyStore(
  * Es idempotente y silencioso: sin par de claves la app sigue funcionando en claro.
  */
 object E2eContentHub {
+    private val lock = RelayLock()
+
     @Volatile
     private var codec: E2eContent? = null
 
     @Volatile
     var onDirectoryUsable: (() -> Unit)? = null
 
+    private val directoryUsableListeners = mutableListOf<() -> Unit>()
+
     private var announced = false
 
-    fun current(): E2eContent? = codec
+    fun current(): E2eContent? = lock.withLock { codec }
 
     /** Campos sellados que no se pudieron abrir desde el último `install`/`reset`. */
     val unsealFailures: Int
-        get() = codec?.unsealFailures ?: 0
+        get() = current()?.unsealFailures ?: 0
 
     /** Inyección para pruebas: fija el códec sin pasar por el almacén del dispositivo. */
     internal fun installForTest(content: E2eContent?) {
-        codec = content
+        lock.withLock {
+            codec = content
+            announced = false
+        }
+    }
+
+    /**
+     * Registers an additional listener notified when the peer key directory becomes usable.
+     * Returns an unregister callback so scoped components (such as `DirectPushService`) clean up on teardown.
+     */
+    fun addDirectoryUsableListener(listener: () -> Unit): () -> Unit {
+        lock.withLock {
+            directoryUsableListeners.add(listener)
+        }
+        return {
+            lock.withLock {
+                directoryUsableListeners.remove(listener)
+            }
+        }
     }
 
     /** Capacidades que la app puede anunciar en `app.hello` cuando el directorio permite sellar. */
-    fun advertisedCaps(): List<String>? = if (codec?.canSeal() == true) listOf(CAP_ENC) else null
+    fun advertisedCaps(): List<String>? = if (current()?.canSeal() == true) listOf(CAP_ENC) else null
 
     /** Capacidad que habilita el contenido sellado (PROTOCOLO-V2 §6). */
     const val CAP_ENC = "enc1"
@@ -68,9 +92,34 @@ object E2eContentHub {
     ): E2eContent? {
         val identity = loadOrCreateDeviceIdentity(store) ?: return null
         val installed = E2eContent(identity, pinnedFingerprint = pinnedFingerprint)
-        codec = installed
-        announced = false
+        lock.withLock {
+            codec = installed
+            announced = false
+        }
         return installed
+    }
+
+    /**
+     * Fail-closed outbound sealing helper shared by all senders.
+     * Refuses when [requiresEncryption] is true (e.g., Direct Mode / pinned session) and the hub has
+     * no installed identity, or when [E2eContent.sealForAgentChecked] refuses.
+     */
+    fun sealForAgentChecked(
+        agentId: String,
+        plain: String,
+        type: String,
+        id: String? = null,
+        requiresEncryption: Boolean = false,
+    ): SealResult {
+        val active = current()
+        if (active == null) {
+            return if (requiresEncryption) {
+                SealResult.Refused(SealRefusalReason.MISSING_KEY)
+            } else {
+                SealResult.Clear(TextOrSealed.Clear(plain))
+            }
+        }
+        return active.sealForAgentChecked(agentId, plain, type, id)
     }
 
     /**
@@ -82,12 +131,29 @@ object E2eContentHub {
         type: String,
         body: kotlinx.serialization.json.JsonObject,
     ) {
-        val active = codec ?: return
+        val active = current() ?: return
         active.observe(type, body)
-        if (!announced && active.canSeal()) {
-            announced = true
-            onDirectoryUsable?.invoke()
+        val shouldNotify =
+            lock.withLock {
+                if (codec === active && !announced && active.canSeal()) {
+                    announced = true
+                    true
+                } else {
+                    false
+                }
+            }
+        if (shouldNotify) {
+            notifyDirectoryUsable()
         }
+    }
+
+    private fun notifyDirectoryUsable() {
+        val (primary, extras) =
+            lock.withLock {
+                onDirectoryUsable to directoryUsableListeners.toList()
+            }
+        primary?.invoke()
+        extras.forEach { it.invoke() }
     }
 
     fun resolve(
@@ -95,13 +161,15 @@ object E2eContentHub {
         body: kotlinx.serialization.json.JsonObject,
         id: String? = null,
     ): kotlinx.serialization.json.JsonObject {
-        val active = codec ?: return body
+        val active = current() ?: return body
         observe(type, body)
         return active.unsealEnvelope(type, body, id)
     }
 
     fun reset() {
-        codec = null
-        announced = false
+        lock.withLock {
+            codec = null
+            announced = false
+        }
     }
 }

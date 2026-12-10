@@ -127,4 +127,54 @@ class E2eContentHubCapsTest {
         // The content stays as it arrived: no exception, nothing invented, nothing dropped.
         assertEquals(sealedBody, resolved)
     }
+
+    @Test
+    fun `addDirectoryUsableListener notifies multiple listeners alongside primary callback and supports unregister`() {
+        E2eContentHub.install(store)
+        var primaryCount = 0
+        var directServiceCount = 0
+        var removedCount = 0
+
+        E2eContentHub.onDirectoryUsable = { primaryCount++ }
+        val unregisterDirect = E2eContentHub.addDirectoryUsableListener { directServiceCount++ }
+        val unregisterRemoved = E2eContentHub.addDirectoryUsableListener { removedCount++ }
+        unregisterRemoved()
+
+        try {
+            E2eContentHub.observe(
+                MsgType.APP_WELCOME,
+                buildJsonObject {
+                    put(
+                        "machines",
+                        buildJsonArray {
+                            add(buildJsonObject { put("machineId", JsonPrimitive("m1")); put("pubkey", JsonPrimitive(machinePubkey)) })
+                        },
+                    )
+                    put(
+                        "agents",
+                        buildJsonArray {
+                            add(buildJsonObject { put("agentId", JsonPrimitive("a1")); put("machineId", JsonPrimitive("m1")) })
+                        },
+                    )
+                },
+            )
+            assertEquals(1, primaryCount)
+            assertEquals(1, directServiceCount)
+            assertEquals(0, removedCount)
+        } finally {
+            unregisterDirect()
+        }
+    }
+
+    @Test
+    fun `hub sealForAgentChecked refuses when reset and requiresEncryption is true`() {
+        E2eContentHub.reset()
+        assertEquals(
+            SealResult.Refused(SealRefusalReason.MISSING_KEY),
+            E2eContentHub.sealForAgentChecked("a1", "secret", MsgType.USER_MESSAGE, "c1", requiresEncryption = true),
+        )
+        assertTrue(
+            E2eContentHub.sealForAgentChecked("a1", "clear", MsgType.USER_MESSAGE, "c1", requiresEncryption = false) is SealResult.Clear,
+        )
+    }
 }
