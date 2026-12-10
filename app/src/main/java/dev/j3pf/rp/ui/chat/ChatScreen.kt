@@ -59,10 +59,12 @@ import dev.j3pf.rp.data.ports.VoiceInputHost
 import dev.j3pf.rp.data.ports.VoiceListener
 import dev.j3pf.rp.data.repo.UploadState
 import dev.j3pf.rp.platform.AndroidVoiceInputHost
+import dev.j3pf.rp.protocol.AgentControlResult
 import dev.j3pf.rp.protocol.Answer
 import dev.j3pf.rp.protocol.AttachmentRef
 import dev.j3pf.rp.protocol.HostFileEntry
 import dev.j3pf.rp.protocol.HostFileReadResult
+import dev.j3pf.rp.protocol.HostMemoryResult
 import dev.j3pf.rp.protocol.HostTermInputResult
 import dev.j3pf.rp.protocol.HostTermSnapshotResult
 import dev.j3pf.rp.protocol.Prompt
@@ -118,6 +120,15 @@ fun ChatContent(
     onDownloadFile: ((String) -> Unit)? = null,
     onListFiles: (suspend (String?) -> Result<List<HostFileEntry>>)? = null,
     onReadFile: (suspend (String) -> Result<HostFileReadResult>)? = null,
+    onQueryMemory: (suspend (String?, Boolean, Int) -> Result<HostMemoryResult>)? = null,
+    onGentleControlLoad: (suspend () -> Result<AgentControlResult>)? = null,
+    onGentlePermissionMode: (suspend (String) -> Result<AgentControlResult>)? = null,
+    onGentleReviewMode: (suspend (Boolean, String) -> Result<AgentControlResult>)? = null,
+    onGentleCancelSubagent: (suspend (String) -> Result<AgentControlResult>)? = null,
+    onGentleApplyProfile: (suspend (String, String, String?) -> Result<AgentControlResult>)? = null,
+    onGentleClearProfile: (suspend () -> Result<AgentControlResult>)? = null,
+    onGentleSwitchSession: (suspend (String) -> Result<AgentControlResult>)? = null,
+    onGentleUiAction: ((String) -> Unit)? = null,
     onTermSnapshot: (suspend (String, String?, String?) -> Result<HostTermSnapshotResult>)? = null,
     onTermInput: (suspend (String, String?, String?, List<String>?) -> Result<HostTermInputResult>)? = null,
     onClearTermUnlock: () -> Unit = {},
@@ -146,6 +157,8 @@ fun ChatContent(
     var hideToolCalls by rememberSaveable { mutableStateOf(false) }
     var showQuickShortcuts by rememberSaveable { mutableStateOf(false) }
     var showFileBrowser by remember { mutableStateOf(false) }
+    var showMemoryBrowser by remember(agent?.agentId) { mutableStateOf(false) }
+    var showGentleControl by remember(agent?.agentId) { mutableStateOf(false) }
     var showLiveTerminal by remember(agent?.agentId) { mutableStateOf(false) }
     val liveTerminalTarget = remember(agent) { resolveLiveTerminalTarget(agent) }
     var fileSuggestions by remember { mutableStateOf<List<HostFileEntry>>(emptyList()) }
@@ -314,6 +327,21 @@ fun ChatContent(
                             },
                         onDownloadFile = onDownloadFile,
                         onBrowseFiles = if (onListFiles != null && onReadFile != null) ({ showFileBrowser = true }) else null,
+                        onBrowseMemory = if (onQueryMemory != null) ({ showMemoryBrowser = true }) else null,
+                        onOpenGentleControl =
+                            if (
+                                onGentleControlLoad != null &&
+                                onGentlePermissionMode != null &&
+                                onGentleReviewMode != null &&
+                                onGentleCancelSubagent != null &&
+                                onGentleApplyProfile != null &&
+                                onGentleClearProfile != null &&
+                                onGentleSwitchSession != null
+                            ) {
+                                { showGentleControl = true }
+                            } else {
+                                null
+                            },
                         onToggleHandsFreeVoice =
                             if (ttsSpeaker.isAvailable) {
                                 {
@@ -397,29 +425,39 @@ fun ChatContent(
                 onRefresh = onRefresh,
                 modifier = Modifier.weight(1f),
             ) {
-                MessageList(
-                    ui = ui,
-                    modifier = Modifier.fillMaxSize(),
-                    busyPromptId = busyPromptId,
-                    searchQuery = searchQuery,
-                    activeSearchMatchIndex = activeSearchMatchIndex,
-                    onSearchMatchCountChanged = { count ->
-                        searchMatchCount = count
-                        if (count == 0) {
-                            activeSearchMatchIndex = 0
-                        } else if (activeSearchMatchIndex >= count) {
-                            activeSearchMatchIndex = count - 1
-                        }
-                    },
-                    hideToolCalls = hideToolCalls,
-                    onAnswerPrompt = onAnswerPrompt,
-                    onRetryUserMessage = onRetryUserMessage,
-                    listState = listState,
-                    resolveAttachmentThumbnail = { blobId -> mediaThumbnailCache[blobId] },
-                    onOpenAttachmentImage = { ref -> viewingSentBlob = ref },
-                    onRequestBlobThumbnail = requestBlobThumbnail,
-                    onLoadOlder = onLoadOlder,
-                )
+                val gentleUiActionHandler: ((String) -> Unit)? =
+                    if (!ui.readOnly && agent?.online == true && onGentleUiAction != null) {
+                        onGentleUiAction
+                    } else {
+                        null
+                    }
+                androidx.compose.runtime.CompositionLocalProvider(
+                    LocalGentleUiActionHandler provides gentleUiActionHandler,
+                ) {
+                    MessageList(
+                        ui = ui,
+                        modifier = Modifier.fillMaxSize(),
+                        busyPromptId = busyPromptId,
+                        searchQuery = searchQuery,
+                        activeSearchMatchIndex = activeSearchMatchIndex,
+                        onSearchMatchCountChanged = { count ->
+                            searchMatchCount = count
+                            if (count == 0) {
+                                activeSearchMatchIndex = 0
+                            } else if (activeSearchMatchIndex >= count) {
+                                activeSearchMatchIndex = count - 1
+                            }
+                        },
+                        hideToolCalls = hideToolCalls,
+                        onAnswerPrompt = onAnswerPrompt,
+                        onRetryUserMessage = onRetryUserMessage,
+                        listState = listState,
+                        resolveAttachmentThumbnail = { blobId -> mediaThumbnailCache[blobId] },
+                        onOpenAttachmentImage = { ref -> viewingSentBlob = ref },
+                        onRequestBlobThumbnail = requestBlobThumbnail,
+                        onLoadOlder = onLoadOlder,
+                    )
+                }
             }
 
             if (ui.readOnly) {
@@ -538,6 +576,47 @@ fun ChatContent(
             onMentionFile = { path -> onText(applyAtMention(text, path)) },
             onDownloadFile = onDownloadFile,
             onDismiss = { showFileBrowser = false },
+        )
+    }
+
+    if (showMemoryBrowser && onQueryMemory != null) {
+        MemoryBrowserSheet(
+            cwd = agent?.cwd.orEmpty(),
+            onQueryMemory = onQueryMemory,
+            onCiteInChat = { obs ->
+                val citation =
+                    buildString {
+                        append("[Memoria #${obs.id}")
+                        obs.topicKey?.takeIf { it.isNotBlank() }?.let { append(" ($it)") }
+                        append("] ${obs.title}\n${obs.content}")
+                    }
+                val next = if (text.isBlank()) citation else "$text\n\n$citation"
+                onText(next)
+                showMemoryBrowser = false
+            },
+            onDismiss = { showMemoryBrowser = false },
+        )
+    }
+
+    if (
+        showGentleControl &&
+        onGentleControlLoad != null &&
+        onGentlePermissionMode != null &&
+        onGentleReviewMode != null &&
+        onGentleCancelSubagent != null &&
+        onGentleApplyProfile != null &&
+        onGentleClearProfile != null &&
+        onGentleSwitchSession != null
+    ) {
+        GentleControlSheet(
+            onLoadState = onGentleControlLoad,
+            onSetPermissionMode = onGentlePermissionMode,
+            onSetReviewMode = onGentleReviewMode,
+            onCancelSubagent = onGentleCancelSubagent,
+            onApplyProfile = onGentleApplyProfile,
+            onClearProfile = onGentleClearProfile,
+            onSwitchSession = onGentleSwitchSession,
+            onDismiss = { showGentleControl = false },
         )
     }
 
@@ -778,6 +857,36 @@ fun ChatScreen(
         onDownloadFile = handleDownloadFile,
         onListFiles = vm::listAgentFiles,
         onReadFile = vm::readAgentFile,
+        onQueryMemory = vm::queryAgentMemory,
+        onGentleControlLoad = vm::getGentleControlState,
+        onGentlePermissionMode = vm::setGentlePermissionMode,
+        onGentleReviewMode = vm::setGentleReviewMode,
+        onGentleCancelSubagent = vm::cancelGentleSubagent,
+        onGentleApplyProfile = vm::applyGentleProfile,
+        onGentleClearProfile = vm::clearGentleProfile,
+        onGentleSwitchSession = vm::switchGentleSession,
+        onGentleUiAction = { formattedReply ->
+            scope.launch {
+                if (vm.needsAuth()) {
+                    if (activity == null) {
+                        snackbar.showSnackbar("No se pudo verificar tu identidad")
+                        return@launch
+                    }
+                    when (vm.gate.authenticate("Enviar acción de interfaz", "Confirma tu identidad para responder al agente")) {
+                        AuthResult.OK -> {}
+                        AuthResult.UNAVAILABLE -> {
+                            snackbar.showSnackbar("Configura un bloqueo de pantalla para enviar esta acción")
+                            return@launch
+                        }
+                        AuthResult.FAILED -> {
+                            snackbar.showSnackbar("Desbloqueo cancelado")
+                            return@launch
+                        }
+                    }
+                }
+                vm.send(formattedReply) {}
+            }
+        },
         onTermSnapshot = { paneId, backend, etag -> vm.termSnapshot(paneId, backend, ifNoneMatch = etag) },
         onTermInput = { paneId, backend, inputText, keys -> vm.termInput(paneId, backend, inputText, keys) },
         onClearTermUnlock = vm::clearTermUnlock,

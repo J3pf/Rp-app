@@ -104,7 +104,14 @@ class NewAgentViewModel
             form.update { it.copy(loadingDirs = true, error = null) }
             viewModelScope.launch {
                 when (val r = hosts.listDirs(machineId, path)) {
-                    is HostResult.Ok -> form.update { it.copy(dirs = r.value.dirs.sorted(), loadingDirs = false) }
+                    is HostResult.Ok ->
+                        form.update {
+                            it.copy(
+                                dirs = r.value.dirs.sorted(),
+                                workspaces = r.value.workspaces,
+                                loadingDirs = false,
+                            )
+                        }
                     is HostResult.Failed -> form.update { it.copy(dirs = emptyList(), loadingDirs = false, error = r.message) }
                 }
             }

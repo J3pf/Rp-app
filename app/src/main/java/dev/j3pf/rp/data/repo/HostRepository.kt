@@ -7,6 +7,8 @@ import dev.j3pf.rp.data.net.WsReply
 import dev.j3pf.rp.data.ports.HostGateway
 import dev.j3pf.rp.data.ports.HostResult
 import dev.j3pf.rp.di.AppScope
+import dev.j3pf.rp.protocol.AgentControlRequest
+import dev.j3pf.rp.protocol.AgentControlResult
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.Envelope
 import dev.j3pf.rp.protocol.HerdrLayout
@@ -25,6 +27,8 @@ import dev.j3pf.rp.protocol.HostGitDiscardResult
 import dev.j3pf.rp.protocol.HostInfo
 import dev.j3pf.rp.protocol.HostListDirs
 import dev.j3pf.rp.protocol.HostMachineRef
+import dev.j3pf.rp.protocol.HostMemoryQuery
+import dev.j3pf.rp.protocol.HostMemoryResult
 import dev.j3pf.rp.protocol.HostPreviewOpen
 import dev.j3pf.rp.protocol.HostPreviewOpened
 import dev.j3pf.rp.protocol.HostSpawn
@@ -172,6 +176,32 @@ class HostRepository
         ): HostResult<HostWorktreeRemoveResult> =
             ask(MsgType.HOST_WORKTREE_REMOVE, HostWorktreeRemove(machineId, path, force = force), timeoutMs = 15_000) {
                 it.body<HostWorktreeRemoveResult>()
+            }
+
+        override suspend fun queryMemory(
+            machineId: String,
+            cwd: String?,
+            allProjects: Boolean,
+            query: String?,
+            limit: Int,
+        ): HostResult<HostMemoryResult> =
+            ask(
+                MsgType.HOST_MEMORY_QUERY,
+                HostMemoryQuery(
+                    machineId = machineId,
+                    cwd = if (allProjects) null else cwd?.takeIf { it.isNotBlank() },
+                    allProjects = if (allProjects) true else null,
+                    query = query?.trim()?.take(200)?.takeIf { it.isNotBlank() },
+                    limit = limit.coerceIn(1, 100),
+                ),
+                timeoutMs = 12_000,
+            ) {
+                it.body<HostMemoryResult>()
+            }
+
+        override suspend fun agentControl(req: AgentControlRequest): HostResult<AgentControlResult> =
+            ask(MsgType.AGENT_CONTROL, req, timeoutMs = 12_000) {
+                it.body<AgentControlResult>()
             }
 
         fun currentRelayUrl(): String? = connection.currentRelayUrl()

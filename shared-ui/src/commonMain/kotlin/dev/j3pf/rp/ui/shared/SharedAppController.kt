@@ -3259,7 +3259,7 @@ internal fun createInMemorySocketController(
     ).also { controllerRef = it }
 }
 
-internal fun gentleControlBiometricPrompt(
+fun gentleControlBiometricPrompt(
     action: String,
     mode: String? = null,
     enabled: Boolean? = null,

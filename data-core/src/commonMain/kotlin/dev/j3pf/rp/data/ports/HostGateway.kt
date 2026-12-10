@@ -1,5 +1,7 @@
 package dev.j3pf.rp.data.ports
 
+import dev.j3pf.rp.protocol.AgentControlRequest
+import dev.j3pf.rp.protocol.AgentControlResult
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.HerdrLayout
 import dev.j3pf.rp.protocol.HostDirs
@@ -9,6 +11,7 @@ import dev.j3pf.rp.protocol.HostFilesListResult
 import dev.j3pf.rp.protocol.HostGitDiffResult
 import dev.j3pf.rp.protocol.HostGitDiscardResult
 import dev.j3pf.rp.protocol.HostInfo
+import dev.j3pf.rp.protocol.HostMemoryResult
 import dev.j3pf.rp.protocol.HostPreviewOpened
 import dev.j3pf.rp.protocol.HostSpawn
 import dev.j3pf.rp.protocol.HostSpawned
@@ -99,6 +102,17 @@ interface HostGateway {
         path: String,
         force: Boolean = false,
     ): HostResult<HostWorktreeRemoveResult> = HostResult.Failed("Limpieza de worktree no soportada")
+
+    suspend fun queryMemory(
+        machineId: String,
+        cwd: String? = null,
+        allProjects: Boolean = false,
+        query: String? = null,
+        limit: Int = 30,
+    ): HostResult<HostMemoryResult> = HostResult.Failed("Memoria no soportada")
+
+    suspend fun agentControl(req: AgentControlRequest): HostResult<AgentControlResult> =
+        HostResult.Failed("Control Gentle no soportado")
 
     /** Android keeps today's resume-argument derivation; common callers pass the agent unchanged. */
     suspend fun resumeAgent(agent: AgentSummary): HostResult<HostSpawned>

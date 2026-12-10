@@ -26,12 +26,15 @@ import dev.j3pf.rp.data.repo.PromptsRepository
 import dev.j3pf.rp.data.repo.SendResult
 import dev.j3pf.rp.data.repo.SettingsRepository
 import dev.j3pf.rp.data.repo.UploadState
+import dev.j3pf.rp.protocol.AgentControlRequest
+import dev.j3pf.rp.protocol.AgentControlResult
 import dev.j3pf.rp.protocol.AgentStatus
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.Delivery
 import dev.j3pf.rp.protocol.DeliveryMethod
 import dev.j3pf.rp.protocol.HostFileEntry
 import dev.j3pf.rp.protocol.HostFileReadResult
+import dev.j3pf.rp.protocol.HostMemoryResult
 import dev.j3pf.rp.protocol.HostTermInputResult
 import dev.j3pf.rp.protocol.HostTermSnapshotResult
 import dev.j3pf.rp.protocol.isManagedWorktreePath
@@ -40,6 +43,7 @@ import dev.j3pf.rp.protocol.HostGitDiffResult
 import dev.j3pf.rp.protocol.Prompt
 import dev.j3pf.rp.ui.agents.indexOpenPromptsByAgent
 import dev.j3pf.rp.ui.nav.ChatRoute
+import dev.j3pf.rp.ui.shared.gentleControlBiometricPrompt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -786,6 +790,116 @@ class ChatViewModel
                         Result.failure(IllegalStateException("URL de preview inválida"))
                     }
                 }
+                is HostResult.Failed -> Result.failure(IllegalStateException(r.message))
+            }
+        }
+
+        suspend fun queryAgentMemory(
+            query: String? = null,
+            allProjects: Boolean = false,
+            limit: Int = 30,
+        ): Result<HostMemoryResult> {
+            val agent = state.value.agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
+            if (!agent.online || agent.redacted) return Result.failure(IllegalStateException("Memoria no disponible"))
+            return when (
+                val r =
+                    hostRepo.queryMemory(
+                        machineId = agent.machineId,
+                        cwd = agent.cwd,
+                        allProjects = allProjects,
+                        query = query,
+                        limit = limit,
+                    )
+            ) {
+                is HostResult.Ok -> Result.success(r.value)
+                is HostResult.Failed -> Result.failure(IllegalStateException(r.message))
+            }
+        }
+
+        suspend fun getGentleControlState(): Result<AgentControlResult> = sendGentleControl(action = "get_state")
+
+        suspend fun setGentlePermissionMode(mode: String): Result<AgentControlResult> =
+            sendGentleControl(action = "set_permission_mode", mode = mode)
+
+        suspend fun setGentleReviewMode(
+            enabled: Boolean,
+            scope: String = "clone",
+        ): Result<AgentControlResult> = sendGentleControl(action = "set_review_mode", enabled = enabled, scope = scope)
+
+        suspend fun cancelGentleSubagent(taskId: String): Result<AgentControlResult> =
+            sendGentleControl(action = "cancel_subagent", taskId = taskId.trim().take(128))
+
+        suspend fun applyGentleProfile(
+            profile: String,
+            profileMode: String = "session",
+            confirmation: String? = null,
+        ): Result<AgentControlResult> =
+            sendGentleControl(
+                action = "apply_profile",
+                profile = profile.trim().take(128),
+                profileMode = profileMode,
+                confirmation = confirmation?.trim()?.take(128)?.takeIf { it.isNotEmpty() },
+            )
+
+        suspend fun clearGentleProfile(): Result<AgentControlResult> = sendGentleControl(action = "clear_profile")
+
+        suspend fun switchGentleSession(sessionId: String): Result<AgentControlResult> =
+            sendGentleControl(action = "switch_session", sessionId = sessionId.trim().take(256))
+
+        private suspend fun sendGentleControl(
+            action: String,
+            mode: String? = null,
+            enabled: Boolean? = null,
+            scope: String? = null,
+            taskId: String? = null,
+            profile: String? = null,
+            profileMode: String? = null,
+            confirmation: String? = null,
+            sessionScope: String? = null,
+            sessionId: String? = null,
+        ): Result<AgentControlResult> {
+            val agent = state.value.agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
+            if (state.value.readOnly || !agent.online || agent.redacted) {
+                return Result.failure(IllegalStateException("Control Gentle no disponible para esta sesión"))
+            }
+            val authPrompt =
+                gentleControlBiometricPrompt(
+                    action = action,
+                    mode = mode,
+                    enabled = enabled,
+                    scope = scope,
+                    profileMode = profileMode,
+                )
+            if (authPrompt != null) {
+                when (gate.authenticate(authPrompt.first, authPrompt.second)) {
+                    dev.j3pf.rp.data.ports.BiometricAuthResult.OK -> {}
+                    dev.j3pf.rp.data.ports.BiometricAuthResult.UNAVAILABLE ->
+                        return Result.failure(
+                            IllegalStateException("Configura un bloqueo de pantalla para autorizar esta acción"),
+                        )
+                    dev.j3pf.rp.data.ports.BiometricAuthResult.FAILED ->
+                        return Result.failure(IllegalStateException("Autenticación biométrica cancelada"))
+                }
+            }
+            return when (
+                val r =
+                    hostRepo.agentControl(
+                        AgentControlRequest(
+                            agentId = agent.agentId,
+                            action = action,
+                            mode = mode,
+                            enabled = enabled,
+                            scope = scope,
+                            taskId = taskId,
+                            profile = profile,
+                            profileMode = profileMode,
+                            confirmation = confirmation,
+                            sessionScope = sessionScope,
+                            sessionId = sessionId,
+                        ),
+                    )
+            ) {
+                is HostResult.Ok -> Result.success(r.value)
                 is HostResult.Failed -> Result.failure(IllegalStateException(r.message))
             }
         }
