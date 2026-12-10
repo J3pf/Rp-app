@@ -173,6 +173,7 @@ fun ChatContent(
     var pendingAutoSendText by remember(agent?.agentId) { mutableStateOf<String?>(null) }
     var autoSendCountdownSec by remember(agent?.agentId) { mutableStateOf<Int?>(null) }
     var autoListenSignal by remember { mutableIntStateOf(0) }
+    var requestVoiceDictateSignal by remember { mutableIntStateOf(0) }
     val ttsSpeaker = rememberPlatformTtsSpeaker()
     val isSpeaking by ttsSpeaker.isSpeaking.collectAsState()
     val latestText by rememberUpdatedState(text)
@@ -409,7 +410,12 @@ fun ChatContent(
                     },
                     voiceBufferDraft = voiceBufferDraft,
                     onVoiceBufferDraftChange = { voiceBufferDraft = it },
-                    onDictateMoreVoiceBuffer = { autoListenSignal++ },
+                    onDictateMoreVoiceBuffer = {
+                        pendingAutoSendText = null
+                        autoSendCountdownSec = null
+                        ttsSpeaker.stop()
+                        requestVoiceDictateSignal++
+                    },
                     onClearVoiceBuffer = { voiceBufferDraft = "" },
                     onSendVoiceBuffer = {
                         val prepared = cleanVoiceDraftText(voiceBufferDraft)
@@ -541,6 +547,7 @@ fun ChatContent(
                         fileSuggestions = emptyList()
                     },
                     autoListenSignal = autoListenSignal,
+                    requestVoiceDictateSignal = requestVoiceDictateSignal,
                     onVoiceInteraction = {
                         pendingAutoSendText = null
                         autoSendCountdownSec = null
@@ -931,7 +938,7 @@ fun ChatScreen(
                         }
                     }
                 }
-                vm.send(formattedReply) {}
+                vm.sendGentleUiAction(formattedReply)
             }
         },
         onTermSnapshot = { paneId, backend, etag -> vm.termSnapshot(paneId, backend, ifNoneMatch = etag) },
@@ -1125,6 +1132,7 @@ internal fun Composer(
     fileSuggestions: List<HostFileEntry> = emptyList(),
     onSelectFileSuggestion: ((String) -> Unit)? = null,
     autoListenSignal: Int = 0,
+    requestVoiceDictateSignal: Int = 0,
     onVoiceInteraction: () -> Unit = {},
     onVoiceFinalResult: (String) -> Unit = {},
 ) {
@@ -1224,6 +1232,21 @@ internal fun Composer(
             if (granted) {
                 baseVoiceText = text
                 voiceInput.startListening()
+            }
+        }
+    }
+    LaunchedEffect(requestVoiceDictateSignal) {
+        if (requestVoiceDictateSignal > 0 && isVoiceInputAvailable && !voiceInput.isListening) {
+            val granted =
+                androidx.core.content.ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO,
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            baseVoiceText = text
+            if (granted) {
+                voiceInput.startListening()
+            } else {
+                recordAudioPermission.launch(Manifest.permission.RECORD_AUDIO)
             }
         }
     }

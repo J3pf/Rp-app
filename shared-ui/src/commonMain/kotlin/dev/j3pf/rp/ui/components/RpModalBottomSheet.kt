@@ -19,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -56,6 +57,99 @@ internal fun shouldDismissRpSheetDrag(
 ): Boolean = offsetPx >= dismissDistancePx || (offsetPx > 0f && velocityPxPerSec >= dismissVelocityPxPerSec)
 
 /**
+ * Coordinates downward-only sheet drag and nested-scroll fling settlement so `onPreFling`
+ * awaits/guards dismissal and a subsequent `onPostFling` never fires a second settle that
+ * cancels an in-flight dismiss animation or double-invokes `onDismissRequest`.
+ */
+internal class RpSheetDragController(
+    private val dismissDistancePx: Float,
+    private val getOffsetPx: () -> Float,
+    private val snapTo: (Float) -> Unit,
+    private val animateTo: suspend (targetPx: Float, dismiss: Boolean) -> Unit,
+    private val getSheetHeightPx: () -> Float,
+    private val onDismissRequest: () -> Unit,
+) {
+    private var settling: Boolean = false
+    private var dismissed: Boolean = false
+
+    fun onDragDelta(deltaY: Float): Float {
+        if (dismissed) return 0f
+        val current = getOffsetPx()
+        val next = clampRpSheetDragOffset(current, deltaY)
+        val consumedY = next - current
+        if (consumedY != 0f) {
+            snapTo(next)
+        }
+        return consumedY
+    }
+
+    suspend fun settleOrDismiss(velocityY: Float) {
+        if (settling || dismissed || getOffsetPx() <= 0f) return
+        settling = true
+        try {
+            if (shouldDismissRpSheetDrag(getOffsetPx(), velocityY, dismissDistancePx)) {
+                animateTo(getSheetHeightPx(), true)
+                dismissed = true
+                onDismissRequest()
+            } else {
+                animateTo(0f, false)
+            }
+        } finally {
+            settling = false
+        }
+    }
+
+    fun asNestedScrollConnection(): NestedScrollConnection =
+        object : NestedScrollConnection {
+            override fun onPreScroll(
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                // If the sheet is already pulled down and user drags back up, consume first.
+                if (!dismissed && available.y < 0f && getOffsetPx() > 0f) {
+                    val consumedY = onDragDelta(available.y)
+                    return Offset(0f, consumedY)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                // Only capture downward user drag left over after inner scroll hits top.
+                if (!dismissed && source == NestedScrollSource.UserInput && available.y > 0f) {
+                    val consumedY = onDragDelta(available.y)
+                    if (consumedY != 0f) {
+                        return Offset(0f, consumedY)
+                    }
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (!settling && !dismissed && getOffsetPx() > 0f) {
+                    settleOrDismiss(available.y)
+                    return available
+                }
+                return Velocity.Zero
+            }
+
+            override suspend fun onPostFling(
+                consumed: Velocity,
+                available: Velocity,
+            ): Velocity {
+                if (!settling && !dismissed && getOffsetPx() > 0f) {
+                    settleOrDismiss(available.y)
+                    return available
+                }
+                return Velocity.Zero
+            }
+        }
+}
+
+/**
  * Shared `ModalBottomSheet` wrapper that disables Material 3's internal vertical
  * sheet gestures (`sheetGesturesEnabled = false`) and replaces them with a
  * downward-only clamped drag + nested-scroll handoff.
@@ -81,92 +175,44 @@ fun RpModalBottomSheet(
     val density = LocalDensity.current
     val dismissDistancePx = with(density) { 110.dp.toPx() }
     var sheetHeightPx by remember { mutableFloatStateOf(with(density) { 480.dp.toPx() }) }
+    val currentOnDismissRequest by rememberUpdatedState(onDismissRequest)
 
-    fun settleOrDismiss(velocityY: Float) {
-        if (dragOffsetY.value <= 0f) return
-        coroutineScope.launch {
-            if (shouldDismissRpSheetDrag(dragOffsetY.value, velocityY, dismissDistancePx)) {
-                dragOffsetY.animateTo(
-                    targetValue = sheetHeightPx,
-                    animationSpec = tween(durationMillis = 160),
-                )
-                onDismissRequest()
-            } else {
-                dragOffsetY.animateTo(
-                    targetValue = 0f,
-                    animationSpec =
-                        spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMediumLow,
-                        ),
-                )
-            }
+    val dragController =
+        remember(dismissDistancePx) {
+            RpSheetDragController(
+                dismissDistancePx = dismissDistancePx,
+                getOffsetPx = { dragOffsetY.value },
+                snapTo = { next -> coroutineScope.launch { dragOffsetY.snapTo(next) } },
+                animateTo = { targetPx, dismiss ->
+                    if (dismiss) {
+                        dragOffsetY.animateTo(
+                            targetValue = targetPx,
+                            animationSpec = tween(durationMillis = 160),
+                        )
+                    } else {
+                        dragOffsetY.animateTo(
+                            targetValue = targetPx,
+                            animationSpec =
+                                spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow,
+                                ),
+                        )
+                    }
+                },
+                getSheetHeightPx = { sheetHeightPx },
+                onDismissRequest = { currentOnDismissRequest() },
+            )
         }
-    }
 
     val dragState =
         rememberDraggableState { delta ->
-            val next = clampRpSheetDragOffset(dragOffsetY.value, delta)
-            if (next != dragOffsetY.value) {
-                coroutineScope.launch { dragOffsetY.snapTo(next) }
-            }
+            dragController.onDragDelta(delta)
         }
 
     val nestedScrollConnection =
-        remember(dismissDistancePx) {
-            object : NestedScrollConnection {
-                override fun onPreScroll(
-                    available: Offset,
-                    source: NestedScrollSource,
-                ): Offset {
-                    // If the sheet is already pulled down and user drags back up, consume first.
-                    if (available.y < 0f && dragOffsetY.value > 0f) {
-                        val current = dragOffsetY.value
-                        val next = clampRpSheetDragOffset(current, available.y)
-                        val consumedY = next - current
-                        coroutineScope.launch { dragOffsetY.snapTo(next) }
-                        return Offset(0f, consumedY)
-                    }
-                    return Offset.Zero
-                }
-
-                override fun onPostScroll(
-                    consumed: Offset,
-                    available: Offset,
-                    source: NestedScrollSource,
-                ): Offset {
-                    // Only capture downward user drag left over after inner scroll hits top.
-                    if (source == NestedScrollSource.UserInput && available.y > 0f) {
-                        val current = dragOffsetY.value
-                        val next = clampRpSheetDragOffset(current, available.y)
-                        val consumedY = next - current
-                        if (consumedY != 0f) {
-                            coroutineScope.launch { dragOffsetY.snapTo(next) }
-                            return Offset(0f, consumedY)
-                        }
-                    }
-                    return Offset.Zero
-                }
-
-                override suspend fun onPreFling(available: Velocity): Velocity {
-                    if (dragOffsetY.value > 0f) {
-                        settleOrDismiss(available.y)
-                        return available
-                    }
-                    return Velocity.Zero
-                }
-
-                override suspend fun onPostFling(
-                    consumed: Velocity,
-                    available: Velocity,
-                ): Velocity {
-                    if (dragOffsetY.value > 0f) {
-                        settleOrDismiss(available.y)
-                        return available
-                    }
-                    return Velocity.Zero
-                }
-            }
+        remember(dragController) {
+            dragController.asNestedScrollConnection()
         }
 
     ModalBottomSheet(
@@ -185,7 +231,9 @@ fun RpModalBottomSheet(
                 .draggable(
                     state = dragState,
                     orientation = Orientation.Vertical,
-                    onDragStopped = { velocity -> settleOrDismiss(velocity) },
+                    onDragStopped = { velocity ->
+                        coroutineScope.launch { dragController.settleOrDismiss(velocity) }
+                    },
                 ),
         content = content,
     )

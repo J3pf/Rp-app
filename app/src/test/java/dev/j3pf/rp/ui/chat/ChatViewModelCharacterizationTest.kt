@@ -499,5 +499,58 @@ class ChatViewModelCharacterizationTest {
         assertTrue(completed == null, "onDone no corre cuando el cierre falló")
         Unit
     }
+
+    // ─────────────────────────── JD-02 sendGentleUiAction ───────────────────────────
+
+    @Test
+    fun `sendGentleUiAction sends reply with empty attachments without clearing draft or composer attachments`() = runBlocking {
+        vm = connectHarness()
+        ackReply = ::acceptedAck
+        vm.setDraft("borrador en progreso")
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"blobId":"b-ready","size":64}"""))
+        vm.addAttachments(listOf(tempImageUri()))
+        withTimeout(15_000) {
+            vm.state.first { st -> st.attachments.any { it.state == dev.j3pf.rp.data.repo.UploadState.DONE && it.blobId == "b-ready" } }
+        }
+        requests.clear()
+
+        vm.sendGentleUiAction("  /confirmar checklist: A, B  ")
+
+        val wire = awaitRequest(MsgType.USER_MESSAGE).body<UserMessage>()
+        assertEquals("/confirmar checklist: A, B", wire.text.clearText)
+        assertTrue(wire.attachments.isEmpty(), "sendGentleUiAction nunca debe adjuntar los adjuntos del compositor")
+        assertFalse(wire.asCommand, "sendGentleUiAction siempre viaja con asCommand = false")
+        withTimeout(15_000) { vm.state.first { !it.sending } }
+        assertEquals("borrador en progreso", vm.getDraft(), "sendGentleUiAction no debe borrar el borrador del compositor")
+        assertEquals(1, vm.state.value.attachments.size, "sendGentleUiAction no debe descartar los adjuntos del compositor")
+        assertEquals("b-ready", vm.state.value.attachments.first().blobId)
+        Unit
+    }
+
+    @Test
+    fun `sendGentleUiAction succeeds even when composer has an errored attachment`() = runBlocking {
+        vm = connectHarness()
+        ackReply = ::acceptedAck
+        vm.setDraft("texto pendiente")
+        server.enqueue(MockResponse().setResponseCode(413).setBody("{}"))
+        vm.addAttachments(listOf(tempImageUri()))
+        withTimeout(15_000) {
+            vm.state.first { st -> st.attachments.any { it.state == dev.j3pf.rp.data.repo.UploadState.ERROR } }
+        }
+        requests.clear()
+
+        vm.sendGentleUiAction("Enviar formulario: ok")
+
+        val wire = awaitRequest(MsgType.USER_MESSAGE).body<UserMessage>()
+        assertEquals("Enviar formulario: ok", wire.text.clearText)
+        assertTrue(wire.attachments.isEmpty())
+        assertFalse(wire.asCommand)
+        withTimeout(15_000) { vm.state.first { !it.sending } }
+        assertNull(vm.state.value.message, "No debe fallar por adjuntos con error en el compositor")
+        assertEquals("texto pendiente", vm.getDraft())
+        assertEquals(1, vm.state.value.attachments.size)
+        assertEquals(dev.j3pf.rp.data.repo.UploadState.ERROR, vm.state.value.attachments.first().state)
+        Unit
+    }
 }
 

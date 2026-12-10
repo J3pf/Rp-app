@@ -1047,6 +1047,70 @@ class ChatViewModel
             }
         }
 
+        /**
+         * Envía la respuesta de una tarjeta interactiva `gentle_ui` de forma aislada respecto al
+         * compositor: nunca lee, adjunta ni descarta los adjuntos en curso/con error ni borra el
+         * borrador de texto del usuario.
+         */
+        fun sendGentleUiAction(formattedReply: String) {
+            val s = state.value
+            val body = formattedReply.trim()
+            if (body.isEmpty() || s.readOnly || s.sending) return
+            val working = s.agent?.status == "working"
+            val delivery = if (working) s.workingDelivery else Delivery.AUTO
+            val method =
+                when (s.choice) {
+                    DeliveryChoice.TYPED -> DeliveryMethod.INTERACTIVE
+                    DeliveryChoice.EXTENSION -> DeliveryMethod.API
+                    else -> DeliveryMethod.AUTO
+                }
+            extra.update { it.copy(sending = true, interactiveUnavailable = false) }
+            val sendDeferred =
+                chats.runInRepositoryScope {
+                    session.send(body, emptyList(), delivery, method, asCommand = false)
+                }
+            viewModelScope.launch {
+                val res = sendDeferred.await()
+                extra.update { it.copy(sending = false) }
+                when (res) {
+                    is SendResult.Delivered -> {
+                        val err = res.ack?.error
+                        val unavailable = err == "interactive_unavailable" || err == "herdr_unavailable"
+                        extra.update {
+                            it.copy(
+                                interactiveUnavailable = unavailable,
+                                message =
+                                    mapDeliveryErrorMessage(err)
+                                        ?: if (res.ack?.disposition == "typed_after_dialog") {
+                                            "Se enviará al cerrarse el diálogo"
+                                        } else {
+                                            null
+                                        },
+                            )
+                        }
+                    }
+
+                    SendResult.Queued -> {
+                        extra.update {
+                            it.copy(
+                                message = "Sin conexión: se enviará al volver la red",
+                            )
+                        }
+                    }
+
+                    is SendResult.Failed -> {
+                        val unavailable = res.reason == "interactive_unavailable" || res.reason == "herdr_unavailable"
+                        extra.update {
+                            it.copy(
+                                interactiveUnavailable = unavailable,
+                                message = mapDeliveryErrorMessage(res.reason) ?: res.reason,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         private fun mapDeliveryErrorMessage(code: String?): String? =
             when (code) {
                 "agent_blocked" -> "El agente espera un diálogo en la terminal; el mensaje quedó en cola"

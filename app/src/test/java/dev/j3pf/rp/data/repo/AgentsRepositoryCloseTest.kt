@@ -331,4 +331,60 @@ class AgentsRepositoryCloseTest {
             db.agents().upsert(listOf(agent.copy(online = true).toEntity("r1")))
             assertEquals(emptyList(), repository.observe(agent.agentId).first { it != null }?.devPorts)
         }
+
+    @Test
+    fun `close forget and clear prune liveProgress so stale progress never resurrects`() =
+        runBlocking {
+            val withProgress = agent.copy(online = true, progress = 64)
+
+            // 1. close() Ok prunes liveProgress
+            repository.applyAgentsUpdate(AgentsUpdate(upsert = listOf(withProgress)))
+            assertEquals(64, repository.observe(agent.agentId).first { it?.progress == 64 }?.progress)
+
+            responder = { ack(it) }
+            assertIs<CloseOutcome.Closed>(repository.close(agent.agentId))
+            db.agents().upsert(listOf(agent.copy(online = true).toEntity("r1")))
+            assertNull(repository.observe(agent.agentId).first { it != null }?.progress)
+
+            // 2. close() NOT_FOUND prunes liveProgress
+            repository.applyAgentsUpdate(AgentsUpdate(upsert = listOf(withProgress)))
+            assertEquals(64, repository.observe(agent.agentId).first { it?.progress == 64 }?.progress)
+
+            responder = { error(it, ErrorCodes.NOT_FOUND, "pane_not_found") }
+            assertIs<CloseOutcome.Closed>(repository.close(agent.agentId))
+            db.agents().upsert(listOf(agent.copy(online = true).toEntity("r1")))
+            assertNull(repository.observe(agent.agentId).first { it != null }?.progress)
+
+            // 3. close() AGENT_CLOSE_UNSUPPORTED -> forget fallback prunes liveProgress
+            repository.applyAgentsUpdate(AgentsUpdate(upsert = listOf(withProgress)))
+            assertEquals(64, repository.observe(agent.agentId).first { it?.progress == 64 }?.progress)
+
+            responder = { request ->
+                when (request.t) {
+                    MsgType.AGENT_CLOSE -> error(request, ErrorCodes.AGENT_CLOSE_UNSUPPORTED, "No hay pane")
+                    MsgType.AGENT_FORGET -> ack(request)
+                    else -> null
+                }
+            }
+            assertIs<CloseOutcome.Archived>(repository.close(agent.agentId))
+            db.agents().upsert(listOf(agent.copy(online = true).toEntity("r1")))
+            assertNull(repository.observe(agent.agentId).first { it != null }?.progress)
+
+            // 4. forget() prunes liveProgress
+            repository.applyAgentsUpdate(AgentsUpdate(upsert = listOf(withProgress)))
+            assertEquals(64, repository.observe(agent.agentId).first { it?.progress == 64 }?.progress)
+
+            responder = { ack(it) }
+            assertTrue(repository.forget(agent.agentId))
+            db.agents().upsert(listOf(agent.copy(online = true).toEntity("r1")))
+            assertNull(repository.observe(agent.agentId).first { it != null }?.progress)
+
+            // 5. clear() resets liveProgress completely
+            repository.applyAgentsUpdate(AgentsUpdate(upsert = listOf(withProgress)))
+            assertEquals(64, repository.observe(agent.agentId).first { it?.progress == 64 }?.progress)
+
+            repository.clear()
+            db.agents().upsert(listOf(agent.copy(online = true).toEntity("r1")))
+            assertNull(repository.observe(agent.agentId).first { it != null }?.progress)
+        }
 }

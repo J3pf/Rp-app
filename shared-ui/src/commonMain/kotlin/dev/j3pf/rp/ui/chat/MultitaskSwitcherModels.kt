@@ -66,7 +66,8 @@ fun sortAgentsForMultitask(
     pinnedAgentIds: Set<String> = emptySet(),
 ): List<AgentSummary> =
     agents.sortedWith(
-        compareByDescending<AgentSummary> { it.agentId in pinnedAgentIds }
+        compareByDescending<AgentSummary> { it.online }
+            .thenByDescending { it.agentId in pinnedAgentIds }
             .thenByDescending { multitaskUrgencyRank(it) }
             .thenByDescending { it.lastSeenAt ?: Long.MIN_VALUE }
             .thenBy { it.agentId },
@@ -143,7 +144,9 @@ fun buildMultitaskPages(
                     .map { (folder, list) -> folder to sortAgentsForMultitask(list, pinnedAgentIds) }
                     .sortedWith(
                         compareByDescending<Pair<String, List<AgentSummary>>> { (_, list) ->
-                            list.any { it.agentId in pinnedAgentIds }
+                            list.any { it.online }
+                        }.thenByDescending { (_, list) ->
+                            list.any { it.online && it.agentId in pinnedAgentIds }
                         }.thenByDescending { (_, list) ->
                             list.maxOfOrNull { multitaskUrgencyRank(it) } ?: 0
                         }.thenByDescending { (_, list) ->

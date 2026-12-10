@@ -279,6 +279,7 @@ class AgentsRepository
                 return when (connection.request(Envelope.of(MsgType.AGENT_FORGET, ref, id = Ulid.new()))) {
                     is WsReply.Ok -> {
                         liveDevPorts.update { it - agentId }
+                        liveProgress.update { it - agentId }
                         dao.delete(relayId, listOf(agentId))
                         CloseOutcome.Archived
                     }
@@ -288,6 +289,7 @@ class AgentsRepository
             return when (val reply = connection.request(Envelope.of(MsgType.AGENT_CLOSE, ref, id = Ulid.new()))) {
                 is WsReply.Ok -> {
                     liveDevPorts.update { it - agentId }
+                    liveProgress.update { it - agentId }
                     dao.delete(relayId, listOf(agentId))
                     CloseOutcome.Closed
                 }
@@ -296,6 +298,7 @@ class AgentsRepository
                     // igual. No es un error que merezca banner, es el mismo resultado que cerrarlo.
                     if (reply.code == ErrorCodes.NOT_FOUND) {
                         liveDevPorts.update { it - agentId }
+                        liveProgress.update { it - agentId }
                         dao.delete(relayId, listOf(agentId))
                         CloseOutcome.Closed
                     } else if (reply.code != ErrorCodes.AGENT_CLOSE_UNSUPPORTED) {
@@ -307,6 +310,7 @@ class AgentsRepository
                         when (connection.request(Envelope.of(MsgType.AGENT_FORGET, ref, id = Ulid.new()))) {
                             is WsReply.Ok -> {
                                 liveDevPorts.update { it - agentId }
+                                liveProgress.update { it - agentId }
                                 dao.delete(relayId, listOf(agentId))
                                 CloseOutcome.Archived
                             }
@@ -361,6 +365,7 @@ class AgentsRepository
             val reply = connection.request(Envelope.of(MsgType.AGENT_FORGET, AgentRef(agentId), id = Ulid.new()))
             if (reply is dev.j3pf.rp.data.net.WsReply.Ok) {
                 liveDevPorts.update { it - agentId }
+                liveProgress.update { it - agentId }
                 dao.delete(relayId, listOf(agentId))
                 return true
             }
@@ -369,6 +374,7 @@ class AgentsRepository
 
         override suspend fun clear() {
             liveDevPorts.value = emptyMap()
+            liveProgress.value = emptyMap()
             secrets.current()?.relayId?.let { dao.clear(it) }
         }
 

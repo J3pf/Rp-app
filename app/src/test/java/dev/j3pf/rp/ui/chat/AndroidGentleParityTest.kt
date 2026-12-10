@@ -1,6 +1,14 @@
 package dev.j3pf.rp.ui.chat
 
+import android.Manifest
+import android.net.Uri
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
@@ -10,11 +18,17 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
+import androidx.core.app.ActivityOptionsCompat
+import dev.j3pf.rp.data.ports.VoiceInputHost
+import dev.j3pf.rp.data.ports.VoiceListener
 import dev.j3pf.rp.protocol.AgentControlResult
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.HostMemoryResult
 import dev.j3pf.rp.ui.shared.gentleControlBiometricPrompt
 import dev.j3pf.rp.ui.theme.RpTheme
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -105,5 +119,81 @@ class AndroidGentleParityTest {
         editableNode.assertIsDisplayed()
         editableNode.performTextReplacement("texto editado antes de enviar")
         org.junit.Assert.assertEquals("texto editado antes de enviar", draft)
+    }
+
+    @Test
+    fun requestVoiceDictateRequestsRecordAudioPermissionWhileAutoListenDoesNotNag() {
+        val requestedPermissions = mutableListOf<String>()
+        var voiceStartCalls = 0
+        val listeningFlow = MutableStateFlow(false)
+        val fakeVoiceHost =
+            object : VoiceInputHost {
+                override val listening: StateFlow<Boolean> = listeningFlow
+
+                override fun start(listener: VoiceListener) {
+                    voiceStartCalls++
+                    listeningFlow.value = true
+                }
+
+                override fun stop() {
+                    listeningFlow.value = false
+                }
+            }
+        val fakeRegistryOwner =
+            object : ActivityResultRegistryOwner {
+                override val activityResultRegistry: ActivityResultRegistry =
+                    object : ActivityResultRegistry() {
+                        override fun <I, O> onLaunch(
+                            requestCode: Int,
+                            contract: ActivityResultContract<I, O>,
+                            input: I,
+                            options: ActivityOptionsCompat?,
+                        ) {
+                            if (input is String) {
+                                requestedPermissions += input
+                            }
+                            @Suppress("UNCHECKED_CAST")
+                            dispatchResult(requestCode, true as O)
+                        }
+                    }
+            }
+
+        var autoListenSignal by mutableIntStateOf(0)
+        var requestVoiceDictateSignal by mutableIntStateOf(0)
+
+        compose.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides fakeRegistryOwner) {
+                RpTheme {
+                    Composer(
+                        ui = ChatUiState(agent = gentleAgent()),
+                        working = false,
+                        text = "",
+                        onText = {},
+                        onChoice = {},
+                        onWorkingDelivery = {},
+                        onPicked = {},
+                        onRemoveAttachment = {},
+                        newCameraTarget = { Uri.EMPTY },
+                        onSend = {},
+                        voiceInputHost = fakeVoiceHost,
+                        isVoiceInputAvailable = true,
+                        autoListenSignal = autoListenSignal,
+                        requestVoiceDictateSignal = requestVoiceDictateSignal,
+                    )
+                }
+            }
+        }
+
+        // Automatic post-TTS listen must not nag for permission when RECORD_AUDIO is not granted.
+        autoListenSignal++
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), requestedPermissions)
+        assertEquals(0, voiceStartCalls)
+
+        // Explicit user-triggered "+ Dictar" must request RECORD_AUDIO and start listening when granted.
+        requestVoiceDictateSignal++
+        compose.waitForIdle()
+        assertEquals(listOf(Manifest.permission.RECORD_AUDIO), requestedPermissions)
+        assertEquals(1, voiceStartCalls)
     }
 }
