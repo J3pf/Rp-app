@@ -44,6 +44,7 @@ import dev.j3pf.rp.protocol.PromptKind
 import dev.j3pf.rp.protocol.PromptOption
 import dev.j3pf.rp.protocol.QuestionAnswer
 import dev.j3pf.rp.protocol.QuestionDef
+import dev.j3pf.rp.protocol.TextOrSealed
 import dev.j3pf.rp.ui.components.RpMarkdown
 import dev.j3pf.rp.ui.components.TagChip
 import dev.j3pf.rp.ui.theme.RpColors
@@ -147,7 +148,11 @@ private fun PermissionBody(
     fun allowAnswer() = if (allow == null) Answer.confirm(true) else Answer.option(allow.id)
 
     fun denyAnswer(text: String? = null) =
-        if (deny == null) Answer(confirmed = false, text = text) else Answer(optionIds = listOf(deny.id), text = text)
+        if (deny == null) {
+            Answer(confirmed = false, text = text?.let(TextOrSealed::Clear))
+        } else {
+            Answer(optionIds = listOf(deny.id), text = text?.let(TextOrSealed::Clear))
+        }
 
     if (reasonMode) {
         OutlinedTextField(

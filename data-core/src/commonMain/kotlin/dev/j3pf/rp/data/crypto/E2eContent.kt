@@ -1,10 +1,13 @@
 package dev.j3pf.rp.data.crypto
 
 import dev.j3pf.rp.client.ws.RelayLock
+import dev.j3pf.rp.protocol.Answer
 import dev.j3pf.rp.protocol.MsgType
+import dev.j3pf.rp.protocol.QuestionAnswer
 import dev.j3pf.rp.protocol.TextOrSealed
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -39,6 +42,65 @@ sealed interface SealResult {
     data class Refused(
         val reason: SealRefusalReason,
     ) : SealResult
+}
+
+/** Explicit outcome of outbound prompt-answer sealing. */
+sealed interface PromptAnswerSealResult {
+    data class Ready(
+        val answer: Answer,
+    ) : PromptAnswerSealResult
+
+    data class Refused(
+        val reason: SealRefusalReason,
+    ) : PromptAnswerSealResult
+}
+
+internal fun sealPromptAnswerWith(
+    answer: Answer,
+    sealField: (String) -> SealResult,
+): PromptAnswerSealResult {
+    val sealedTopText: TextOrSealed? =
+        when (val t = answer.text) {
+            null -> null
+            is TextOrSealed.Sealed -> t
+            is TextOrSealed.Clear -> {
+                if (t.text.isEmpty()) {
+                    t
+                } else {
+                    when (val res = sealField(t.text)) {
+                        is SealResult.Sealed -> res.value
+                        is SealResult.Clear -> res.value
+                        is SealResult.Refused -> return PromptAnswerSealResult.Refused(res.reason)
+                    }
+                }
+            }
+        }
+
+    val sealedItems: List<QuestionAnswer>? =
+        answer.answers?.map { item ->
+            when (val t = item.text) {
+                null -> item
+                is TextOrSealed.Sealed -> item
+                is TextOrSealed.Clear -> {
+                    if (t.text.isEmpty()) {
+                        item
+                    } else {
+                        when (val res = sealField(t.text)) {
+                            is SealResult.Sealed -> item.copy(text = res.value)
+                            is SealResult.Clear -> item.copy(text = res.value)
+                            is SealResult.Refused -> return PromptAnswerSealResult.Refused(res.reason)
+                        }
+                    }
+                }
+            }
+        }
+
+    return PromptAnswerSealResult.Ready(
+        answer.copy(
+            text = sealedTopText,
+            answers = sealedItems,
+        ),
+    )
 }
 
 /**
@@ -326,9 +388,17 @@ class E2eContent(
                 val promptId = (body["promptId"] as? JsonPrimitive)?.contentOrNull ?: id
                 val isRedacted = (body["redacted"] as? JsonPrimitive)?.contentOrNull == "true"
                 val requireSealed = !pinnedFingerprint()?.trim().isNullOrEmpty()
-                if (requireSealed && !isRedacted && hasUnsealedPromptPlaintext(body)) {
-                    recordUnsealFailure()
-                    return redactDowngradedPrompt(body)
+                if (requireSealed) {
+                    val downgraded =
+                        if (isRedacted) {
+                            hasForbiddenRedactedPromptContent(body)
+                        } else {
+                            hasUnsealedPromptPlaintext(body)
+                        }
+                    if (downgraded) {
+                        recordUnsealFailure()
+                        return redactDowngradedPrompt(body)
+                    }
                 }
                 val aadType = PROMPT_OPEN_AAD_TYPE
                 buildJsonObject {
@@ -388,6 +458,30 @@ class E2eContent(
             }
 
             SealResult.Clear(TextOrSealed.Clear(plain))
+        }
+
+    /**
+     * Seals non-empty free-text fields (`Answer.text` and `QuestionAnswer.text`) under canonical
+     * AAD `("prompt.answer", promptId)`. Structured answers (`optionIds` / `confirmed` / `cancelled`)
+     * and already-sealed fields pass through untouched; fails closed when [requiresEncryption] is true
+     * or the peer is pinned/`enc1` and sealing cannot proceed.
+     */
+    fun sealPromptAnswer(
+        agentId: String,
+        promptId: String,
+        answer: Answer,
+        requiresEncryption: Boolean = false,
+        machineId: String? = null,
+    ): PromptAnswerSealResult =
+        sealPromptAnswerWith(answer) { plain ->
+            sealForAgentChecked(
+                agentId = agentId,
+                plain = plain,
+                type = MsgType.PROMPT_ANSWER,
+                id = promptId,
+                requiresEncryption = requiresEncryption,
+                machineId = machineId,
+            )
         }
 
     /**
@@ -452,6 +546,19 @@ class E2eContent(
             isNonEmptyPlaintext(body["message"]) ||
             hasUnsealedLabels(body["options"]) ||
             hasUnsealedQuestions(body["questions"])
+
+    private fun hasForbiddenRedactedPromptContent(body: JsonObject): Boolean {
+        val options = body["options"] as? JsonArray
+        val questions = body["questions"] as? JsonArray
+        val tool = body["tool"]
+        val allowFreeText = (body["allowFreeText"] as? JsonPrimitive)?.contentOrNull == "true"
+        return isNonEmptyPlaintext(body["message"]) ||
+            (options != null && options.isNotEmpty()) ||
+            (questions != null && questions.isNotEmpty()) ||
+            (tool != null && tool !is JsonNull) ||
+            isNonEmptyPlaintext(body["placeholder"]) ||
+            allowFreeText
+    }
 
     private fun redactDowngradedPrompt(body: JsonObject): JsonObject =
         buildJsonObject {

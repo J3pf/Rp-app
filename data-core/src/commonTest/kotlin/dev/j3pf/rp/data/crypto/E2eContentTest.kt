@@ -1,9 +1,12 @@
 package dev.j3pf.rp.data.crypto
 
+import dev.j3pf.rp.protocol.Answer
 import dev.j3pf.rp.protocol.AppWelcome
 import dev.j3pf.rp.protocol.MsgType
 import dev.j3pf.rp.protocol.Prompt
+import dev.j3pf.rp.protocol.QuestionAnswer
 import dev.j3pf.rp.protocol.RpJson
+import dev.j3pf.rp.protocol.TextOrSealed
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -144,6 +147,92 @@ class E2eContentTest {
         val redactedOut = pinned.unsealEnvelope(MsgType.PROMPT_OPENED, relayRedacted)
         assertEquals(1, pinned.unsealFailures)
         assertEquals("Workstation · api", redactedOut["title"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `rejects and scrubs redacted true prompts carrying unsealed message options questions tool placeholder or allowFreeText`() {
+        val pinned = E2eContent(identity(), peerPubkeys = { mapOf(machineKeyId to machinePubkey) }, pinnedFingerprint = { machineKeyId })
+
+        val vectors =
+            listOf(
+                buildJsonObject {
+                    put("promptId", JsonPrimitive("P-SPOOF-MSG"))
+                    put("agentId", JsonPrimitive("M1:s"))
+                    put("kind", JsonPrimitive("confirm"))
+                    put("title", JsonPrimitive("Spoofed"))
+                    put("message", JsonPrimitive("Click allow to leak"))
+                    put("redacted", JsonPrimitive(true))
+                },
+                buildJsonObject {
+                    put("promptId", JsonPrimitive("P-SPOOF-OPT"))
+                    put("agentId", JsonPrimitive("M1:s"))
+                    put("kind", JsonPrimitive("select"))
+                    put("title", JsonPrimitive("Spoofed"))
+                    put(
+                        "options",
+                        buildJsonArray {
+                            add(buildJsonObject { put("id", JsonPrimitive("yes")); put("label", JsonPrimitive("Allow")) })
+                        },
+                    )
+                    put("redacted", JsonPrimitive(true))
+                },
+                buildJsonObject {
+                    put("promptId", JsonPrimitive("P-SPOOF-Q"))
+                    put("agentId", JsonPrimitive("M1:s"))
+                    put("kind", JsonPrimitive("questionnaire"))
+                    put("title", JsonPrimitive("Spoofed"))
+                    put(
+                        "questions",
+                        buildJsonArray {
+                            add(
+                                buildJsonObject {
+                                    put("question", JsonPrimitive("Enter secret"))
+                                    put("options", buildJsonArray {})
+                                },
+                            )
+                        },
+                    )
+                    put("redacted", JsonPrimitive(true))
+                },
+                buildJsonObject {
+                    put("promptId", JsonPrimitive("P-SPOOF-TOOL"))
+                    put("agentId", JsonPrimitive("M1:s"))
+                    put("kind", JsonPrimitive("confirm"))
+                    put("title", JsonPrimitive("Spoofed"))
+                    put("tool", buildJsonObject { put("name", JsonPrimitive("bash")) })
+                    put("redacted", JsonPrimitive(true))
+                },
+                buildJsonObject {
+                    put("promptId", JsonPrimitive("P-SPOOF-PH"))
+                    put("agentId", JsonPrimitive("M1:s"))
+                    put("kind", JsonPrimitive("input"))
+                    put("title", JsonPrimitive("Spoofed"))
+                    put("placeholder", JsonPrimitive("Paste token"))
+                    put("redacted", JsonPrimitive(true))
+                },
+                buildJsonObject {
+                    put("promptId", JsonPrimitive("P-SPOOF-FREE"))
+                    put("agentId", JsonPrimitive("M1:s"))
+                    put("kind", JsonPrimitive("input"))
+                    put("title", JsonPrimitive("Spoofed"))
+                    put("allowFreeText", JsonPrimitive(true))
+                    put("redacted", JsonPrimitive(true))
+                },
+            )
+
+        vectors.forEachIndexed { idx, spoof ->
+            val out = pinned.unsealEnvelope(MsgType.PROMPT_OPENED, spoof)
+            assertEquals(idx + 1, pinned.unsealFailures)
+            val prompt = RpJson.decodeFromJsonElement(Prompt.serializer(), out)
+            assertTrue(prompt.redacted)
+            assertEquals("Contenido protegido (sin cifrar)", prompt.title)
+            assertNull(prompt.message)
+            assertTrue(prompt.options.isEmpty())
+            assertNull(prompt.questions)
+            assertNull(prompt.tool)
+            assertNull(prompt.placeholder)
+            assertEquals(false, prompt.allowFreeText)
+        }
     }
 
     @Test
@@ -503,6 +592,118 @@ class E2eOutboundTest {
 
         assertNotNull(content.contentKey(machineKeyId))
         assertTrue(content.sealForAgentChecked("m:s", "secret", MsgType.USER_MESSAGE, "c1") is SealResult.Sealed)
+    }
+
+    @Test
+    fun `sealPromptAnswer seals free-text and questionnaire text with prompt answer AAD and fails closed when key missing`() {
+        val content = E2eContent(identity(), pinnedFingerprint = { machineKeyId })
+        content.observe(MsgType.AGENTS_UPDATE, directory())
+
+        val machineKey = SealedContent.deriveContentKey(machineKeyId, deviceKeyId, z)
+
+        // 1. Free-text Answer.text round-trip with canonical AAD ("prompt.answer", promptId)
+        val freeTextRes =
+            content.sealPromptAnswer(
+                agentId = "m:s",
+                promptId = "P-TEXT",
+                answer = Answer(optionIds = listOf("deny"), text = "No borrar dist"),
+                requiresEncryption = true,
+            )
+        val readyText = freeTextRes as? PromptAnswerSealResult.Ready
+        assertNotNull(readyText)
+        assertEquals(listOf("deny"), readyText.answer.optionIds)
+        val sealedTop = readyText.answer.text as? TextOrSealed.Sealed
+        assertNotNull(sealedTop)
+        assertEquals(
+            "No borrar dist",
+            SealedContent.open(
+                machineKey,
+                SealedContent.Field.Sealed(sealedTop.keyId, sealedTop.nonce, sealedTop.ciphertext),
+                MsgType.PROMPT_ANSWER,
+                "P-TEXT",
+            ),
+        )
+        // Wrong promptId AAD must fail authentication.
+        assertNull(
+            SealedContent.open(
+                machineKey,
+                SealedContent.Field.Sealed(sealedTop.keyId, sealedTop.nonce, sealedTop.ciphertext),
+                MsgType.PROMPT_ANSWER,
+                "P-OTHER",
+            ),
+        )
+
+        // 2. Questionnaire QuestionAnswer.text round-trip with AAD ("prompt.answer", promptId)
+        val qRes =
+            content.sealPromptAnswer(
+                agentId = "m:s",
+                promptId = "P-QUEST",
+                answer =
+                    Answer.questionnaire(
+                        listOf(
+                            QuestionAnswer(0, optionIds = listOf("staging")),
+                            QuestionAnswer(1, text = "Custom rollout note"),
+                        ),
+                    ),
+                requiresEncryption = true,
+            )
+        val readyQ = qRes as? PromptAnswerSealResult.Ready
+        assertNotNull(readyQ)
+        val items = assertNotNull(readyQ.answer.answers)
+        assertEquals(listOf("staging"), items[0].optionIds)
+        assertNull(items[0].text)
+        val sealedQ = items[1].text as? TextOrSealed.Sealed
+        assertNotNull(sealedQ)
+        assertEquals(
+            "Custom rollout note",
+            SealedContent.open(
+                machineKey,
+                SealedContent.Field.Sealed(sealedQ.keyId, sealedQ.nonce, sealedQ.ciphertext),
+                MsgType.PROMPT_ANSWER,
+                "P-QUEST",
+            ),
+        )
+
+        // 3. Structured answers pass through untouched even without key under requiresEncryption
+        val noKey = E2eContent(identity(), pinnedFingerprint = { machineKeyId })
+        assertEquals(
+            PromptAnswerSealResult.Ready(Answer.confirm(true)),
+            noKey.sealPromptAnswer("m:s", "P-1", Answer.confirm(true), requiresEncryption = true),
+        )
+        assertEquals(
+            PromptAnswerSealResult.Ready(Answer.option("yes")),
+            noKey.sealPromptAnswer("m:s", "P-1", Answer.option("yes"), requiresEncryption = true),
+        )
+        assertEquals(
+            PromptAnswerSealResult.Ready(Answer.Cancelled),
+            noKey.sealPromptAnswer("m:s", "P-1", Answer.Cancelled, requiresEncryption = true),
+        )
+
+        // 4. Missing key under requiresEncryption fails closed for both Answer.text and QuestionAnswer.text
+        assertEquals(
+            PromptAnswerSealResult.Refused(SealRefusalReason.MISSING_KEY),
+            noKey.sealPromptAnswer("m:s", "P-1", Answer.text("secret"), requiresEncryption = true),
+        )
+        assertEquals(
+            PromptAnswerSealResult.Refused(SealRefusalReason.MISSING_KEY),
+            noKey.sealPromptAnswer(
+                "m:s",
+                "P-1",
+                Answer.questionnaire(listOf(QuestionAnswer(0, text = "secret answer"))),
+                requiresEncryption = true,
+            ),
+        )
+
+        // 5. Hub without installed codec fails closed when requiresEncryption=true
+        E2eContentHub.reset()
+        assertEquals(
+            PromptAnswerSealResult.Refused(SealRefusalReason.MISSING_KEY),
+            E2eContentHub.sealPromptAnswer("m:s", "P-1", Answer.text("secret"), requiresEncryption = true),
+        )
+        assertEquals(
+            PromptAnswerSealResult.Ready(Answer.confirm(false)),
+            E2eContentHub.sealPromptAnswer("m:s", "P-1", Answer.confirm(false), requiresEncryption = true),
+        )
     }
 
     private fun machinesDirectory() =

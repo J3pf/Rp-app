@@ -48,4 +48,39 @@ class PreviewContractTest {
         assertEquals("http://127.0.0.1:8787/preview/abc/", resolvePreviewUrl(loopbackIpv4, "http://127.0.0.1:8787"))
         assertEquals("http://127.0.0.1:8787/preview/abc/", resolvePreviewUrl(loopbackIpv4, null))
     }
+
+    @Test
+    fun rejectsAbsoluteUrlWhoseOwnPathIsUnsafeEvenWhenExplicitPathIsSafe() {
+        val adminPath =
+            HostPreviewOpened(
+                url = "https://relay.example.com/v1/admin",
+                path = "/preview/ok/",
+                port = 3000,
+            )
+        assertNull(resolvePreviewUrl(adminPath, "https://relay.example.com"))
+
+        val traversalInUrl =
+            HostPreviewOpened(
+                url = "https://relay.example.com/preview/../admin",
+                path = "/preview/ok/",
+                port = 3000,
+            )
+        assertNull(resolvePreviewUrl(traversalInUrl, "https://relay.example.com"))
+
+        val queryBeforePath =
+            HostPreviewOpened(
+                url = "https://relay.example.com?x=/preview/ok/",
+                path = "/preview/ok/",
+                port = 3000,
+            )
+        assertNull(resolvePreviewUrl(queryBeforePath, "https://relay.example.com"))
+
+        val loopbackAdminWithoutBase =
+            HostPreviewOpened(
+                url = "http://127.0.0.1:8787/v1/admin",
+                path = "/preview/ok/",
+                port = 3000,
+            )
+        assertNull(resolvePreviewUrl(loopbackAdminWithoutBase, null))
+    }
 }

@@ -609,4 +609,48 @@ class NotificationFactoryTest {
         assertEquals("RP", NotificationFactory.agentMonogram("remote-pi · main"))
         assertEquals("RP", NotificationFactory.agentMonogram("   "))
     }
+
+    @Test
+    fun `showPrompt with redacted suppresses option buttons confirm actions and RemoteInput reply`() {
+        runBlocking {
+            // SELECT with options + allowFreeText + redacted=true -> only "Abrir", no option buttons, no RemoteInput.
+            factory.showPrompt(
+                body(
+                    kind = PromptKind.SELECT,
+                    category = PromptCategory.PERMISSION,
+                    options = listOf(PromptOption("yes", "Permitir"), PromptOption("no", "Denegar")),
+                    allowFreeText = true,
+                ).copy(redacted = true),
+            )
+            val selectRedacted = posted()
+            assertEquals(listOf("Abrir"), titles(selectRedacted))
+            assertTrue(selectRedacted.actions.all { it.remoteInputs.isNullOrEmpty() })
+
+            // INPUT + redacted=true -> only "Abrir", no RemoteInput.
+            factory.showPrompt(
+                body(
+                    kind = PromptKind.INPUT,
+                    category = PromptCategory.QUESTION,
+                    allowFreeText = true,
+                ).copy(promptId = "01RED-INPUT", redacted = true),
+            )
+            val inputRedacted =
+                shadowOf(nm).getNotification(NotificationFactory.PROMPT_TAG, NotificationFactory.notificationId("01RED-INPUT"))
+            assertNotNull(inputRedacted)
+            assertEquals(listOf("Abrir"), titles(inputRedacted))
+            assertTrue(inputRedacted.actions.all { it.remoteInputs.isNullOrEmpty() })
+
+            // CONFIRM + redacted=true -> only "Abrir", no blind Allow/Deny.
+            factory.showPrompt(
+                body(
+                    kind = PromptKind.CONFIRM,
+                    category = PromptCategory.PERMISSION,
+                ).copy(promptId = "01RED-CONFIRM", redacted = true),
+            )
+            val confirmRedacted =
+                shadowOf(nm).getNotification(NotificationFactory.PROMPT_TAG, NotificationFactory.notificationId("01RED-CONFIRM"))
+            assertNotNull(confirmRedacted)
+            assertEquals(listOf("Abrir"), titles(confirmRedacted))
+        }
+    }
 }

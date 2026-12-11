@@ -26,6 +26,7 @@ import dev.j3pf.rp.client.ws.RelayWsClient
 import dev.j3pf.rp.data.crypto.DeviceKeyStore
 import dev.j3pf.rp.data.crypto.E2eContentHub
 import dev.j3pf.rp.data.crypto.MachineKeyCache
+import dev.j3pf.rp.data.crypto.PromptAnswerSealResult
 import dev.j3pf.rp.data.crypto.SealResult
 import dev.j3pf.rp.data.crypto.loadOrCreateDeviceIdentity
 import dev.j3pf.rp.data.crypto.userMessage
@@ -1580,12 +1581,40 @@ class SharedAppController(
                         }
                     }
                 }
+                val session = secrets.current()
+                val requiresEncryption = session != null && (session.isDirect || !session.fingerprint.isNullOrBlank())
+                val agentId = prompt?.agentId.orEmpty()
+                val machineId =
+                    if (agentId.isNotEmpty()) {
+                        _agents.value.firstOrNull { it.agentId == agentId }?.machineId
+                    } else {
+                        null
+                    }
+                val wireAnswer =
+                    when (
+                        val sealed =
+                            E2eContentHub.sealPromptAnswer(
+                                agentId = agentId,
+                                promptId = promptId,
+                                answer = answer,
+                                requiresEncryption = requiresEncryption,
+                                machineId = machineId,
+                            )
+                    ) {
+                        is PromptAnswerSealResult.Ready -> sealed.answer
+                        is PromptAnswerSealResult.Refused -> {
+                            val msg = sealed.reason.userMessage()
+                            _promptSheetError.value = msg
+                            _actionMessage.value = msg
+                            return@launch
+                        }
+                    }
                 val outcome =
                     if (isSocketConnected()) {
                         when (
                             val reply =
                                 wsClient.request(
-                                    Envelope.of(MsgType.PROMPT_ANSWER, PromptAnswerRequest(promptId, answer), id = newId()),
+                                    Envelope.of(MsgType.PROMPT_ANSWER, PromptAnswerRequest(promptId, wireAnswer), id = newId()),
                                 )
                         ) {
                             is WsReply.Ok -> {
@@ -1602,14 +1631,14 @@ class SharedAppController(
                                 if (reply.code == ErrorCodes.CONFLICT) {
                                     AnswerOutcome.AlreadyResolved
                                 } else {
-                                    httpClient.answerPrompt(promptId, answer)
+                                    httpClient.answerPrompt(promptId, wireAnswer)
                                 }
                             }
 
-                            else -> httpClient.answerPrompt(promptId, answer)
+                            else -> httpClient.answerPrompt(promptId, wireAnswer)
                         }
                     } else {
-                        httpClient.answerPrompt(promptId, answer)
+                        httpClient.answerPrompt(promptId, wireAnswer)
                     }
                 when (outcome) {
                     is AnswerOutcome.Sent -> {
@@ -1641,7 +1670,7 @@ class SharedAppController(
                     }
 
                     is AnswerOutcome.Queued -> {
-                        enqueuePendingPromptAnswer(promptId, answer)
+                        enqueuePendingPromptAnswer(promptId, wireAnswer)
                         if (_activePromptId.value == promptId) {
                             _promptSheetState.value =
                                 PromptSheetChromeState.Queued("Sin conexión — respuesta en cola")
@@ -1680,8 +1709,36 @@ class SharedAppController(
     private suspend fun flushPendingPromptAnswers() {
         val snapshot = storeLock.withLock { pendingPromptAnswers.entries.map { it.key to it.value } }
         if (snapshot.isEmpty()) return
+        val session = secrets.current()
+        val requiresEncryption = session != null && (session.isDirect || !session.fingerprint.isNullOrBlank())
         for ((promptId, answer) in snapshot) {
-            val outcome = httpClient.answerPrompt(promptId, answer)
+            val prompt = _openPrompts.value.firstOrNull { it.promptId == promptId }
+            val agentId = prompt?.agentId.orEmpty()
+            val machineId =
+                if (agentId.isNotEmpty()) {
+                    _agents.value.firstOrNull { it.agentId == agentId }?.machineId
+                } else {
+                    null
+                }
+            val wireAnswer =
+                when (
+                    val sealed =
+                        E2eContentHub.sealPromptAnswer(
+                            agentId = agentId,
+                            promptId = promptId,
+                            answer = answer,
+                            requiresEncryption = requiresEncryption,
+                            machineId = machineId,
+                        )
+                ) {
+                    is PromptAnswerSealResult.Ready -> sealed.answer
+                    is PromptAnswerSealResult.Refused -> {
+                        storeLock.withLock { pendingPromptAnswers.remove(promptId) }
+                        _actionMessage.value = sealed.reason.userMessage()
+                        continue
+                    }
+                }
+            val outcome = httpClient.answerPrompt(promptId, wireAnswer)
             when (outcome) {
                 is AnswerOutcome.Sent, is AnswerOutcome.AlreadyResolved -> {
                     storeLock.withLock { pendingPromptAnswers.remove(promptId) }

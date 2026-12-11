@@ -243,4 +243,80 @@ class PromptsRepositoryTest {
             assertEquals(now - 2 * 3_600_000L, fresh.resolvedAt)
         }
     }
+
+    @Test
+    fun `pinned direct session seals free-text prompt answer over HTTP and refuses when key missing`() {
+        runTest(testScheduler) {
+            val ctx = ApplicationProvider.getApplicationContext<Application>()
+            val machinePair = dev.j3pf.rp.data.crypto.PlatformEcdh.generate()!!
+            val machinePubkey = dev.j3pf.rp.data.crypto.P256.publicPointToSpkiBase64Url(machinePair.publicPoint)!!
+            val machineKeyId = dev.j3pf.rp.data.crypto.EndpointIdentity.keyIdOfPubkey(machinePubkey)!!
+
+            val directSecrets =
+                FakeSecretStore(
+                    ctx,
+                    testSession(server.url("/").toString()).copy(
+                        endpointKind = dev.j3pf.rp.data.secure.Session.ENDPOINT_DIRECT,
+                        fingerprint = machineKeyId,
+                    ),
+                )
+            val directRepo =
+                PromptsRepository(
+                    ctx,
+                    db.prompts(),
+                    directSecrets,
+                    bus,
+                    conn,
+                    RelayApi(testClient(), directSecrets),
+                    NotificationFactory(ctx, NotificationChannels(ctx), SettingsRepository(ctx), NotificationDeduper(db.dedup())),
+                    scope,
+                    db.agents(),
+                )
+            directRepo.start()
+
+            try {
+                dev.j3pf.rp.data.crypto.E2eContentHub.install(directSecrets, machineKeyCache = directSecrets) {
+                    directSecrets.current()?.fingerprint
+                }
+                bus.publish(Envelope.of(MsgType.PROMPT_OPENED, prompt))
+                directRepo.open.first { it.isNotEmpty() }
+
+                // Missing machine key -> fails closed without making HTTP call.
+                val refused = directRepo.answer("01PROMPT", Answer.text("secreto"))
+                assertTrue(refused is AnswerOutcome.Failed)
+                assertEquals(0, server.requestCount)
+
+                // Observe machine pubkey -> seals Answer.text with AAD ("prompt.answer", "01PROMPT").
+                dev.j3pf.rp.data.crypto.E2eContentHub.observe(
+                    MsgType.AGENTS_UPDATE,
+                    dev.j3pf.rp.protocol.RpJson.parseToJsonElement(
+                        """{"upsert":[{"agentId":"m:s","machineId":"M1","pubkey":"$machinePubkey"}]}""",
+                    ) as kotlinx.serialization.json.JsonObject,
+                )
+                server.enqueue(MockResponse().setBody("""{"ok":true}"""))
+                val sent = directRepo.answer("01PROMPT", Answer.text("aprobar solo staging"))
+                assertEquals(AnswerOutcome.Sent, sent)
+
+                val reqBody = server.takeRequest().body.readUtf8()
+                val decoded = dev.j3pf.rp.protocol.RpJson.decodeFromString(dev.j3pf.rp.protocol.AnswerPromptRequest.serializer(), reqBody)
+                val sealed = decoded.answer.text as? dev.j3pf.rp.protocol.TextOrSealed.Sealed
+                assertNotNull(sealed)
+
+                val deviceIdentity = dev.j3pf.rp.data.crypto.loadOrCreateDeviceIdentity(directSecrets)!!
+                val shared = dev.j3pf.rp.data.crypto.PlatformEcdh.sharedSecret(machinePair.privateBlob, deviceIdentity.publicPoint)!!
+                val machineKey = dev.j3pf.rp.data.crypto.SealedContent.deriveContentKey(machineKeyId, deviceIdentity.keyId, shared)
+                assertEquals(
+                    "aprobar solo staging",
+                    dev.j3pf.rp.data.crypto.SealedContent.open(
+                        machineKey,
+                        dev.j3pf.rp.data.crypto.SealedContent.Field.Sealed(sealed.keyId, sealed.nonce, sealed.ciphertext),
+                        MsgType.PROMPT_ANSWER,
+                        "01PROMPT",
+                    ),
+                )
+            } finally {
+                dev.j3pf.rp.data.crypto.E2eContentHub.reset()
+            }
+        }
+    }
 }

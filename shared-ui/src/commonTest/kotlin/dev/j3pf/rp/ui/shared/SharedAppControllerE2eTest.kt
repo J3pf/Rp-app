@@ -4,6 +4,10 @@ import dev.j3pf.rp.client.http.RelayHttpRequest
 import dev.j3pf.rp.client.http.RelayHttpResponse
 import dev.j3pf.rp.client.http.RelayHttpTransport
 import dev.j3pf.rp.data.crypto.E2eContentHub
+import dev.j3pf.rp.data.crypto.EndpointIdentity
+import dev.j3pf.rp.data.crypto.P256
+import dev.j3pf.rp.data.crypto.PlatformEcdh
+import dev.j3pf.rp.data.crypto.SealedContent
 import dev.j3pf.rp.data.crypto.loadOrCreateDeviceIdentity
 import dev.j3pf.rp.data.net.ApiResult
 import dev.j3pf.rp.data.net.ConnState
@@ -12,10 +16,15 @@ import dev.j3pf.rp.data.repo.SendResult
 import dev.j3pf.rp.data.secure.EncryptedKeyValueSecretStore
 import dev.j3pf.rp.data.secure.InMemorySecretKeyValueBacking
 import dev.j3pf.rp.data.secure.Session
+import dev.j3pf.rp.protocol.Answer
+import dev.j3pf.rp.protocol.AnswerPromptRequest
 import dev.j3pf.rp.protocol.ContentCodec
 import dev.j3pf.rp.protocol.Envelope
 import dev.j3pf.rp.protocol.MsgType
+import dev.j3pf.rp.protocol.Prompt
+import dev.j3pf.rp.protocol.PromptKind
 import dev.j3pf.rp.protocol.RpJson
+import dev.j3pf.rp.protocol.TextOrSealed
 import dev.j3pf.rp.ui.nav.ScanRoute
 import dev.j3pf.rp.ui.nav.SettingsRoute
 import dev.j3pf.rp.ui.settings.SettingsUiState
@@ -256,6 +265,99 @@ class SharedAppControllerE2eTest {
             assertEquals(SettingsRoute, active.currentRoute.value)
 
             collector.cancel()
+        } finally {
+            controller?.dispose()
+            scope.cancel()
+            E2eContentHub.reset()
+            ContentCodec.unseal = previousResolver
+            E2eContentHub.onDirectoryUsable = previousDirectoryCallback
+        }
+    }
+
+    @Test
+    fun `shared controller answerPrompt seals free text with prompt answer AAD and refuses when key missing`() {
+        val previousResolver = ContentCodec.unseal
+        val previousDirectoryCallback = E2eContentHub.onDirectoryUsable
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val capturedRequests = mutableListOf<RelayHttpRequest>()
+        val transport =
+            RelayHttpTransport { req ->
+                capturedRequests += req
+                ApiResult.Ok(RelayHttpResponse(200, """{"ok":true}"""))
+            }
+        val secrets = EncryptedKeyValueSecretStore(InMemorySecretKeyValueBacking())
+        var controller: SharedAppController? = null
+
+        try {
+            val machinePair = assertNotNull(PlatformEcdh.generate())
+            val machinePubkey = assertNotNull(P256.publicPointToSpkiBase64Url(machinePair.publicPoint))
+            val machineKeyId = assertNotNull(EndpointIdentity.keyIdOfPubkey(machinePubkey))
+
+            secrets.save(
+                Session(
+                    relayId = "r-direct",
+                    relayUrl = "https://direct.example",
+                    relayName = "Direct PC",
+                    deviceId = "dev-1",
+                    deviceToken = "tok-1",
+                    pushKey = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+                    endpointKind = Session.ENDPOINT_DIRECT,
+                    fingerprint = machineKeyId,
+                ),
+            )
+            val active = createInMemorySocketController(scope, secrets = secrets, httpTransport = transport)
+            controller = active
+
+            // Publish an open prompt so controller resolves agentId="m:s"
+            active.bus.publish(
+                Envelope.of(
+                    MsgType.PROMPT_OPENED,
+                    Prompt(promptId = "P-IOS", agentId = "m:s", kind = PromptKind.INPUT, title = "Input"),
+                ),
+            )
+
+            // 1. Missing key under pinned Direct Mode -> refuses without sending HTTP request.
+            val reqCountBefore = capturedRequests.size
+            active.answerPrompt("P-IOS", Answer.text("do not leak"))
+            assertEquals(reqCountBefore, capturedRequests.size)
+            assertTrue(capturedRequests.none { it.url.endsWith("/answer") })
+            assertNotNull(active.actionMessage.value)
+
+            // 2. Observe machine pubkey -> seals Answer.text with AAD ("prompt.answer", "P-IOS").
+            E2eContentHub.observe(
+                MsgType.AGENTS_UPDATE,
+                buildJsonObject {
+                    put(
+                        "upsert",
+                        buildJsonArray {
+                            add(
+                                buildJsonObject {
+                                    put("agentId", JsonPrimitive("m:s"))
+                                    put("machineId", JsonPrimitive("M1"))
+                                    put("pubkey", JsonPrimitive(machinePubkey))
+                                },
+                            )
+                        },
+                    )
+                },
+            )
+            active.answerPrompt("P-IOS", Answer.text("confirmado desde iOS"))
+            val answerReq = capturedRequests.single { it.url.endsWith("/v1/prompts/P-IOS/answer") }
+            val decoded = RpJson.decodeFromString(AnswerPromptRequest.serializer(), assertNotNull(answerReq.body))
+            val sealed = assertIs<TextOrSealed.Sealed>(decoded.answer.text)
+
+            val deviceIdentity = assertNotNull(loadOrCreateDeviceIdentity(secrets))
+            val shared = assertNotNull(PlatformEcdh.sharedSecret(machinePair.privateBlob, deviceIdentity.publicPoint))
+            val machineKey = SealedContent.deriveContentKey(machineKeyId, deviceIdentity.keyId, shared)
+            assertEquals(
+                "confirmado desde iOS",
+                SealedContent.open(
+                    machineKey,
+                    SealedContent.Field.Sealed(sealed.keyId, sealed.nonce, sealed.ciphertext),
+                    MsgType.PROMPT_ANSWER,
+                    "P-IOS",
+                ),
+            )
         } finally {
             controller?.dispose()
             scope.cancel()

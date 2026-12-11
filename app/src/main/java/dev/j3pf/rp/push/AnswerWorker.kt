@@ -9,10 +9,13 @@ import androidx.work.WorkerParameters
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import dev.j3pf.rp.R
+import dev.j3pf.rp.data.crypto.E2eContentHub
+import dev.j3pf.rp.data.crypto.PromptAnswerSealResult
 import dev.j3pf.rp.data.db.PromptDao
 import dev.j3pf.rp.data.net.AnswerOutcome
 import dev.j3pf.rp.data.net.RelayApi
 import dev.j3pf.rp.data.secure.SecretStore
+import dev.j3pf.rp.domain.model.toModel
 import dev.j3pf.rp.protocol.Answer
 import dev.j3pf.rp.protocol.ResolvedBy
 import dev.j3pf.rp.protocol.RpJson
@@ -37,7 +40,29 @@ class AnswerWorker
                     .getString(KEY_ANSWER)
                     ?.let { runCatching { RpJson.decodeFromString(Answer.serializer(), it) }.getOrNull() }
                     ?: return Result.failure()
-            return when (api.answerPrompt(promptId, answer)) {
+            val session = secrets.current()
+            val requiresEncryption = session != null && (session.isDirect || !session.fingerprint.isNullOrBlank())
+            val storedPrompt = session?.let { promptDao.get(it.relayId, promptId)?.toModel() }
+            val agentId = inputData.getString(KEY_AGENT_ID)?.takeIf { it.isNotBlank() } ?: storedPrompt?.agentId.orEmpty()
+            val machineId = inputData.getString(KEY_MACHINE_ID)?.takeIf { it.isNotBlank() }
+            val wireAnswer =
+                when (
+                    val sealed =
+                        E2eContentHub.sealPromptAnswer(
+                            agentId = agentId,
+                            promptId = promptId,
+                            answer = answer,
+                            requiresEncryption = requiresEncryption,
+                            machineId = machineId,
+                        )
+                ) {
+                    is PromptAnswerSealResult.Ready -> sealed.answer
+                    is PromptAnswerSealResult.Refused -> {
+                        notifications.showAnswerFailed(promptId)
+                        return Result.failure()
+                    }
+                }
+            return when (api.answerPrompt(promptId, wireAnswer)) {
                 AnswerOutcome.Sent, AnswerOutcome.AlreadyResolved -> {
                     secrets.current()?.let { promptDao.markResolved(it.relayId, promptId, ResolvedBy.REMOTE, System.currentTimeMillis()) }
                     notifications.cancelPrompt(promptId)
@@ -73,6 +98,8 @@ class AnswerWorker
         companion object {
             const val KEY_PROMPT_ID = "promptId"
             const val KEY_ANSWER = "answer"
+            const val KEY_AGENT_ID = "agentId"
+            const val KEY_MACHINE_ID = "machineId"
             const val MAX_ATTEMPTS = 8
             private const val FOREGROUND_ID = 4201
         }

@@ -377,4 +377,82 @@ class PushRouterTest {
             assertEquals(2, E2eContentHub.unsealFailuresFlow.value)
         }
     }
+
+    @Test
+    fun `strict E2E rejects redacted true prompt push carrying message options questions or allowFreeText on direct and fcm`() {
+        runBlocking {
+            val pushKey = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+            secrets.save(
+                testSession(server.url("/").toString()).copy(
+                    pushKey = pushKey,
+                    endpointKind = Session.ENDPOINT_DIRECT,
+                    fingerprint = "qLNV4haRjb3tLsm-JOmlOP",
+                ),
+            )
+            E2eContentHub.install(secrets, machineKeyCache = secrets) { secrets.current()?.fingerprint }
+            assertEquals(0, E2eContentHub.unsealFailuresFlow.value)
+
+            val spoofedWithMessage =
+                RpJson.encodeToJsonElement(
+                    PushPromptBody.serializer(),
+                    promptBody().copy(promptId = "01SPOOF-MSG", message = "Spoofed message", redacted = true),
+                ) as JsonObject
+            val spoofedWithOptions =
+                RpJson.encodeToJsonElement(
+                    PushPromptBody.serializer(),
+                    promptBody().copy(
+                        promptId = "01SPOOF-OPT",
+                        kind = PromptKind.SELECT,
+                        options = listOf(dev.j3pf.rp.protocol.PromptOption("yes", "Allow")),
+                        redacted = true,
+                    ),
+                ) as JsonObject
+            val spoofedWithFreeText =
+                RpJson.encodeToJsonElement(
+                    PushPromptBody.serializer(),
+                    promptBody().copy(promptId = "01SPOOF-FREE", allowFreeText = true, redacted = true),
+                ) as JsonObject
+            val spoofedWithQuestions =
+                buildJsonObject {
+                    put("promptId", JsonPrimitive("01SPOOF-Q"))
+                    put("agentId", JsonPrimitive(agentId))
+                    put("kind", JsonPrimitive(PromptKind.QUESTIONNAIRE))
+                    put("title", JsonPrimitive("PC · api"))
+                    put("redacted", JsonPrimitive(true))
+                    put(
+                        "questions",
+                        kotlinx.serialization.json.buildJsonArray {
+                            add(buildJsonObject { put("question", JsonPrimitive("Secret?")) })
+                        },
+                    )
+                }
+
+            assertFalse(router.handleDirect(PushKind.PROMPT, spoofedWithMessage, pushId = "s-1"))
+            assertFalse(router.handleDirect(PushKind.PROMPT, spoofedWithOptions, pushId = "s-2"))
+            assertFalse(router.handleDirect(PushKind.PROMPT, spoofedWithFreeText, pushId = "s-3"))
+            assertFalse(router.handleDirect(PushKind.PROMPT, spoofedWithQuestions, pushId = "s-4"))
+            assertEquals(4, E2eContentHub.unsealFailuresFlow.value)
+            assertTrue(shadowOf(nm).allNotifications.isEmpty())
+
+            // Same vector via encrypted FCM outer envelope (unsealed inner payload with redacted=true + options)
+            val nonce = ByteArray(12) { (it + 1).toByte() }
+            val fcmCipher =
+                AndroidPushEnvelopeCrypto().encrypt(
+                    pushKey,
+                    nonce,
+                    RpJson.encodeToString(JsonObject.serializer(), spoofedWithOptions),
+                )
+            assertFalse(
+                router.handleFcm(
+                    mapOf(
+                        "k" to PushKind.PROMPT,
+                        "n" to java.util.Base64.getEncoder().encodeToString(nonce),
+                        "c" to fcmCipher,
+                    ),
+                ),
+            )
+            assertEquals(5, E2eContentHub.unsealFailuresFlow.value)
+            assertTrue(shadowOf(nm).allNotifications.isEmpty())
+        }
+    }
 }

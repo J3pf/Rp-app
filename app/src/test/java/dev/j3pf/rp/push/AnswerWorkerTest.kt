@@ -203,4 +203,46 @@ class AnswerWorkerTest {
         assertNotNull(promptNotification())
         assertEquals(0, server.requestCount)
     }
+
+    @Test
+    fun `direct pinned session refuses plaintext free-text answer in AnswerWorker and sends pre-sealed answer`() = runBlocking {
+        val directSecrets =
+            FakeSecretStore(
+                context,
+                testSession(server.url("/").toString()).copy(
+                    endpointKind = dev.j3pf.rp.data.secure.Session.ENDPOINT_DIRECT,
+                    fingerprint = "qLNV4haRjb3tLsm-JOmlOP",
+                ),
+            )
+        secrets = directSecrets
+        try {
+            dev.j3pf.rp.data.crypto.E2eContentHub.reset()
+
+            // Unsealed plaintext free text under requiresEncryption without key -> fail closed, 0 HTTP requests.
+            val clearData =
+                Data
+                    .Builder()
+                    .putString(AnswerWorker.KEY_PROMPT_ID, promptId)
+                    .putString(AnswerWorker.KEY_ANSWER, RpJson.encodeToString(Answer.serializer(), Answer.text("plaintext leak")))
+                    .build()
+            assertEquals(ListenableWorker.Result.failure(), worker(clearData).doWork())
+            assertEquals(0, server.requestCount)
+
+            // Already-sealed free text -> sends sealed payload cleanly even after process restart without RAM key.
+            val sealed = dev.j3pf.rp.protocol.TextOrSealed.Sealed("k1", "n1", "c1")
+            val sealedData =
+                Data
+                    .Builder()
+                    .putString(AnswerWorker.KEY_PROMPT_ID, promptId)
+                    .putString(AnswerWorker.KEY_ANSWER, RpJson.encodeToString(Answer.serializer(), Answer.text(sealed)))
+                    .build()
+            server.enqueue(MockResponse().setBody("""{"ok":true}"""))
+            assertEquals(ListenableWorker.Result.success(), worker(sealedData).doWork())
+            val req = server.takeRequest()
+            val decoded = RpJson.decodeFromString(dev.j3pf.rp.protocol.AnswerPromptRequest.serializer(), req.body.readUtf8())
+            assertEquals(sealed, decoded.answer.text)
+        } finally {
+            dev.j3pf.rp.data.crypto.E2eContentHub.reset()
+        }
+    }
 }

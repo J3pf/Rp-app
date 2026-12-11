@@ -3,6 +3,8 @@ package dev.j3pf.rp.data.crypto
 import dev.j3pf.rp.client.ws.RelayLock
 import dev.j3pf.rp.data.ports.SecureCrypto
 import dev.j3pf.rp.data.secure.SecretKeyValueBacking
+import dev.j3pf.rp.protocol.Answer
+import dev.j3pf.rp.protocol.MsgType
 import dev.j3pf.rp.protocol.TextOrSealed
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -158,6 +160,29 @@ object E2eContentHub {
         }
         return active.sealForAgentChecked(agentId, plain, type, id, requiresEncryption, machineId)
     }
+
+    /**
+     * Fail-closed outbound sealing helper for `prompt.answer` free-text fields (`Answer.text` and
+     * `QuestionAnswer.text`) using canonical AAD `("prompt.answer", promptId)`.
+     * Leaves structured `optionIds` / `confirmed` / `cancelled` answers and already-sealed fields untouched.
+     */
+    fun sealPromptAnswer(
+        agentId: String,
+        promptId: String,
+        answer: Answer,
+        requiresEncryption: Boolean = false,
+        machineId: String? = null,
+    ): PromptAnswerSealResult =
+        sealPromptAnswerWith(answer) { plain ->
+            sealForAgentChecked(
+                agentId = agentId,
+                plain = plain,
+                type = MsgType.PROMPT_ANSWER,
+                id = promptId,
+                requiresEncryption = requiresEncryption,
+                machineId = machineId,
+            )
+        }
 
     /**
      * Observa un cuerpo y descifra sus campos. La misma llamada alimenta el directorio de claves de las

@@ -618,6 +618,15 @@ private fun isSafePreviewPath(path: String): Boolean {
     }
 }
 
+private fun extractUrlPath(absUrl: String): String {
+    val schemeEnd = absUrl.indexOf("://")
+    if (schemeEnd < 0) return ""
+    val afterScheme = absUrl.substring(schemeEnd + 3)
+    val delimIdx = afterScheme.indexOfFirst { it == '/' || it == '?' || it == '#' }
+    if (delimIdx < 0 || afterScheme[delimIdx] != '/') return ""
+    return afterScheme.substring(delimIdx)
+}
+
 /**
  * Resolves a safe HTTP(S) preview URL from a relay [HostPreviewOpened] response.
  * Constrains absolute URLs to [relayBaseUrl]'s origin, rejects non-local cleartext `http://`,
@@ -632,17 +641,8 @@ fun resolvePreviewUrl(
     if (hasForbiddenUrlChars(rawUrl) || hasForbiddenUrlChars(explicitPath)) return null
 
     val isAbsRaw = rawUrl.startsWith("https://", ignoreCase = true) || rawUrl.startsWith("http://", ignoreCase = true)
-    val rawPath =
-        explicitPath.ifEmpty {
-            if (isAbsRaw) {
-                val schemeEnd = rawUrl.indexOf("://") + 3
-                val afterScheme = rawUrl.substring(schemeEnd)
-                val slashIdx = afterScheme.indexOf('/')
-                if (slashIdx >= 0) afterScheme.substring(slashIdx) else ""
-            } else {
-                rawUrl
-            }
-        }
+    val rawUrlPath = if (isAbsRaw) extractUrlPath(rawUrl) else rawUrl
+    val rawPath = explicitPath.ifEmpty { rawUrlPath }
     if (!isSafePreviewPath(rawPath)) return null
 
     val base = relayBaseUrl?.trim()?.trimEnd('/')?.takeIf { !hasForbiddenUrlChars(it) }
@@ -657,6 +657,7 @@ fun resolvePreviewUrl(
         if (isLoopbackHttpUrl(rawUrl) && baseAllowed && !isLoopbackHttpUrl(base)) {
             return base + rawPath
         }
+        if (!isSafePreviewPath(rawUrlPath)) return null
         if (rawUrl.startsWith("http://", ignoreCase = true) && !isLocalOrPrivateHttpUrl(rawUrl)) {
             return null
         }

@@ -156,7 +156,7 @@ class NotificationFactory internal constructor(
                     p.title
                 }
             val displayMessage = if (p.redacted) null else p.message
-            val isReplyablePrompt = (p.kind == PromptKind.INPUT || p.allowFreeText) && p.kind != PromptKind.QUESTIONNAIRE
+            val isReplyablePrompt = !p.redacted && (p.kind == PromptKind.INPUT || p.allowFreeText) && p.kind != PromptKind.QUESTIONNAIRE
             val promptFullText =
                 listOfNotNull(
                     displayTitle.takeIf { it.isNotBlank() },
@@ -218,6 +218,10 @@ class NotificationFactory internal constructor(
 
             // Acciones
             when {
+                p.redacted -> {
+                    builder.addAction(openAction(R.string.action_open, open))
+                }
+
                 p.kind == PromptKind.QUESTIONNAIRE -> {
                     builder.addAction(openAction(R.string.action_open, open))
                 }
@@ -270,6 +274,8 @@ class NotificationFactory internal constructor(
                 Intent(context, PromptActionReceiver::class.java).apply {
                     action = PromptActionReceiver.ACTION_ANSWER
                     putExtra(PromptActionReceiver.EXTRA_PROMPT_ID, p.promptId)
+                    putExtra(PromptActionReceiver.EXTRA_AGENT_ID, p.agentId)
+                    putExtra(PromptActionReceiver.EXTRA_MACHINE_ID, p.machineId)
                     putExtra(PromptActionReceiver.EXTRA_NOTIF_ID, id)
                     putExtra(PromptActionReceiver.EXTRA_AGENT_LABEL, p.agentLabel)
                     putExtra(PromptActionReceiver.EXTRA_PROMPT_CATEGORY, p.category)
@@ -301,6 +307,8 @@ class NotificationFactory internal constructor(
                 Intent(context, PromptActionReceiver::class.java).apply {
                     action = PromptActionReceiver.ACTION_ANSWER
                     putExtra(PromptActionReceiver.EXTRA_PROMPT_ID, p.promptId)
+                    putExtra(PromptActionReceiver.EXTRA_AGENT_ID, p.agentId)
+                    putExtra(PromptActionReceiver.EXTRA_MACHINE_ID, p.machineId)
                     putExtra(PromptActionReceiver.EXTRA_NOTIF_ID, id)
                     putExtra(PromptActionReceiver.EXTRA_AGENT_LABEL, p.agentLabel)
                     putExtra(PromptActionReceiver.EXTRA_PROMPT_CATEGORY, p.category)

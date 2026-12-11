@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.core.app.RemoteInput
 import dagger.hilt.android.AndroidEntryPoint
 import dev.j3pf.rp.data.crypto.E2eContentHub
+import dev.j3pf.rp.data.crypto.PromptAnswerSealResult
 import dev.j3pf.rp.data.crypto.SealResult
 import dev.j3pf.rp.data.crypto.userMessage
 import dev.j3pf.rp.data.db.AgentDao
@@ -189,8 +190,41 @@ class PromptActionHandler
                         return
                     }
                 }
+            val session = secrets.current()
+            val requiresEncryption = session != null && (session.isDirect || !session.fingerprint.isNullOrBlank())
+            val storedPrompt = session?.let { promptDao.get(it.relayId, promptId)?.toModel() }
+            val agentId =
+                intent.getStringExtra(PromptActionReceiver.EXTRA_AGENT_ID)?.takeIf { it.isNotBlank() }
+                    ?: storedPrompt?.agentId.orEmpty()
+            val machineId =
+                intent.getStringExtra(PromptActionReceiver.EXTRA_MACHINE_ID)?.takeIf { it.isNotBlank() }
+                    ?: if (session != null && agentId.isNotEmpty()) agentDao?.get(session.relayId, agentId)?.machineId else null
+            val wireAnswer =
+                when (
+                    val sealed =
+                        E2eContentHub.sealPromptAnswer(
+                            agentId = agentId,
+                            promptId = promptId,
+                            answer = answer,
+                            requiresEncryption = requiresEncryption,
+                            machineId = machineId,
+                        )
+                ) {
+                    is PromptAnswerSealResult.Ready -> sealed.answer
+                    is PromptAnswerSealResult.Refused -> {
+                        Log.w("PromptActionHandler", "Refusing plaintext prompt.answer promptId=$promptId: ${sealed.reason}")
+                        factory.showStatus(
+                            tag = NotificationFactory.PROMPT_TAG,
+                            notifId = notifId,
+                            agentLabel = label,
+                            text = sealed.reason.userMessage(),
+                            ongoing = false,
+                        )
+                        return
+                    }
+                }
             factory.showSending(notifId, label)
-            when (val outcome = api.answerPrompt(promptId, answer)) {
+            when (val outcome = api.answerPrompt(promptId, wireAnswer)) {
                 AnswerOutcome.Sent, AnswerOutcome.AlreadyResolved -> {
                     // 409 = ya respondido en otro lugar → también se asienta.
                     secrets.current()?.let { promptDao.markResolved(it.relayId, promptId, ResolvedBy.REMOTE, System.currentTimeMillis()) }
@@ -199,7 +233,13 @@ class PromptActionHandler
 
                 AnswerOutcome.Queued -> {
                     factory.showRetrying(notifId, label)
-                    PromptsRepository.enqueueAnswer(context, promptId, answer)
+                    PromptsRepository.enqueueAnswer(
+                        context,
+                        promptId,
+                        wireAnswer,
+                        agentId = agentId.ifEmpty { null },
+                        machineId = machineId,
+                    )
                 }
 
                 is AnswerOutcome.Failed -> {

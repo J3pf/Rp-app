@@ -5,6 +5,7 @@ import dev.j3pf.rp.data.net.ApiResult
 import dev.j3pf.rp.data.net.map
 import dev.j3pf.rp.protocol.Answer
 import dev.j3pf.rp.protocol.AnswerPromptRequest
+import dev.j3pf.rp.protocol.ContentCodec
 import dev.j3pf.rp.protocol.DeviceInfo
 import dev.j3pf.rp.protocol.DevicesResponse
 import dev.j3pf.rp.protocol.HealthResponse
@@ -14,18 +15,19 @@ import dev.j3pf.rp.protocol.MachinesResponse
 import dev.j3pf.rp.protocol.MeshAgentCommsResponse
 import dev.j3pf.rp.protocol.MeshConversationResponse
 import dev.j3pf.rp.protocol.MeshSnapshot
+import dev.j3pf.rp.protocol.MsgType
 import dev.j3pf.rp.protocol.NotifyPrefs
 import dev.j3pf.rp.protocol.OkResponse
 import dev.j3pf.rp.protocol.PairCodeResponse
 import dev.j3pf.rp.protocol.PairDeviceRequest
 import dev.j3pf.rp.protocol.PairDeviceResponse
 import dev.j3pf.rp.protocol.Prompt
-import dev.j3pf.rp.protocol.PromptsResponse
 import dev.j3pf.rp.protocol.PushChannelsRequest
 import dev.j3pf.rp.protocol.RpJson
 import dev.j3pf.rp.protocol.UserMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -139,8 +141,33 @@ class RelayHttpClient(
     // ───────────────────────────── Prompts y mensajes ─────────────────────────────
 
     suspend fun openPrompts(): ApiResult<List<Prompt>> =
-        authed("GET", "/v1/prompts?state=open", null, PromptsResponse.serializer())
-            .map { it.prompts }
+        when (val res = authed("GET", "/v1/prompts?state=open", null, JsonObject.serializer())) {
+            is ApiResult.Ok -> {
+                try {
+                    val rawPrompts = res.value["prompts"]
+                    val resolvedList =
+                        when (rawPrompts) {
+                            null -> emptyList()
+                            is JsonArray ->
+                                rawPrompts.map { item ->
+                                    val obj = item as? JsonObject ?: error("prompt inválido")
+                                    val resolved = ContentCodec.resolve(MsgType.PROMPT_OPENED, obj)
+                                    json.decodeFromJsonElement(Prompt.serializer(), resolved)
+                                }
+
+                            else -> error("campo prompts inválido")
+                        }
+                    ApiResult.Ok(resolvedList)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    ApiResult.Network(invalidResponse("Respuesta inválida: ${e.message}"))
+                }
+            }
+
+            is ApiResult.Http -> res
+            is ApiResult.Network -> res
+        }
 
     /** Usado por los botones de la notificación (HTTPS directo, timeout 8 s). */
     suspend fun answerPrompt(

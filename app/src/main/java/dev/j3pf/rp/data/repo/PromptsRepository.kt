@@ -11,6 +11,10 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.j3pf.rp.data.crypto.E2eContentHub
+import dev.j3pf.rp.data.crypto.PromptAnswerSealResult
+import dev.j3pf.rp.data.crypto.userMessage
+import dev.j3pf.rp.data.db.AgentDao
 import dev.j3pf.rp.data.db.PromptDao
 import dev.j3pf.rp.data.net.AnswerOutcome
 import dev.j3pf.rp.data.net.ApiResult
@@ -64,7 +68,18 @@ class PromptsRepository
         private val api: RelayApi,
         private val notifications: NotificationFactory,
         @AppScope private val scope: CoroutineScope,
+        private val agentDao: AgentDao? = null,
     ) : PromptSheetGate {
+        internal constructor(
+            context: Context,
+            dao: PromptDao,
+            secrets: SecretStore,
+            bus: MessageBus,
+            connection: RelayConnection,
+            api: RelayApi,
+            notifications: NotificationFactory,
+            scope: CoroutineScope,
+        ) : this(context, dao, secrets, bus, connection, api, notifications, scope, agentDao = null)
         /** Todos los prompts abiertos, ordenados por peligro y antigüedad. */
         override val open: Flow<List<Prompt>> =
             secrets.session
@@ -151,12 +166,39 @@ class PromptsRepository
             promptId: String,
             answer: Answer,
         ): AnswerOutcome {
-            val relayId = secrets.current()?.relayId ?: return AnswerOutcome.Failed("sin sesión")
+            val session = secrets.current() ?: return AnswerOutcome.Failed("sin sesión")
+            val relayId = session.relayId
+            val requiresEncryption = session.isDirect || !session.fingerprint.isNullOrBlank()
+            val prompt = dao.get(relayId, promptId)?.toModel()
+            val agentId = prompt?.agentId.orEmpty()
+            val machineId =
+                if (agentId.isNotEmpty()) {
+                    agentDao?.get(relayId, agentId)?.machineId
+                } else {
+                    null
+                }
+            val wireAnswer =
+                when (
+                    val sealed =
+                        E2eContentHub.sealPromptAnswer(
+                            agentId = agentId,
+                            promptId = promptId,
+                            answer = answer,
+                            requiresEncryption = requiresEncryption,
+                            machineId = machineId,
+                        )
+                ) {
+                    is PromptAnswerSealResult.Ready -> sealed.answer
+                    is PromptAnswerSealResult.Refused -> {
+                        Log.w("PromptsRepository", "Refusing plaintext prompt.answer promptId=$promptId: ${sealed.reason}")
+                        return AnswerOutcome.Failed(sealed.reason.userMessage())
+                    }
+                }
             var outcome: AnswerOutcome? = null
             if (connection.isConnected) {
                 val reply =
                     connection.request(
-                        Envelope.of(MsgType.PROMPT_ANSWER, PromptAnswerRequest(promptId, answer), id = Ulid.new()),
+                        Envelope.of(MsgType.PROMPT_ANSWER, PromptAnswerRequest(promptId, wireAnswer), id = Ulid.new()),
                     )
                 outcome =
                     when (reply) {
@@ -179,7 +221,7 @@ class PromptsRepository
                         }
                     }
             }
-            val result = outcome ?: api.answerPrompt(promptId, answer)
+            val result = outcome ?: api.answerPrompt(promptId, wireAnswer)
             when (result) {
                 AnswerOutcome.Sent, AnswerOutcome.AlreadyResolved -> {
                     dao.markResolved(relayId, promptId, ResolvedBy.REMOTE, System.currentTimeMillis())
@@ -187,7 +229,7 @@ class PromptsRepository
                 }
 
                 AnswerOutcome.Queued -> {
-                    enqueueAnswer(context, promptId, answer)
+                    enqueueAnswer(context, promptId, wireAnswer, agentId = agentId.ifEmpty { null }, machineId = machineId)
                 }
 
                 is AnswerOutcome.Failed -> {}
@@ -201,13 +243,18 @@ class PromptsRepository
                 context: Context,
                 promptId: String,
                 answer: Answer,
+                agentId: String? = null,
+                machineId: String? = null,
             ) {
                 val data =
                     Data
                         .Builder()
                         .putString(AnswerWorker.KEY_PROMPT_ID, promptId)
                         .putString(AnswerWorker.KEY_ANSWER, RpJson.encodeToString(Answer.serializer(), answer))
-                        .build()
+                        .apply {
+                            agentId?.takeIf { it.isNotBlank() }?.let { putString(AnswerWorker.KEY_AGENT_ID, it) }
+                            machineId?.takeIf { it.isNotBlank() }?.let { putString(AnswerWorker.KEY_MACHINE_ID, it) }
+                        }.build()
                 val req =
                     OneTimeWorkRequestBuilder<AnswerWorker>()
                         .setInputData(data)

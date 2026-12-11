@@ -392,4 +392,104 @@ class PromptActionHandlerTest {
             }
         }
     }
+
+    @Test
+    fun `remote input prompt answer in direct mode seals with prompt answer AAD and refuses when key missing`() {
+        runBlocking {
+            val db = inMemoryDb(ctx)
+            val machinePair = dev.j3pf.rp.data.crypto.PlatformEcdh.generate()!!
+            val machinePubkey = dev.j3pf.rp.data.crypto.P256.publicPointToSpkiBase64Url(machinePair.publicPoint)!!
+            val machineKeyId = dev.j3pf.rp.data.crypto.EndpointIdentity.keyIdOfPubkey(machinePubkey)!!
+            val directSecrets =
+                FakeSecretStore(
+                    ctx,
+                    testSession(server.url("/").toString()).copy(
+                        endpointKind = dev.j3pf.rp.data.secure.Session.ENDPOINT_DIRECT,
+                        fingerprint = machineKeyId,
+                    ),
+                )
+            val localHandler =
+                PromptActionHandler(RelayApi(testClient(), directSecrets), factory, db.prompts(), db.outbox(), directSecrets, db.agents())
+
+            fun textAnswerIntent(text: String) =
+                Intent(PromptActionReceiver.ACTION_ANSWER).apply {
+                    putExtra(PromptActionReceiver.EXTRA_PROMPT_ID, "01PROMPT")
+                    putExtra(PromptActionReceiver.EXTRA_AGENT_ID, "m:s")
+                    putExtra(PromptActionReceiver.EXTRA_MACHINE_ID, "M1")
+                    putExtra(PromptActionReceiver.EXTRA_NOTIF_ID, notifId)
+                    putExtra(PromptActionReceiver.EXTRA_AGENT_LABEL, "api")
+                    putExtra(PromptActionReceiver.EXTRA_ANSWER_KIND, PromptActionReceiver.ANSWER_TEXT)
+                }.also { intent ->
+                    val results = android.os.Bundle().apply { putCharSequence(PromptActionReceiver.KEY_TEXT, text) }
+                    androidx.core.app.RemoteInput.addResultsToIntent(
+                        arrayOf(
+                            androidx.core.app.RemoteInput
+                                .Builder(PromptActionReceiver.KEY_TEXT)
+                                .build(),
+                        ),
+                        intent,
+                        results,
+                    )
+                }
+
+            try {
+                dev.j3pf.rp.data.crypto.E2eContentHub.install(directSecrets, machineKeyCache = directSecrets) {
+                    directSecrets.current()?.fingerprint
+                }
+
+                // Missing machine key -> refused, updates notification with refusal status, zero HTTP calls, zero WorkManager jobs.
+                localHandler.handle(ctx, textAnswerIntent("secret remote input"))
+                assertEquals(0, server.requestCount)
+                val refusedNotif = current()
+                assertNotNull(refusedNotif)
+                assertEquals(
+                    dev.j3pf.rp.data.crypto.SealRefusalReason.MISSING_KEY.let {
+                        with(dev.j3pf.rp.data.crypto.SealRefusalReason.MISSING_KEY) {
+                            "No se puede enviar: falta la clave cifrada del equipo"
+                        }
+                    },
+                    refusedNotif.extras.getString(android.app.Notification.EXTRA_TEXT),
+                )
+                assertEquals(
+                    0,
+                    androidx.work.WorkManager.getInstance(ctx).getWorkInfosForUniqueWork("answer-01PROMPT").get().size,
+                )
+
+                // Observe machine key -> seals RemoteInput text with ("prompt.answer", "01PROMPT").
+                dev.j3pf.rp.data.crypto.E2eContentHub.observe(
+                    dev.j3pf.rp.protocol.MsgType.MACHINES_UPDATE,
+                    dev.j3pf.rp.protocol.RpJson.parseToJsonElement(
+                        """{"upsert":[{"machineId":"M1","pubkey":"$machinePubkey"}]}""",
+                    ) as kotlinx.serialization.json.JsonObject,
+                )
+                server.enqueue(MockResponse().setBody("""{"ok":true}"""))
+                localHandler.handle(ctx, textAnswerIntent("solo rama staging"))
+
+                val req = server.takeRequest()
+                val decoded =
+                    dev.j3pf.rp.protocol.RpJson.decodeFromString(
+                        dev.j3pf.rp.protocol.AnswerPromptRequest.serializer(),
+                        req.body.readUtf8(),
+                    )
+                val sealed = decoded.answer.text as? dev.j3pf.rp.protocol.TextOrSealed.Sealed
+                assertNotNull(sealed)
+
+                val deviceIdentity = dev.j3pf.rp.data.crypto.loadOrCreateDeviceIdentity(directSecrets)!!
+                val shared = dev.j3pf.rp.data.crypto.PlatformEcdh.sharedSecret(machinePair.privateBlob, deviceIdentity.publicPoint)!!
+                val machineKey = dev.j3pf.rp.data.crypto.SealedContent.deriveContentKey(machineKeyId, deviceIdentity.keyId, shared)
+                assertEquals(
+                    "solo rama staging",
+                    dev.j3pf.rp.data.crypto.SealedContent.open(
+                        machineKey,
+                        dev.j3pf.rp.data.crypto.SealedContent.Field.Sealed(sealed.keyId, sealed.nonce, sealed.ciphertext),
+                        dev.j3pf.rp.protocol.MsgType.PROMPT_ANSWER,
+                        "01PROMPT",
+                    ),
+                )
+                assertNull(current())
+            } finally {
+                dev.j3pf.rp.data.crypto.E2eContentHub.reset()
+            }
+        }
+    }
 }

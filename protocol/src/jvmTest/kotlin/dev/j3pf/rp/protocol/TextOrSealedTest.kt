@@ -57,4 +57,32 @@ class TextOrSealedTest {
             ContentCodec.unseal = null
         }
     }
+
+    @Test
+    fun `prompt answer and questionnaire text serialize as plain string or sealed object`() {
+        val sealed = TextOrSealed.Sealed("qLNV4haRjb3tLsm-JOmlOP", "c69doD8UT9YLwPid", "TXbsXcn2ZbJ_g03e_pjYxrShu_52QJts2a1cFi-qP13USGGIOCw")
+
+        val clearReq = AnswerPromptRequest(Answer.text("motivo"))
+        assertEquals("""{"answer":{"text":"motivo"}}""", RpJson.encodeToString(AnswerPromptRequest.serializer(), clearReq))
+
+        val sealedReq = AnswerPromptRequest(Answer(optionIds = listOf("deny"), text = sealed))
+        val sealedJson = RpJson.encodeToString(AnswerPromptRequest.serializer(), sealedReq)
+        assertTrue(sealedJson.contains(""""optionIds":["deny"]"""))
+        assertTrue(sealedJson.contains(""""s":1"""))
+        assertEquals(sealedReq, RpJson.decodeFromString(AnswerPromptRequest.serializer(), sealedJson))
+
+        val wsReq =
+            PromptAnswerRequest(
+                promptId = "P-Q",
+                answer =
+                    Answer.questionnaire(
+                        listOf(
+                            QuestionAnswer(0, optionIds = listOf("a")),
+                            QuestionAnswer(1, text = sealed),
+                        ),
+                    ),
+            )
+        val wsJson = RpJson.encodeToString(PromptAnswerRequest.serializer(), wsReq)
+        assertEquals(wsReq, RpJson.decodeFromString(PromptAnswerRequest.serializer(), wsJson))
+    }
 }

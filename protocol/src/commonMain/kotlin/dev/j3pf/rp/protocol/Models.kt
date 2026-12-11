@@ -353,23 +353,51 @@ data class Prompt(
 data class QuestionAnswer(
     val questionIndex: Int,
     val optionIds: List<String>? = null,
-    val text: String? = null,
-)
+    /** Texto en claro (v1) o sellado (v2, PROTOCOLO-V2 §4). */
+    val text: TextOrSealed? = null,
+) {
+    constructor(
+        questionIndex: Int,
+        optionIds: List<String>? = null,
+        text: String,
+    ) : this(
+        questionIndex = questionIndex,
+        optionIds = optionIds,
+        text = TextOrSealed.Clear(text),
+    )
+}
 
 @Serializable
 data class Answer(
     val optionIds: List<String>? = null,
     val confirmed: Boolean? = null,
-    val text: String? = null,
+    /** Texto en claro (v1) o sellado (v2, PROTOCOLO-V2 §4). */
+    val text: TextOrSealed? = null,
     val cancelled: Boolean? = null,
     val answers: List<QuestionAnswer>? = null,
 ) {
+    constructor(
+        optionIds: List<String>? = null,
+        confirmed: Boolean? = null,
+        text: String,
+        cancelled: Boolean? = null,
+        answers: List<QuestionAnswer>? = null,
+    ) : this(
+        optionIds = optionIds,
+        confirmed = confirmed,
+        text = TextOrSealed.Clear(text),
+        cancelled = cancelled,
+        answers = answers,
+    )
+
     companion object {
         fun option(id: String) = Answer(optionIds = listOf(id))
 
         fun confirm(yes: Boolean) = Answer(confirmed = yes)
 
-        fun text(t: String) = Answer(text = t)
+        fun text(t: String) = Answer(text = TextOrSealed.Clear(t))
+
+        fun text(t: TextOrSealed) = Answer(text = t)
 
         val Cancelled = Answer(cancelled = true)
 

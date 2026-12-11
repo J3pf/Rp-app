@@ -19,6 +19,8 @@ import dev.j3pf.rp.protocol.PushPromptBody
 import dev.j3pf.rp.protocol.PushSettledBody
 import dev.j3pf.rp.protocol.RpJson
 import dev.j3pf.rp.protocol.str
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -132,7 +134,23 @@ class PushRouter
             val strictE2e = session.isDirect || !session.fingerprint.isNullOrBlank()
             if (!strictE2e) return false
             val isRedacted = (body["redacted"] as? JsonPrimitive)?.contentOrNull == "true"
-            return !isRedacted
+            if (!isRedacted) return true
+            return hasForbiddenRedactedPromptPushContent(body)
+        }
+
+        private fun hasForbiddenRedactedPromptPushContent(body: JsonObject): Boolean {
+            val message = body["message"]
+            val hasMessage =
+                message != null &&
+                    message !is JsonNull &&
+                    !(message is JsonPrimitive && message.isString && message.content.isEmpty())
+            val options = body["options"] as? JsonArray
+            val questions = body["questions"] as? JsonArray
+            val allowFreeText = (body["allowFreeText"] as? JsonPrimitive)?.contentOrNull == "true"
+            return hasMessage ||
+                (options != null && options.isNotEmpty()) ||
+                (questions != null && questions.isNotEmpty()) ||
+                allowFreeText
         }
 
         /**

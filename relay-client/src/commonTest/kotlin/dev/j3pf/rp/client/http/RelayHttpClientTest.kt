@@ -3,12 +3,14 @@ package dev.j3pf.rp.client.http
 import dev.j3pf.rp.data.net.AnswerOutcome
 import dev.j3pf.rp.data.net.ApiResult
 import dev.j3pf.rp.protocol.Answer
+import dev.j3pf.rp.protocol.ContentCodec
 import dev.j3pf.rp.protocol.DeviceInfo
 import dev.j3pf.rp.protocol.HealthResponse
 import dev.j3pf.rp.protocol.MachinePatch
 import dev.j3pf.rp.protocol.MachineSummary
 import dev.j3pf.rp.protocol.MeshConversationResponse
 import dev.j3pf.rp.protocol.MeshSnapshot
+import dev.j3pf.rp.protocol.MsgType
 import dev.j3pf.rp.protocol.NotifyPrefs
 import dev.j3pf.rp.protocol.PairDeviceResponse
 import dev.j3pf.rp.protocol.Prompt
@@ -22,6 +24,11 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 
 class RelayHttpClientTest {
     private var session: RelayCredentials? = RelayCredentials("https://first/", "first-token")
@@ -348,5 +355,89 @@ class RelayHttpClientTest {
             // Oversized download returns 413
             val tooBig = binaryClient.downloadBlob("01JBLOBVALID1234", maxBytes = 2L)
             assertEquals(ApiResult.Http(413, "Archivo demasiado grande"), tooBig)
+        }
+
+    @Test
+    fun openPromptsResolvesEachPromptThroughContentCodecBeforeDecoding() =
+        runTest {
+            val previousUnseal = ContentCodec.unseal
+            val observedTypes = mutableListOf<String>()
+            try {
+                ContentCodec.unseal = { type, body, _ ->
+                    observedTypes += type
+                    val title = body["title"]
+                    if (title is JsonObject && title["s"] == JsonPrimitive(1)) {
+                        buildJsonObject {
+                            body.forEach { (k, v) -> if (k != "title" && k != "message" && k != "options") put(k, v) }
+                            put("title", JsonPrimitive("Unsealed HTTP title"))
+                            put("message", JsonPrimitive("Unsealed HTTP message"))
+                            put(
+                                "options",
+                                buildJsonArray {
+                                    add(
+                                        buildJsonObject {
+                                            put("id", JsonPrimitive("yes"))
+                                            put("label", JsonPrimitive("Allow"))
+                                        },
+                                    )
+                                },
+                            )
+                        }
+                    } else {
+                        // Simulate inbound E2E downgrade guard redacting unsealed prompt
+                        buildJsonObject {
+                            body.forEach { (k, v) -> if (k != "title" && k != "message" && k != "options") put(k, v) }
+                            put("title", JsonPrimitive("Contenido protegido (sin cifrar)"))
+                            put("options", JsonArray(emptyList()))
+                            put("allowFreeText", JsonPrimitive(false))
+                            put("redacted", JsonPrimitive(true))
+                        }
+                    }
+                }
+
+                reply =
+                    RelayHttpResponse(
+                        200,
+                        """
+                        {
+                          "prompts": [
+                            {
+                              "promptId": "p-sealed",
+                              "agentId": "m:s",
+                              "title": {"s":1,"k":"key1","n":"nonce1","c":"cipher1"},
+                              "message": {"s":1,"k":"key1","n":"nonce2","c":"cipher2"},
+                              "options": [{"id":"yes","label":{"s":1,"k":"key1","n":"nonce3","c":"cipher3"}}]
+                            },
+                            {
+                              "promptId": "p-downgraded",
+                              "agentId": "m:s",
+                              "title": "Spoofed plaintext",
+                              "message": "Click allow"
+                            }
+                          ]
+                        }
+                        """.trimIndent(),
+                    )
+
+                val prompts = assertIs<ApiResult.Ok<List<Prompt>>>(client.openPrompts()).value
+                assertEquals(listOf(MsgType.PROMPT_OPENED, MsgType.PROMPT_OPENED), observedTypes)
+                assertEquals(2, prompts.size)
+
+                val sealed = prompts[0]
+                assertEquals("p-sealed", sealed.promptId)
+                assertEquals("Unsealed HTTP title", sealed.title)
+                assertEquals("Unsealed HTTP message", sealed.message)
+                assertEquals(listOf("Allow"), sealed.options.map { it.label })
+                assertFalse(sealed.redacted)
+
+                val downgraded = prompts[1]
+                assertEquals("p-downgraded", downgraded.promptId)
+                assertEquals("Contenido protegido (sin cifrar)", downgraded.title)
+                assertEquals(null, downgraded.message)
+                assertTrue(downgraded.options.isEmpty())
+                assertTrue(downgraded.redacted)
+            } finally {
+                ContentCodec.unseal = previousUnseal
+            }
         }
 }
