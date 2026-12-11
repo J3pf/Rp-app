@@ -3,6 +3,14 @@
 All notable changes to **Rp-app** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.1] - 2026-12-10
+
+### Improved
+- **Android Auto & One UI `MessagingStyle` notifications**:
+  - Generated circular monogram avatars (`NotificationFactory.agentMonogram`) with deterministic dark-friendly project colors on `Person.Builder.setIcon(...)`, replacing the generic blank contact silhouette.
+  - Promoted the project/agent label as the bold `MessagingStyle` sender name and moved the machine name to `setSubText(...)` so titles are no longer truncated by the host name and Android Auto reads agent names cleanly.
+  - Added automatic sentence-boundary punctuation between unpunctuated lines/headings in `sanitizeForSpeech` (`SpeechTextFormatter.kt`) for cleaner notification previews and natural TTS pauses.
+
 ## [0.12.0] - 2026-12-10
 
 ### Added
