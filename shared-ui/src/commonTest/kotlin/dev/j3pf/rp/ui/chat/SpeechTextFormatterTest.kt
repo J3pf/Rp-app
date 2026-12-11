@@ -29,6 +29,20 @@ class SpeechTextFormatterTest {
     }
 
     @Test
+    fun addsSentenceBoundaryBetweenUnpunctuatedLines() {
+        val input =
+            """
+            ### Primero, sobre tu pregunta de los límites de audio
+            Verifiqué el código real y SÍ existe un tope.
+            """.trimIndent()
+        val spoken = sanitizeForSpeech(input)
+        assertEquals(
+            "Primero, sobre tu pregunta de los límites de audio. Verifiqué el código real y SÍ existe un tope.",
+            spoken,
+        )
+    }
+
+    @Test
     fun truncatesLongReplyCleanlyWithinBudget() {
         val longText = "Primera oración clara y completa. " + "Palabra ".repeat(100)
         val spoken = sanitizeForSpeech(longText, maxChars = 120)

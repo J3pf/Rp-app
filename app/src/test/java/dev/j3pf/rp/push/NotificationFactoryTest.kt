@@ -529,6 +529,10 @@ class NotificationFactoryTest {
             assertEquals("rp:user", style.user.key)
             val msg = style.messages.single()
             assertEquals("rp:agent:m:s", msg.person?.key)
+            assertEquals("api", msg.person?.name?.toString())
+            assertNotNull(msg.person?.icon)
+            assertEquals("PC", n.extras.getCharSequence(android.app.Notification.EXTRA_SUB_TEXT)?.toString())
+            assertTrue(msg.text.toString().contains("Listo."))
             assertFalse(msg.text.toString().contains("```"))
             assertFalse(msg.text.toString().contains("https://"))
 
@@ -591,5 +595,13 @@ class NotificationFactoryTest {
             assertEquals(androidx.core.app.NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ, markRead.semanticAction)
             assertFalse(markRead.showsUserInterface)
         }
+    }
+
+    @Test
+    fun `agentMonogram extrae iniciales limpias del proyecto`() {
+        assertEquals("CF", NotificationFactory.agentMonogram("CliniFlow · Algo más"))
+        assertEquals("HA", NotificationFactory.agentMonogram("hacknicho · algo que"))
+        assertEquals("RP", NotificationFactory.agentMonogram("remote-pi · main"))
+        assertEquals("RP", NotificationFactory.agentMonogram("   "))
     }
 }

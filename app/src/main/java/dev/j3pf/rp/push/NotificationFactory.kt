@@ -7,6 +7,11 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import androidx.core.app.NotificationCompat
@@ -14,6 +19,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.IconCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.j3pf.rp.MainActivity
 import dev.j3pf.rp.R
@@ -162,7 +168,7 @@ class NotificationFactory internal constructor(
                         }
                     buildAgentMessagingStyle(
                         agentId = p.agentId,
-                        senderLabel = contentTitle,
+                        senderLabel = p.agentLabel.ifBlank { contentTitle },
                         messageText = spokenText,
                         timestampMs = nowMs(),
                     )
@@ -175,6 +181,7 @@ class NotificationFactory internal constructor(
                     .setSmallIcon(R.drawable.ic_stat_rp)
                     .setContentTitle(contentTitle)
                     .setContentText(displayTitle)
+                    .also { b -> if (p.machineName.isNotBlank()) b.setSubText(p.machineName) }
                     .setStyle(promptStyle)
                     .setContentIntent(open)
                     .setCategory(NotificationCompat.CATEGORY_MESSAGE)
@@ -337,6 +344,7 @@ class NotificationFactory internal constructor(
             messageText: String,
             timestampMs: Long,
         ): NotificationCompat.MessagingStyle {
+            val cleanSender = senderLabel.ifBlank { "RP" }
             val user =
                 Person
                     .Builder()
@@ -346,13 +354,45 @@ class NotificationFactory internal constructor(
             val sender =
                 Person
                     .Builder()
-                    .setName(senderLabel.ifBlank { "RP" })
+                    .setName(cleanSender)
                     .setKey("rp:agent:$agentId")
+                    .setIcon(buildAgentAvatarIcon(cleanSender, agentId))
                     .build()
             return NotificationCompat
                 .MessagingStyle(user)
                 .setGroupConversation(false)
                 .addMessage(messageText, timestampMs, sender)
+        }
+
+        private fun buildAgentAvatarIcon(
+            label: String,
+            agentId: String,
+        ): IconCompat {
+            val project = primaryProjectSegment(label)
+            val monogram = agentMonogram(label)
+            val bgColor = AVATAR_PALETTE[stableId(project.ifBlank { agentId }.lowercase()) % AVATAR_PALETTE.size]
+            val sizePx = 96
+            val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            val radius = sizePx / 2f
+            val bgPaint =
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = bgColor
+                    style = Paint.Style.FILL
+                }
+            canvas.drawCircle(radius, radius, radius, bgPaint)
+
+            val textPaint =
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE
+                    textAlign = Paint.Align.CENTER
+                    typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                    textSize = if (monogram.length <= 1) sizePx * 0.48f else sizePx * 0.40f
+                }
+            val fm = textPaint.fontMetrics
+            val baseline = radius - (fm.ascent + fm.descent) / 2f
+            canvas.drawText(monogram, radius, baseline, textPaint)
+            return IconCompat.createWithBitmap(bmp)
         }
 
         private fun openAction(
@@ -414,10 +454,11 @@ class NotificationFactory internal constructor(
                     .setSmallIcon(R.drawable.ic_stat_rp)
                     .setContentTitle(contentTitle)
                     .setContentText(bodyText)
+                    .also { b -> if (s.machineName.isNotBlank()) b.setSubText(s.machineName) }
                     .setStyle(
                         buildAgentMessagingStyle(
                             agentId = s.agentId,
-                            senderLabel = contentTitle,
+                            senderLabel = s.agentLabel.ifBlank { contentTitle },
                             messageText = spokenBody,
                             timestampMs = nowMs(),
                         ),
@@ -1200,6 +1241,18 @@ class NotificationFactory internal constructor(
             private const val ACCENT_COLOR_ARGB = 0xFF5B8CFF.toInt()
             private const val DANGER_COLOR_ARGB = 0xFFB3261E.toInt()
             private const val FLAG_PROMOTED_ONGOING = 0x00040000
+            private val AVATAR_PALETTE =
+                intArrayOf(
+                    0xFF3B6FD8.toInt(),
+                    0xFF0E8A7D.toInt(),
+                    0xFF7B52C7.toInt(),
+                    0xFFC45B38.toInt(),
+                    0xFF2B82A6.toInt(),
+                    0xFF4F8A46.toInt(),
+                    0xFFB85483.toInt(),
+                    0xFF5A6782.toInt(),
+                )
+            private val WORD_SPLIT_REGEX = Regex("[\\s_\\-/]+")
             private val MD_HEADER_REGEX = Regex("^#{1,6}\\s+")
             private val MD_BULLET_REGEX = Regex("^[-*]\\s+")
             private val WHITESPACE_REGEX = Regex("\\s+")
@@ -1212,5 +1265,29 @@ class NotificationFactory internal constructor(
 
             /** id = hash de `promptId`. */
             fun notificationId(promptId: String) = stableId(promptId)
+
+            internal fun primaryProjectSegment(label: String): String =
+                label
+                    .split("·")
+                    .map { it.trim() }
+                    .firstOrNull { it.isNotEmpty() }
+                    .orEmpty()
+
+            /** Generates a clean 2-letter uppercase monogram for MessagingStyle agent avatars. */
+            internal fun agentMonogram(label: String): String {
+                val primary = primaryProjectSegment(label)
+                if (primary.isEmpty()) return "RP"
+                val words = WORD_SPLIT_REGEX.split(primary).map { it.filter(Char::isLetterOrDigit) }.filter { it.isNotEmpty() }
+                if (words.size >= 2) {
+                    return "${words[0].first().uppercaseChar()}${words[1].first().uppercaseChar()}"
+                }
+                val token = words.firstOrNull().orEmpty()
+                if (token.isEmpty()) return "RP"
+                val secondUpper = token.drop(1).firstOrNull { it.isUpperCase() }
+                if (secondUpper != null) {
+                    return "${token.first().uppercaseChar()}$secondUpper"
+                }
+                return token.take(2).uppercase()
+            }
         }
     }

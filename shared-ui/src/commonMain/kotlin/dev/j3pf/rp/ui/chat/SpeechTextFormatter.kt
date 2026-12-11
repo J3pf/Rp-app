@@ -12,6 +12,7 @@ private val FORMATTING_CHARS_REGEX = Regex("[*_~]+")
 private val HTML_TAG_REGEX = Regex("<[^>]+>")
 private val MULTI_SPACE_REGEX = Regex("\\s+")
 private val DUPLICATE_CODE_MARKER_REGEX = Regex("(?:bloque de código\\.\\s*){2,}")
+private val SENTENCE_END_CHARS = setOf('.', '?', '!', ':', ';', ',', '…', '—', '–')
 
 /**
  * Strips fenced code blocks, Markdown formatting, and raw URLs into a concise
@@ -34,7 +35,21 @@ fun sanitizeForSpeech(
     text = LIST_PREFIX_REGEX.replace(text, "")
     text = HTML_TAG_REGEX.replace(text, " ")
     text = FORMATTING_CHARS_REGEX.replace(text, "")
-    text = MULTI_SPACE_REGEX.replace(text, " ").trim()
+    val lines =
+        text
+            .split('\n')
+            .map { MULTI_SPACE_REGEX.replace(it, " ").trim() }
+            .filter { it.isNotEmpty() }
+    text =
+        buildString {
+            lines.forEachIndexed { idx, line ->
+                if (idx > 0) append(' ')
+                append(line)
+                if (idx < lines.lastIndex && line.last() !in SENTENCE_END_CHARS) {
+                    append('.')
+                }
+            }
+        }
     text = DUPLICATE_CODE_MARKER_REGEX.replace(text, "bloque de código. ").trim()
     if (text.length <= limit) return text
 
