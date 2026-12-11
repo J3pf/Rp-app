@@ -21,42 +21,48 @@ Kotlin Multiplatform + Compose Multiplatform (KMP/CMP) mobile client for **Andro
 ## Key Features
 
 ### Direct Mode & E2E Encryption (`enc1`)
-- **Zero-infrastructure pairing (`/rp serve`)**: Run `/rp serve` in Pi to spin up an embedded relay behind an automatic tunnel (Cloudflare Quick Tunnel or Tailscale Funnel) and scan the terminal QR code from any network—no DNS, open ports, Docker, or systemd required. Relay mode continues to work alongside Direct Mode, and v1 QR codes remain supported.
-- **Pinned machine identity**: Direct Mode QRs use `rp://pair?u=…&c=…&k=direct&f=<fingerprint>`. `PairingQrParser` rejects missing/invalid fingerprints or unknown `k` kinds rather than downgrading to unencrypted pairing.
-- **End-to-end content sealing**: Prompt titles, messages, option labels, previews, streaming text, and push bodies are sealed with **ECDH P-256 + HKDF-SHA256 + AES-256-GCM** (`enc1`). Routing metadata (IDs, types, timestamps, sizes) stays readable to the relay.
-- **Current platform note**: In-app content decryption works on both Android and iOS. Android also decrypts sealed Direct Mode push bodies in its notification service; iOS NSE decryption of `enc1` Direct Mode push bodies is still pending (standard relay `{k,n,c}` APNs decryption works on iOS).
+- **Zero-infrastructure pairing (`/rp serve`)**: Run `/rp serve` in Pi to spin up an embedded relay behind an automatic tunnel (Cloudflare Quick Tunnel, named tunnel, Tailscale Funnel/Serve, or LAN) and scan the terminal QR code—no DNS, open ports, Docker, or systemd required. Relay mode continues to work alongside Direct Mode, and v1 QR codes remain supported.
+- **Pinned identity & fail-closed `enc1` sealing**: Direct Mode QRs use `rp://pair?u=…&c=…&k=direct&f=<fingerprint>` (invalid or unknown `k` kinds are rejected rather than downgraded). Both Android and iOS register their ECDH P-256 device `pubkey` during pairing (`PairDeviceRequest.pubkey`). Prompt titles, messages, `questions[]`, option labels, previews, streaming text, `APP_WELCOME.openPrompts[]`, and push bodies are sealed with **ECDH P-256 + HKDF-SHA256 + AES-256-GCM** (`enc1`, binding `PROMPT_OPENED` and `openPrompts[]` to canonical `"prompt.open"` AAD). Outbound sends fail closed (`SealResult.Refused` on `MISSING_KEY` / `FINGERPRINT_MISMATCH`), and `E2eContent`/`E2eContentHub` synchronize via `RelayLock` with stale-codec guards and full reset on `pair()`/`logout()`.
+- **Direct Mode UX & expired tunnel recovery**: Settings displays a `Modo Directo` badge, pinned E2E fingerprint, live `unsealFailuresFlow` warning, and one-tap `"Actualizar URL"` / `"Re-emparejar"` without logging out. When a `*.trycloudflare.com` tunnel fails >=3 consecutive reconnects, `DirectTunnelHint` surfaces an expired-tunnel banner across `DirectPushService`, Settings, Agents, Android `ChatScreen`, and iOS `SharedChatScreen`.
+- **Reliable Direct & LAN transport**: In Direct Mode (`isDirect == true`), `DirectPushService` stays active (`hasAlternatePushChannel = false`), restarts its socket cleanly on in-place re-pair while ignoring stale `4001` closures, and re-announces `caps: ["enc1"]` on cold boot. Cold-start sealed FCM pushes resolve machine keys from persisted `MachineKeyCache` (`rp_machine_pubkeys`, cleared on logout) with a `/v1/machines` fallback. LAN Direct Mode allows strict RFC1918 private IPv4 literals (`PrivateLanHost.kt`) in Android debug builds and iOS (`NSAllowsLocalNetworking` in `Info.plist`), while Android release builds keep `cleartextTrafficPermitted="false"`.
+- **Current platform note**: In-app `enc1` encryption/decryption works on both Android and iOS. Android also decrypts sealed Direct Mode push bodies in its notification service; iOS NSE decryption of `enc1` Direct Mode push bodies is still pending (standard relay `{k,n,c}` APNs decryption works on iOS).
 
 ### Live Chat, Pagination & Media
 - **Tail-first history pagination**: Opening or resuming a chat fetches only the latest tail window (`limit = 50`) for fast mobile startup, then seamlessly loads older pages on scroll-up (`agent.history.older` → `agent.history.page`) while preserving scroll position and pagination cursors in Room.
 - **Live sync indicator**: Reopened or reconnected cached chats show a debounced `SyncingBanner` while catching up with fresh history.
 - **In-chat search & filters**: Full-thread search with match highlighting, `1/N` counter, and `↑`/`↓` match navigation, plus tool-call filtering and per-agent drafts.
 - **Inline image attachments & crop/rotate**: Picking an image opens `ImagePreviewCropDialog` for free-form cropping and 90° clockwise rotation before staging; sent messages render inline thumbnails with local caching and on-demand blob download.
-- **Hands-free voice**: Text-to-speech playback (`PlatformTtsSpeaker`) with adjustable speech rate and optional auto-send after voice dictation.
-- **Launcher-aware slash commands**: `SlashCommandCatalog` dynamically adapts command lists, quick shortcuts, and sub-suggestions for `PI`, `ANTIGRAVITY`, `CLAUDE`, `GENTLE_SHELL` (including `gentle-shell-desktop`), `CODEX`, and `TERMINAL` (including `/thinking`, `/model`, and `/term` quick keys).
+- **Hands-free voice & Thought-to-Prompt**: Text-to-speech playback (`PlatformTtsSpeaker`) with adjustable speech rate, optional auto-send, and an editable *Thought-to-Prompt* voice draft buffer in `HandsFreeControlBar`.
+- **Saved prompt snippets & composer `+`**: Insert or manage reusable prompt snippets via `PromptSnippetsSheet` directly from the composer `+` menu, with downward-clamped `RpModalBottomSheet` gestures preventing Material 3 `1.4.0` sheet bounce loops.
+- **Launcher-aware slash commands**: `SlashCommandCatalog` dynamically adapts command lists, quick shortcuts, and sub-suggestions for `PI`, `ANTIGRAVITY`, `CLAUDE`, `GENTLE_SHELL` (including `gentle-shell-desktop` and `gentle-shell-server`), `CODEX`, and `TERMINAL` (including `/thinking`, `/model`, and `/term` quick keys).
 - **Native Generative UI (`gentle_ui`)**: `GentleUiCard` renders all 12 `gentle_ui` surfaces (`checklist`, `table`, `chart`, `kanban`, `review`, `timeline`, `form`, `diagram`, `sequence`, `erd`, `state`, `html`) natively on Android and iOS with fullscreen inspection and interactive `checklist` / `form` submission back to chat.
 
 ### Host Workspace Control & File Operations
 - **PC-to-mobile file export (`host.file_export`)**: Export and download workspace files directly from `DiffSheet` or `ChatTopBar`, verified with SHA-256 (`sha256Hex`) before saving or handing off to the native iOS ShareSheet (`UIActivityViewController`).
-- **Remote file browser & Engram memory (`FileBrowserSheet`, `MemoryBrowserSheet`)**: Browse and read repository files (`host.files.list`, `host.file.read`), query persistent **Engram** observations (`host.memory.query` — available on any online unredacted agent when the PC runs `engram run -d` / `engram serve 7437`) and cite them in chat, and review structured Git diffs (`DiffSheet`) with explicit confirmation before `host.git_discard`.
-- **Gentle Control Plane (`GentleControlSheet`)**: One-tap header mode badge (`NORMAL`/`AUTO`/`YOLO`/`SUPER-YOLO`) or menu entry for Gentle Shell / Gentle Shell Desktop sessions: switch permission modes, toggle RDD review mode (`clone`/`global`), apply/clear model profiles, switch recent sessions, and stop active subagents (with live auto-refresh). Escalating permissions beyond `normal`, disabling RDD review, or changing the default profile requires fail-closed biometric authentication.
+- **Remote file browser, Diff commenting & Engram memory (`FileBrowserSheet`, `DiffSheet`, `MemoryBrowserSheet`)**: Browse and read repository files (`host.files.list`, `host.file.read`), query persistent **Engram** observations (`host.memory.query` — available on any online unredacted agent when the PC runs `engram run -d` / `engram serve 7437`) and cite them in chat, and review structured Git diffs (`DiffSheet`) with a hunk-by-hunk `"Comentar"` chip and explicit confirmation before `host.git_discard`.
+- **Gentle Control Plane (`GentleControlSheet`)**: One-tap header mode badge (`NORMAL`/`AUTO`/`YOLO`/`SUPER-YOLO`) or menu entry for Gentle Shell, Gentle Shell Desktop, and `gentle-shell-server` sessions: switch permission modes, toggle RDD review mode (`clone`/`global`), apply/clear model profiles, switch recent sessions, and stop active subagents (with live auto-refresh). Escalating permissions beyond `normal`, disabling RDD review, or changing the default profile requires fail-closed biometric authentication.
 - **Gentle Shell Desktop workspaces**: `NewAgentContent` surfaces named Gentle Shell Desktop workspaces (`host.dirs.workspaces` via `gsd workspace list --json`) as one-tap directory chips alongside `herdr`, **Superlogical Rex** (`rex`), and `tmux`.
 - **Live terminal (`LiveTerminalSheet`)**: Stream terminal snapshots (`host.term.snapshot` with ETag `ifNoneMatch` polling), send quick keys (`Ctrl+C`, `Esc`, `Tab`, arrows, `Enter`) and input (`host.term.input`) protected by a 60-second in-memory biometric unlock window (`TermUnlockWindow`), or use the collapsible `/term` quick-key bar in the composer.
 - **Dev server ports & localhost preview**: Live `devPorts` chips in chat and multitask cards trigger `host.preview.open` to inspect local dev servers from the phone.
-- **Worktree lifecycle & backends**: Spawn agents in isolated git worktrees, optionally clean up worktrees on close (`host.worktree.remove`), and manage sessions across `herdr`, **Superlogical Rex** (`rex`), and `tmux`.
+- **Worktree lifecycle & backends**: Spawn agents in isolated `.rp-worktrees/` git worktrees, surface worktree badges and dedicated cleanup UI (`host.worktree.remove`) on `AgentCard`, `ChatTopBar`, and `ChatToolsSheet`, and manage sessions across `herdr`, **Superlogical Rex** (`rex`), and `tmux`.
 
 ### Agent Inbox, Gallery, Multitasking & Adaptive Layouts
-- **List ↔ 2×2 Gallery & Multitask Switcher**: Toggle between the compact List view and a persisted 2×2 dark mini-terminal Gallery (`AGENTS_VIEW_GALLERY`), or jump between active sessions from chat via `MultitaskSwitcherOverlay`.
-- **Quick filters & launcher badges**: Separated `SessionQuickFilter` chips (`ALL`, `ACTIVE`, `AGY`, `PI`, `CLAUDE`, `CODEX`) alongside external launcher recognition (`opencode`, `gemini`, `copilot`), preserving Herdr visual tab order while pinning open prompts first.
+- **List ↔ 2×2 Gallery, Pinned Agents & Multitask Switcher**: Toggle between the compact List view and a persisted 2×2 dark mini-terminal Gallery (`AGENTS_VIEW_GALLERY`), pin favorite agents locally across Home and the 2×2 `MultitaskSwitcherOverlay`, and jump between active sessions from chat.
+- **Quick filters & launcher badges**: Separated `SessionQuickFilter` chips (`ALL`, `ACTIVE`, `AGY`, `PI`, `CLAUDE`, `CODEX`) alongside external launcher recognition (`opencode`, `gemini`, `copilot`, `gentle-shell-server`), preserving Herdr visual tab order while pinning open prompts first.
 - **Adaptive master-detail layout**: Tablets, foldables, and wide landscape viewports render a split-pane Agents + Chat view with a `NavigationRail` (`isMasterDetailWidth`).
-- **Agent State Visuals & Telemetry**: State-driven animated borders (`working` cyan comet, `done` emerald glow, `waiting` amber pulse) driven by a low-power shared clock, model/context progress strip (`contextTokens`/`contextWindow`/`contextPercent`), `activeTask`, `gitDirty`, and a collapsible `QuotaDynamicIsland` (`piquota`).
+- **Agent State Visuals & Telemetry**: State-driven animated borders (`working` cyan comet, `done` emerald glow, `waiting` amber pulse) driven by a low-power shared clock, OSC 7501 progress (`AgentSummary.progress` `0..100`) on `AgentCard` and 2×2 `AgentGalleryTile`, model/context progress strip (`contextTokens`/`contextWindow`/`contextPercent`), `activeTask`, `gitDirty`, and a collapsible `QuotaDynamicIsland` (`piquota`).
 
 ### Agent Mesh & Subagents
 - **Hierarchical org-chart topology**: Reingold–Tilford tidy-tree layout (`MeshLayoutEngine`) with orthogonal bus connectors, live `mesh.comm` particles, compact leaf lists, pan/pinch-zoom, recentering, and an accessible list view.
 - **Cross-agent subagent tracking**: Subagents reported by **Pi**, **Antigravity (`agy`)**, and **Claude Code** appear chronologically across paginated chat history and as nodes/chips in Agent Mesh, with detail sheets (`model`, `toolCalls`, `turns`, `result`, `error`) and full terminal status formatting (`done`, `failed`, `timed_out`, `cancelled`, `aborted`).
 
-### Notifications & Security
+### Notifications, Android Auto & Security
 - **Interactive approvals & review consent**: Answer questions and authorize actions directly from notifications (with WorkManager offline retries and `promptId` deduplication). High-danger prompts render verbatim monospace bodies with explicit option effects.
-- **Android 16 live updates & battery hardening**: Consolidated ongoing `ProgressStyle` working notifications, Pocket Standby (`SCREEN_OFF` sleep), single-socket foreground multiplexing, and biometric `appLock`.
+- **Android Auto (`MessagingStyle`)**: Declares `automotive_app_desc.xml` (`<uses name="notification" />`) and posts `NotificationCompat.MessagingStyle` notifications for settled turns (`showSettled`) and replyable prompts (`INPUT` / `allowFreeText`), speech-sanitized via `sanitizeForSpeech`. Voice replies (`SEMANTIC_ACTION_REPLY`) preserve strict `setAuthenticationRequired(true)` (API 31+), and invisible `SEMANTIC_ACTION_MARK_AS_READ` (`ACTION_MARK_READ`, allowlisted to `SETTLED_TAG`/`PROMPT_TAG`) dismisses notifications and prunes orphan `SUMMARY_TAG` group summaries.
+  - **Using Android Auto with debug APKs (2 steps)**:
+    1. On your phone, open **Android Auto settings → Developer settings** (tap *Version* 10 times if hidden) and enable **Unknown sources**.
+    2. Enable Android **Extend Unlock** (formerly Smart Lock) with your car's Bluetooth device so voice replies work smoothly while preserving lock-screen authentication.
+- **Android 16 live updates & battery hardening**: Consolidated ongoing `ProgressStyle` working notifications (reflecting OSC 7501 `AgentSummary.progress`), Pocket Standby (`SCREEN_OFF` sleep), single-socket foreground multiplexing, and biometric `appLock`.
 - **Google-free by default**: The `direct` flavor uses a first-party persistent service (`DirectPushService`) without Google Play Services; the `fcm` flavor optionally adds Firebase Cloud Messaging.
 
 ## Download and Install
@@ -110,12 +116,12 @@ Kotlin Multiplatform + Compose Multiplatform (KMP/CMP) mobile client for **Andro
 ## Repository Structure & Multiplatform Architecture
 
 ```text
-protocol/     KMP: wire protocol v1/v2 models, ChatReducer, Ulid, platform random/logging
-relay-client/ KMP: RelayHttpClient, RelayWsClient, ChatSession/ChatSyncPolicy, URLSession iOS drivers
-data-core/    KMP: Room KMP DB (v4), 23 domain ports, enc1 E2E crypto & PairingQrParser, SecretStore/SettingsStore
-shared-ui/    CMP: theme/tokens, 5-screen RemotePiApp(), SharedAppController, sheets/overlays, IosAppScope & MainViewController
-app/          Android host shell: Compose + Hilt, OkHttp, CameraX/MLKit QR, WorkManager, DirectPushService, optional FCM
-iosApp/       Xcode iOS 16+ host app + NotificationService APNs extension embedding SharedUi.framework
+protocol/     KMP: wire protocol v1/v2 models (PairDeviceRequest.pubkey, AgentSummary.progress), ChatReducer, Ulid
+relay-client/ KMP: RelayHttpClient, RelayWsClient, DirectTunnelHint, PrivateLanHost, ChatSession/ChatSyncPolicy, URLSession iOS drivers
+data-core/    KMP: Room KMP DB (v4), 23 domain ports, fail-closed enc1 E2E crypto & PairingQrParser, SecretStore/SettingsStore
+shared-ui/    CMP: theme/tokens, RpModalBottomSheet, 5-screen RemotePiApp(), SharedAppController, sheets/overlays, IosAppScope & MainViewController
+app/          Android host shell: Compose + Hilt, OkHttp, CameraX/MLKit QR, WorkManager, DirectPushService, Android Auto MessagingStyle, optional FCM
+iosApp/       Xcode iOS 16+ host app (NSAllowsLocalNetworking) + NotificationService APNs extension embedding SharedUi.framework
 ```
 
 ### Multiplatform & iOS Details
