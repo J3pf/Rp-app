@@ -3,6 +3,29 @@
 All notable changes to **Rp-app** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.0] - 2026-12-10
+
+### Added
+- **Android Auto (`MessagingStyle` — Opción A)**:
+  - `automotive_app_desc.xml` (`<uses name="notification" />`) y `NotificationCompat.MessagingStyle` en `showSettled` y prompts respondibles (`INPUT` / `allowFreeText`), con texto sanitizado para lectura por voz (`sanitizeForSpeech`), `SEMANTIC_ACTION_REPLY` conservando `setAuthenticationRequired(true)` (compatible con Android Extend Unlock), y acción invisible `SEMANTIC_ACTION_MARK_AS_READ` (`ACTION_MARK_READ` restringido a `SETTLED_TAG`/`PROMPT_TAG`, poda de resúmenes huérfanos `SUMMARY_TAG` y soporte de ID `0`).
+- **E2E (`enc1`) completo y Modo Directo operativo de punta a punta**:
+  - `PairDeviceRequest.pubkey` transmitido al emparejar en Android (`SessionRepository`) e iOS (`SecretStoreIos` / `SharedAppController`).
+  - Sellado saliente **fail-closed** (`SealResult.Refused` ante `MISSING_KEY` o `FINGERPRINT_MISMATCH`, cerrando G4-1/G4-2) en `ChatRepository`, `SharedAppController` y `PromptActionReceiver`.
+  - Descifrado con AAD canónico `"prompt.open"` en `PROMPT_OPENED` (incluyendo `questions[].question`, `header` y `options[].label`) y en `APP_WELCOME.openPrompts[]`.
+  - Caché persistida de claves públicas de máquina (`MachineKeyCache` / `rp_machine_pubkeys`, limpiada al cerrar sesión) + fallback `/v1/machines` en `PushRouter.handleFcm` para abrir notificaciones FCM selladas en arranque en frío.
+  - UX de Modo Directo en Ajustes y banners: badge **Modo Directo**, huella E2E pinneada, indicador reactivo `unsealFailuresFlow`, acción rápida **"Actualizar URL" / "Re-emparejar"** sin cerrar sesión, y detección de túnel efímero `*.trycloudflare.com` vencido (`DirectTunnelHint`) en `DirectPushService`, `SettingsContent`, `AgentsScreen`, `ChatScreen` (Android) y `SharedChatScreen` (iOS).
+  - Compatibilidad con `--tunnel lan` (IPs privadas RFC1918 vía `PrivateLanHost.kt` en debug Android e iOS `NSAllowsLocalNetworking`, manteniendo `cleartextTrafficPermitted="false"` estricto en release Android).
+- **Gentle Shell Desktop, Engram, OSC 7501 y mejoras UX**:
+  - `MemoryBrowserSheet` (Engram), `GentleControlSheet` con gate biométrico, `gentle_ui` interactivo (`checklist` y `form`), detección de `gentle-shell-server` y workspaces `gsd`.
+  - Progreso numérico OSC 7501 (`AgentSummary.progress` 0–100) en `AgentCard`, galería 2×2 y Android 16 `ProgressStyle` Live Updates.
+  - Comentarios por hunk (`Comentar`) en `DiffSheet`, badges y limpieza de `.rp-worktrees/`, borrador editable *Thought-to-Prompt* en `HandsFreeControlBar`, agentes fijados localmente y `PromptSnippetsSheet` en el composer `+`.
+
+### Fixed
+- **`RpModalBottomSheet`**: wrapper compartido con arrastre acotado hacia abajo que elimina el bucle de rebote de Material 3 `1.4.0` en todos los sheets modales.
+- **Concurrencia y ciclo de vida E2E**: `E2eContent` y `E2eContentHub` sincronizados con `RelayLock` (con guarda `codec === active`), invalidación de caché en `harvestAgents`/`harvestMachines` y reinicio completo del hub en `pair()` y `logout()`.
+- **`DirectPushService` en Modo Directo y re-emparejamiento en sitio**: fuerza `hasAlternatePushChannel = false` cuando `isDirect == true`, reconecta el socket directo al nuevo URL/token al re-emparejar sin logout (ignorando `4001` de la sesión previa) y re-anuncia `caps: ["enc1"]` tras arranque en frío.
+- **Pruebas**: corregido el flake de `PerfRepoTest` y acotado `readTimeout` en `TestSupport.kt`.
+
 ## [0.11.0] - 2026-12-04
 
 ### Delivered by the E2E and sealing workstream

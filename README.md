@@ -2,7 +2,7 @@
 
 Kotlin Multiplatform + Compose Multiplatform (KMP/CMP) mobile client for **Android and iOS** (phones, tablets, foldables, and iPads) to monitor and control [Pi](https://github.com/earendil-works/pi) and bridged coding agents (Antigravity, Claude Code, Codex, OpenCode, and shell sessions) via a central **RP** relay or zero-infrastructure **Direct Mode** (`/rp serve`).
 
-> **Release**: **`v0.11.0`** · Recommended siblings (GitHub Releases; neither package is published on npm): [`Rp-relay` `v0.11.0`](https://github.com/J3pf/Rp-relay) · [`Rp-plugin` `v0.7.0`](https://github.com/J3pf/Rp-plugin).
+> **Release**: **`v0.12.0`** · Recommended siblings (GitHub Releases; neither package is published on npm): [`Rp-relay` `v0.12.0`](https://github.com/J3pf/Rp-relay) · [`Rp-plugin` `v0.8.0`](https://github.com/J3pf/Rp-plugin).
 
 ## Documentation
 
