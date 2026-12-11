@@ -14,6 +14,7 @@ class FakeSecretStore(
     initialSession: Session?,
 ) : SecretStore(context) {
     private val deviceKeys = mutableMapOf<String, String>()
+    private val machinePubkeys = mutableMapOf<String, String>()
 
     init {
         sessionState.value = initialSession
@@ -27,6 +28,7 @@ class FakeSecretStore(
 
     override fun clear() {
         deviceKeys.clear()
+        machinePubkeys.clear()
         super.clear()
     }
 
@@ -37,6 +39,17 @@ class FakeSecretStore(
         value: String,
     ) {
         deviceKeys[tag] = value
+    }
+
+    override fun loadMachinePubkeys(): Map<String, String> = machinePubkeys.toMap()
+
+    override fun saveMachinePubkeys(pubkeys: Map<String, String>) {
+        machinePubkeys.clear()
+        machinePubkeys.putAll(pubkeys)
+    }
+
+    override fun clearMachinePubkeys() {
+        machinePubkeys.clear()
     }
 
     fun set(s: Session?) {

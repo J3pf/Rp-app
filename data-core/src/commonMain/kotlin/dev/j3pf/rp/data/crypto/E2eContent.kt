@@ -42,6 +42,19 @@ sealed interface SealResult {
 }
 
 /**
+ * Lightweight persistence seam for non-secret machine public keys (`machineId -> SPKI base64url`
+ * or `keyId -> SPKI base64url`). Allows cold-start background push wake-ups (e.g., FCM) to derive
+ * E2E content keys immediately before any WebSocket `app.welcome` frame arrives.
+ */
+interface MachineKeyCache {
+    fun loadMachinePubkeys(): Map<String, String>
+
+    fun saveMachinePubkeys(pubkeys: Map<String, String>)
+
+    fun clearMachinePubkeys()
+}
+
+/**
  * Resolución del contenido sellado en el cable (PROTOCOLO-V2 §4).
  *
  * La app recibe un JSON donde un campo de contenido puede ser texto en claro (v1) o un objeto
@@ -60,6 +73,8 @@ class E2eContent(
      * la reproduce: una clave sustituida por el relay no puede leer ni escribir nada.
      */
     private val pinnedFingerprint: () -> String? = { null },
+    /** Optional persistence callback fired whenever [observe] learns or updates machine public keys. */
+    private val onMachinePubkeysChanged: ((Map<String, String>) -> Unit)? = null,
 ) {
     private val lock = RelayLock()
     private val keyCache = mutableMapOf<String, ByteArray?>()
@@ -120,6 +135,29 @@ class E2eContent(
     fun machineOfAgent(agentId: String): String? = lock.withLock { agents[agentId] }
 
     /**
+     * Preloads cached non-secret machine public keys (`machineId -> pubkey` or `keyId -> pubkey`)
+     * into RAM without triggering [onMachinePubkeysChanged].
+     */
+    fun preloadMachinePubkeys(entries: Map<String, String>) {
+        if (entries.isEmpty()) return
+        lock.withLock {
+            entries.forEach { (id, rawPubkey) ->
+                val pubkey = rawPubkey.trim()
+                if (pubkey.isEmpty()) return@forEach
+                val keyId = EndpointIdentity.keyIdOfPubkey(pubkey) ?: return@forEach
+                val previous = keys.put(keyId, pubkey)
+                if (previous != pubkey || keyCache[keyId] == null) {
+                    keyCache.remove(keyId)
+                }
+                if (id.isNotBlank() && id != keyId) {
+                    machineKeys[id] = keyId
+                    enc1Machines.add(id)
+                }
+            }
+        }
+    }
+
+    /**
      * Aprende las claves públicas que traen los resúmenes de máquinas y agentes.
      *
      * Se alimenta sola: el primer `machines.update` o `app.welcome` publica los `pubkey` de cada máquina y
@@ -129,18 +167,47 @@ class E2eContent(
         type: String,
         body: JsonObject,
     ) {
-        when (type) {
-            MsgType.APP_WELCOME -> {
-                lock.withLock {
-                    harvestMachinesLocked(body["machines"])
-                    harvestAgentsLocked(body["agents"])
+        val updatedSnapshot =
+            when (type) {
+                MsgType.APP_WELCOME -> {
+                    lock.withLock {
+                        val mChanged = harvestMachinesLocked(body["machines"])
+                        val aChanged = harvestAgentsLocked(body["agents"])
+                        if (mChanged || aChanged) snapshotMachinePubkeysLocked() else null
+                    }
                 }
-            }
 
-            MsgType.MACHINES_UPDATE -> lock.withLock { harvestMachinesLocked(body["upsert"]) }
-            MsgType.AGENTS_UPDATE -> lock.withLock { harvestAgentsLocked(body["upsert"]) }
-            else -> return
+                MsgType.MACHINES_UPDATE ->
+                    lock.withLock {
+                        if (harvestMachinesLocked(body["upsert"])) snapshotMachinePubkeysLocked() else null
+                    }
+
+                MsgType.AGENTS_UPDATE ->
+                    lock.withLock {
+                        if (harvestAgentsLocked(body["upsert"])) snapshotMachinePubkeysLocked() else null
+                    }
+
+                else -> return
+            }
+        if (updatedSnapshot != null) {
+            onMachinePubkeysChanged?.invoke(updatedSnapshot)
         }
+    }
+
+    private fun snapshotMachinePubkeysLocked(): Map<String, String> {
+        val snapshot = LinkedHashMap<String, String>()
+        val coveredKeyIds = HashSet<String>()
+        machineKeys.forEach { (machineId, keyId) ->
+            val pubkey = keys[keyId] ?: return@forEach
+            snapshot[machineId] = pubkey
+            coveredKeyIds.add(keyId)
+        }
+        keys.forEach { (keyId, pubkey) ->
+            if (keyId !in coveredKeyIds) {
+                snapshot[keyId] = pubkey
+            }
+        }
+        return snapshot
     }
 
     private fun hasEnc1Cap(caps: JsonElement?): Boolean {
@@ -151,18 +218,20 @@ class E2eContent(
     private fun recordMachineKeyLocked(
         machineId: String,
         pubkey: String,
-    ) {
+    ): Boolean {
         enc1Machines.add(machineId)
-        val keyId = EndpointIdentity.keyIdOfPubkey(pubkey) ?: return
+        val keyId = EndpointIdentity.keyIdOfPubkey(pubkey) ?: return false
         val previous = keys.put(keyId, pubkey)
         if (previous != pubkey || keyCache[keyId] == null) {
             keyCache.remove(keyId)
         }
-        machineKeys[machineId] = keyId
+        val previousMachineKey = machineKeys.put(machineId, keyId)
+        return previous != pubkey || previousMachineKey != keyId
     }
 
-    private fun harvestMachinesLocked(list: JsonElement?) {
-        val items = list as? JsonArray ?: return
+    private fun harvestMachinesLocked(list: JsonElement?): Boolean {
+        val items = list as? JsonArray ?: return false
+        var changed = false
         for (item in items) {
             val obj = item as? JsonObject ?: continue
             val machineId = (obj["machineId"] as? JsonPrimitive)?.contentOrNull ?: continue
@@ -171,12 +240,16 @@ class E2eContent(
             }
             val pubkey = (obj["pubkey"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
             if (pubkey.isEmpty()) continue
-            recordMachineKeyLocked(machineId, pubkey)
+            if (recordMachineKeyLocked(machineId, pubkey)) {
+                changed = true
+            }
         }
+        return changed
     }
 
-    private fun harvestAgentsLocked(list: JsonElement?) {
-        val items = list as? JsonArray ?: return
+    private fun harvestAgentsLocked(list: JsonElement?): Boolean {
+        val items = list as? JsonArray ?: return false
+        var changed = false
         for (item in items) {
             val obj = item as? JsonObject ?: continue
             val agentId = (obj["agentId"] as? JsonPrimitive)?.contentOrNull ?: continue
@@ -187,8 +260,11 @@ class E2eContent(
             }
             val pubkey = (obj["pubkey"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
             if (pubkey.isEmpty()) continue
-            recordMachineKeyLocked(machineId, pubkey)
+            if (recordMachineKeyLocked(machineId, pubkey)) {
+                changed = true
+            }
         }
+        return changed
     }
 
     /** Abre un campo de un cuerpo: `String` en claro se devuelve igual, objeto sellado se descifra. */
@@ -231,6 +307,8 @@ class E2eContent(
         // constantes, un renombrado del protocolo rompe la compilación en vez de caer en el caso por
         // defecto.
         return when (type) {
+            MsgType.APP_WELCOME -> withOpenPrompts(body)
+
             MsgType.PROMPT_OPENED -> {
                 // Agents seal prompt fields under the canonical upstream type "prompt.open"
                 // (PROTOCOLO-V2 §3, Rp-plugin sealing.ts); the relay forwards them unchanged inside
@@ -318,6 +396,24 @@ class E2eContent(
             is SealResult.Clear -> result.value
             is SealResult.Refused -> TextOrSealed.Clear(plain)
         }
+
+    private fun withOpenPrompts(body: JsonObject): JsonObject {
+        val prompts = body["openPrompts"] as? JsonArray ?: return body
+        val opened =
+            buildJsonArray {
+                prompts.forEach { item ->
+                    val obj = item as? JsonObject
+                    if (obj == null) {
+                        add(item)
+                    } else {
+                        add(unsealEnvelope(MsgType.PROMPT_OPENED, obj))
+                    }
+                }
+            }
+        return buildJsonObject {
+            body.forEach { (k, v) -> put(k, if (k == "openPrompts") opened else v) }
+        }
+    }
 
     private fun withMessages(
         body: JsonObject,

@@ -14,18 +14,26 @@ import dev.j3pf.rp.data.crypto.PlatformEcdh
 import dev.j3pf.rp.data.crypto.SealedContent
 import dev.j3pf.rp.data.crypto.loadOrCreateDeviceIdentity
 import dev.j3pf.rp.data.db.RpDatabase
+import dev.j3pf.rp.data.net.RelayApi
 import dev.j3pf.rp.data.repo.SettingsRepository
+import dev.j3pf.rp.data.secure.SecretStore
 import dev.j3pf.rp.inMemoryDb
 import dev.j3pf.rp.platform.AndroidPushEnvelopeCrypto
 import dev.j3pf.rp.protocol.Danger
+import dev.j3pf.rp.protocol.MachineSummary
+import dev.j3pf.rp.protocol.MachinesResponse
+import dev.j3pf.rp.protocol.MsgType
 import dev.j3pf.rp.protocol.PromptCategory
 import dev.j3pf.rp.protocol.PromptKind
 import dev.j3pf.rp.protocol.PushKind
 import dev.j3pf.rp.protocol.PushPromptBody
 import dev.j3pf.rp.protocol.RpJson
+import dev.j3pf.rp.testClient
 import dev.j3pf.rp.testSession
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -35,6 +43,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -227,6 +237,138 @@ class SealedPushRouterTest {
             val notification = posted()
             assertTrue(notification.extras.getString("android.title")!!.endsWith("PC · api"))
             assertEquals("¿Permitir rm -rf?", notification.extras.getCharSequence("android.text").toString())
+        }
+    }
+
+    @Test
+    fun `cold start handleFcm unseals push from persisted SecretStore machine pubkey cache and clear wipes cache`() {
+        runBlocking {
+            val server = MockWebServer().also { it.start() }
+            val db: RpDatabase = inMemoryDb(ctx)
+            val realStore = SecretStore(ctx)
+            try {
+                realStore.clear()
+                val session = testSession(server.url("/").toString())
+                realStore.save(session)
+
+                // First run: install hub, learn machine pubkey via machines.update -> persisted to disk.
+                E2eContentHub.reset()
+                E2eContentHub.install(realStore, machineKeyCache = realStore) { realStore.current()?.fingerprint }
+                device = loadOrCreateDeviceIdentity(realStore)!!
+
+                val (machinePrivate, machinePubkey) = machineKeyPair()
+                val machineKeyId = EndpointIdentity.keyIdOfPubkey(machinePubkey)!!
+                E2eContentHub.observe(
+                    MsgType.MACHINES_UPDATE,
+                    RpJson.parseToJsonElement(
+                        """{"upsert":[{"machineId":"$machineId","name":"PC","pubkey":"$machinePubkey"}]}""",
+                    ) as JsonObject,
+                )
+                assertEquals(mapOf(machineId to machinePubkey), realStore.loadMachinePubkeys())
+
+                // Simulate cold process restart: new SecretStore instance + fresh E2eContentHub without any WS traffic.
+                E2eContentHub.reset()
+                val coldStore = SecretStore(ctx)
+                E2eContentHub.install(coldStore, machineKeyCache = coldStore) { coldStore.current()?.fingerprint }
+                assertNotNull(E2eContentHub.current()?.contentKey(machineKeyId))
+
+                val settings = SettingsRepository(ctx)
+                val factory = NotificationFactory(ctx, NotificationChannels(ctx), settings, NotificationDeduper(db.dedup()))
+                val coldRouter =
+                    PushRouter(
+                        factory,
+                        NotificationDeduper(db.dedup()),
+                        AndroidPushEnvelopeCrypto(),
+                        coldStore,
+                        settings,
+                        db.prompts(),
+                        RelayApi(testClient(), coldStore),
+                    )
+
+                val enc = sealedPush(machinePrivate, machinePubkey)
+                val innerJson = """{"pushId":"01COLD","enc":$enc}"""
+                val nonceBytes = ByteArray(12) { (it + 7).toByte() }
+                val nonceB64 = android.util.Base64.encodeToString(nonceBytes, android.util.Base64.NO_WRAP)
+                val cipherB64 = AndroidPushEnvelopeCrypto().encrypt(session.pushKey, nonceBytes, innerJson)
+
+                assertTrue(
+                    coldRouter.handleFcm(
+                        mapOf("v" to "1", "k" to PushKind.PROMPT, "n" to nonceB64, "c" to cipherB64),
+                    ),
+                )
+                assertEquals(0, server.requestCount, "Cold-start cache hit must not call /v1/machines")
+                val notification = posted()
+                assertTrue(notification.extras.getString("android.title")!!.endsWith("PC · api"))
+                assertEquals("¿Permitir rm -rf?", notification.extras.getCharSequence("android.text").toString())
+
+                // Logout / SecretStore.clear() must wipe the persisted machine pubkey cache too.
+                coldStore.clear()
+                assertTrue(coldStore.loadMachinePubkeys().isEmpty())
+                E2eContentHub.reset()
+                E2eContentHub.install(coldStore, machineKeyCache = coldStore)
+                assertNull(E2eContentHub.current()?.contentKey(machineKeyId))
+            } finally {
+                realStore.clear()
+                db.close()
+                server.shutdown()
+            }
+        }
+    }
+
+    @Test
+    fun `handleFcm fetches v1 machines once and retries when sender machine key is missing from cache`() {
+        runBlocking {
+            val server = MockWebServer().also { it.start() }
+            val db: RpDatabase = inMemoryDb(ctx)
+            try {
+                val session = testSession(server.url("/").toString())
+                val creds = FakeSecretStore(ctx, session)
+                E2eContentHub.reset()
+                E2eContentHub.install(creds, machineKeyCache = creds) { creds.current()?.fingerprint }
+                device = loadOrCreateDeviceIdentity(creds)!!
+
+                val (machinePrivate, machinePubkey) = machineKeyPair()
+                val machinesJson =
+                    RpJson.encodeToString(
+                        MachinesResponse.serializer(),
+                        MachinesResponse(listOf(MachineSummary(machineId = machineId, name = "PC", pubkey = machinePubkey))),
+                    )
+                server.enqueue(MockResponse().setResponseCode(200).setBody(machinesJson))
+
+                val settings = SettingsRepository(ctx)
+                val factory = NotificationFactory(ctx, NotificationChannels(ctx), settings, NotificationDeduper(db.dedup()))
+                val apiRouter =
+                    PushRouter(
+                        factory,
+                        NotificationDeduper(db.dedup()),
+                        AndroidPushEnvelopeCrypto(),
+                        creds,
+                        settings,
+                        db.prompts(),
+                        RelayApi(testClient(), creds),
+                    )
+
+                val enc = sealedPush(machinePrivate, machinePubkey)
+                val innerJson = """{"pushId":"01FALLBACK","enc":$enc}"""
+                val nonceBytes = ByteArray(12) { (it + 9).toByte() }
+                val nonceB64 = android.util.Base64.encodeToString(nonceBytes, android.util.Base64.NO_WRAP)
+                val cipherB64 = AndroidPushEnvelopeCrypto().encrypt(session.pushKey, nonceBytes, innerJson)
+
+                assertTrue(
+                    apiRouter.handleFcm(
+                        mapOf("v" to "1", "k" to PushKind.PROMPT, "n" to nonceB64, "c" to cipherB64),
+                    ),
+                )
+                assertEquals(1, server.requestCount, "Missing machine key must fetch /v1/machines once")
+                assertEquals("/v1/machines", server.takeRequest().path)
+                assertEquals(mapOf(machineId to machinePubkey), creds.loadMachinePubkeys())
+                val notification = posted()
+                assertTrue(notification.extras.getString("android.title")!!.endsWith("PC · api"))
+                assertEquals("¿Permitir rm -rf?", notification.extras.getCharSequence("android.text").toString())
+            } finally {
+                db.close()
+                server.shutdown()
+            }
         }
     }
 }

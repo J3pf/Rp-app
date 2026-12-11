@@ -27,6 +27,7 @@ import dev.j3pf.rp.data.ports.NetworkMonitor
 import dev.j3pf.rp.data.repo.AgentsRepository
 import dev.j3pf.rp.data.repo.MachinesRepository
 import dev.j3pf.rp.data.secure.SecretStore
+import dev.j3pf.rp.data.secure.Session
 import dev.j3pf.rp.protocol.AgentStatus
 import dev.j3pf.rp.protocol.AgentsUpdate
 import dev.j3pf.rp.protocol.AppHello
@@ -91,10 +92,14 @@ class DirectPushService : LifecycleService() {
     private val screenInteractive = MutableStateFlow(true)
     private val deviceIdleOrSaver = MutableStateFlow(false)
     private val idleStandby = MutableStateFlow(false)
+    private val hasActiveWorkState = MutableStateFlow(false)
     private val hasAlternatePushChannel = MutableStateFlow(false)
     private var powerReceiver: BroadcastReceiver? = null
     private var directSocketStarted = false
     private var unregisterDirectoryUsableListener: (() -> Unit)? = null
+
+    @Volatile
+    private var activeSocketSession: DirectSessionIdentity? = null
 
     @Volatile
     private var lastTrayState: ServiceTrayState? = null
@@ -163,15 +168,7 @@ class DirectPushService : LifecycleService() {
                 networkMonitor = networkMonitor,
                 client = client,
                 scope = lifecycleScope,
-                requestProvider = {
-                    secrets.current()?.let { s ->
-                        Request
-                            .Builder()
-                            .url("${s.wsBase}/ws/app?mode=direct")
-                            .header("Authorization", "Bearer ${s.deviceToken}")
-                            .build()
-                    }
-                },
+                requestProvider = ::buildDirectSocketRequest,
                 onSocketOpen = open@{ ws ->
                     val s = secrets.current() ?: return@open
                     ws.send(
@@ -195,15 +192,19 @@ class DirectPushService : LifecycleService() {
 
         lifecycleScope.launch {
             socket.state.collect { st ->
-                if (st is ConnState.Fatal) stopSelf()
+                handleSocketStateChange(st)
             }
         }
 
+        var lastObservedSession: DirectSessionIdentity? = secrets.current().toDirectSessionIdentity()
         lifecycleScope.launch {
             secrets.session
-                .map { it?.isDirect == true }
+                .map { it.toDirectSessionIdentity() }
                 .distinctUntilChanged()
-                .collectLatest { isDirect ->
+                .collectLatest { identity ->
+                    val previous = lastObservedSession
+                    lastObservedSession = identity
+                    val isDirect = identity?.isDirect == true
                     val token =
                         if (!isDirect && BuildConfig.FLAVOR == "fcm" && ::pushTokenProvider.isInitialized) {
                             runCatching { pushTokenProvider.currentToken() }.getOrNull()
@@ -216,6 +217,7 @@ class DirectPushService : LifecycleService() {
                             isDirectSession = isDirect,
                             fcmToken = token,
                         )
+                    handleSessionIdentityChange(previous, identity)
                 }
         }
 
@@ -256,6 +258,7 @@ class DirectPushService : LifecycleService() {
                 hasActiveWork,
                 hasAlternatePushChannel,
             ) { inForeground, constrained, standby, active, hasAlt ->
+                hasActiveWorkState.value = active
                 shouldRunDirectSocket(
                     inForeground = inForeground,
                     deviceIdleOrSaver = constrained,
@@ -407,6 +410,66 @@ class DirectPushService : LifecycleService() {
         return unregister
     }
 
+    internal fun buildDirectSocketRequest(): Request? {
+        val current = secrets.current()
+        activeSocketSession = current.toDirectSessionIdentity()
+        return current?.let { s ->
+            Request
+                .Builder()
+                .url("${s.wsBase}/ws/app?mode=direct")
+                .header("Authorization", "Bearer ${s.deviceToken}")
+                .build()
+        }
+    }
+
+    internal fun handleSocketStateChange(st: ConnState): Boolean {
+        if (st !is ConnState.Fatal) return false
+        val currentSession = secrets.current().toDirectSessionIdentity()
+        val isStillFatal = !::socket.isInitialized || socket.state.value === st
+        if (shouldStopServiceOnFatal(activeSocketSession, currentSession, isStillFatal)) {
+            stopSelf()
+            return true
+        }
+        return false
+    }
+
+    internal fun handleSessionIdentityChange(
+        previous: DirectSessionIdentity?,
+        current: DirectSessionIdentity?,
+    ): Boolean {
+        if (!::socket.isInitialized) return false
+        if (current == null) {
+            if (directSocketStarted) {
+                directSocketStarted = false
+                socket.stop()
+            }
+            activeSocketSession = null
+            return true
+        }
+        if (!shouldRestartDirectSocketForSessionChange(previous, current)) {
+            return false
+        }
+        if (directSocketStarted || socket.state.value is ConnState.Fatal) {
+            directSocketStarted = false
+            socket.stop()
+        }
+        activeSocketSession = null
+        if (currentShouldRunDirectSocket()) {
+            directSocketStarted = true
+            socket.start()
+        }
+        return true
+    }
+
+    private fun currentShouldRunDirectSocket(): Boolean =
+        shouldRunDirectSocket(
+            inForeground = if (::lifecycleMonitor.isInitialized) lifecycleMonitor.isForeground.value else false,
+            deviceIdleOrSaver = deviceIdleOrSaver.value,
+            idleStandby = idleStandby.value,
+            hasActiveWork = hasActiveWorkState.value,
+            hasAlternatePushChannel = hasAlternatePushChannel.value,
+        )
+
     override fun onStartCommand(
         intent: Intent?,
         flags: Int,
@@ -418,18 +481,20 @@ class DirectPushService : LifecycleService() {
             stopSelf()
             return START_NOT_STICKY
         }
+        val currentIdentity = currentSession.toDirectSessionIdentity()
         if (currentSession.isDirect) {
             hasAlternatePushChannel.value = false
         }
         idleStandby.value = false
-        if (shouldRunDirectSocket(
-                inForeground = lifecycleMonitor.isForeground.value,
-                deviceIdleOrSaver = deviceIdleOrSaver.value,
-                idleStandby = idleStandby.value,
-                hasActiveWork = false,
-                hasAlternatePushChannel = hasAlternatePushChannel.value,
-            )
-        ) {
+        val activeSession = activeSocketSession
+        if (activeSession != null && !activeSession.matchesEndpoint(currentIdentity)) {
+            if (directSocketStarted || socket.state.value is ConnState.Fatal) {
+                directSocketStarted = false
+                socket.stop()
+            }
+            activeSocketSession = null
+        }
+        if (currentShouldRunDirectSocket()) {
             directSocketStarted = true
             socket.start()
             socket.retryNow()
@@ -624,6 +689,38 @@ class DirectPushService : LifecycleService() {
                     else -> "Canal directo activo para notificaciones en tiempo real"
                 }
             return title to subtitle
+        }
+
+        internal data class DirectSessionIdentity(
+            val relayUrl: String,
+            val deviceToken: String,
+            val isDirect: Boolean,
+        ) {
+            fun matchesEndpoint(other: DirectSessionIdentity?): Boolean =
+                other != null && relayUrl == other.relayUrl && deviceToken == other.deviceToken
+        }
+
+        internal fun Session?.toDirectSessionIdentity(): DirectSessionIdentity? =
+            this?.let { DirectSessionIdentity(it.relayUrl, it.deviceToken, it.isDirect) }
+
+        internal fun shouldRestartDirectSocketForSessionChange(
+            previous: DirectSessionIdentity?,
+            current: DirectSessionIdentity?,
+        ): Boolean {
+            if (current == null) return previous != null
+            if (previous == null) return true
+            return !previous.matchesEndpoint(current)
+        }
+
+        internal fun shouldStopServiceOnFatal(
+            socketSession: DirectSessionIdentity?,
+            currentSession: DirectSessionIdentity?,
+            isCurrentSocketStateFatal: Boolean = true,
+        ): Boolean {
+            if (!isCurrentSocketStateFatal) return false
+            if (currentSession == null) return true
+            if (socketSession == null) return true
+            return socketSession.matchesEndpoint(currentSession)
         }
 
         internal fun resolveHasAlternatePushChannel(

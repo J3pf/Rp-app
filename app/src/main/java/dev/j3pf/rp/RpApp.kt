@@ -59,9 +59,9 @@ class RpApp :
     override fun onCreate() {
         super.onCreate()
         channels.ensureServiceChannel()
-        // Modo directo: a partir de aquí los campos sellados llegan ya descifrados a los repositorios.
-        // Sin par de claves (o sin clave de la máquina todavía) la app sigue funcionando en claro.
-        E2eContentHub.install(secrets) { secrets.current()?.fingerprint }
+        // Direct Mode & E2E: preload cached machine pubkeys so cold-start FCM wake-ups can derive
+        // content keys immediately before any WebSocket app.welcome frame arrives.
+        E2eContentHub.install(secrets, machineKeyCache = secrets) { secrets.current()?.fingerprint }
         // Un solo punto de enganche: `Envelope.parse` pasa cada cuerpo por aquí antes de que lo vea
         // ningún consumidor, así que esto alimenta el directorio de claves (`app.welcome`,
         // `machines.update`, `agents.update`) y descifra el contenido en la misma pasada.

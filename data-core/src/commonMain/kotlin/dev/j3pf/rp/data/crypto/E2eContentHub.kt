@@ -97,10 +97,24 @@ object E2eContentHub {
 
     fun install(
         store: DeviceKeyStore,
+        machineKeyCache: MachineKeyCache? = store as? MachineKeyCache,
         pinnedFingerprint: () -> String? = { null },
     ): E2eContent? {
         val identity = loadOrCreateDeviceIdentity(store) ?: return null
-        val installed = E2eContent(identity, pinnedFingerprint = pinnedFingerprint)
+        val installed =
+            E2eContent(
+                identity = identity,
+                pinnedFingerprint = pinnedFingerprint,
+                onMachinePubkeysChanged =
+                    machineKeyCache?.let { cache ->
+                        { pubkeys -> runCatching { cache.saveMachinePubkeys(pubkeys) } }
+                    },
+            )
+        machineKeyCache?.let { cache ->
+            runCatching { cache.loadMachinePubkeys() }.getOrNull()?.let { cached ->
+                installed.preloadMachinePubkeys(cached)
+            }
+        }
         lock.withLock {
             codec = installed
             announced = false
@@ -142,6 +156,14 @@ object E2eContentHub {
         body: kotlinx.serialization.json.JsonObject,
     ) {
         val active = current() ?: return
+        observeActive(active, type, body)
+    }
+
+    private fun observeActive(
+        active: E2eContent,
+        type: String,
+        body: kotlinx.serialization.json.JsonObject,
+    ) {
         active.observe(type, body)
         val shouldNotify =
             lock.withLock {
@@ -172,9 +194,13 @@ object E2eContentHub {
         id: String? = null,
     ): kotlinx.serialization.json.JsonObject {
         val active = current() ?: return body
-        observe(type, body)
+        observeActive(active, type, body)
         val result = active.unsealEnvelope(type, body, id)
-        mutableUnsealFailures.value = active.unsealFailures
+        lock.withLock {
+            if (codec === active) {
+                mutableUnsealFailures.value = active.unsealFailures
+            }
+        }
         return result
     }
 

@@ -247,4 +247,97 @@ class E2eContentHubCapsTest {
         E2eContentHub.reset()
         assertEquals(0, E2eContentHub.unsealFailuresFlow.value)
     }
+
+    @Test
+    fun `resolve does not overwrite unsealFailuresFlow when reset or reinstall races during unseal`() {
+        val undecryptablePrompt =
+            buildJsonObject {
+                put("promptId", JsonPrimitive("p-race"))
+                put(
+                    "title",
+                    buildJsonObject {
+                        put("s", JsonPrimitive("1"))
+                        put("k", JsonPrimitive("unknown-machine-key"))
+                        put("n", JsonPrimitive("AAAAAAAAAAAAAAAA"))
+                        put("c", JsonPrimitive("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"))
+                    },
+                )
+            }
+
+        val identity = assertNotNull(loadOrCreateDeviceIdentity(store))
+
+        // Case 1: concurrent reset() while active.unsealEnvelope() is in flight
+        val codecForReset =
+            E2eContent(
+                identity = identity,
+                pinnedFingerprint = {
+                    E2eContentHub.reset()
+                    "different-fingerprint"
+                },
+            )
+        E2eContentHub.installForTest(codecForReset)
+        E2eContentHub.resolve(MsgType.PROMPT_OPENED, undecryptablePrompt, "p-race")
+        assertEquals(1, codecForReset.unsealFailures, "Old codec recorded its own failure")
+        assertEquals(0, E2eContentHub.unsealFailuresFlow.value, "Stale resolve must not overwrite 0 after reset")
+
+        // Case 2: concurrent install of a new session codec while old resolve() is in flight
+        val freshCodec = E2eContent(identity = identity)
+        val codecForReinstall =
+            E2eContent(
+                identity = identity,
+                pinnedFingerprint = {
+                    E2eContentHub.installForTest(freshCodec)
+                    "different-fingerprint"
+                },
+            )
+        E2eContentHub.installForTest(codecForReinstall)
+        E2eContentHub.resolve(MsgType.PROMPT_OPENED, undecryptablePrompt, "p-race")
+        assertEquals(1, codecForReinstall.unsealFailures)
+        assertEquals(0, E2eContentHub.unsealFailuresFlow.value, "Stale resolve must not overwrite new session's 0")
+    }
+
+    @Test
+    fun `install persists learned machine pubkeys to MachineKeyCache and preloads them on cold start`() {
+        val persisted = mutableMapOf<String, String>()
+        val cache =
+            object : MachineKeyCache {
+                override fun loadMachinePubkeys(): Map<String, String> = persisted.toMap()
+
+                override fun saveMachinePubkeys(pubkeys: Map<String, String>) {
+                    persisted.clear()
+                    persisted.putAll(pubkeys)
+                }
+
+                override fun clearMachinePubkeys() {
+                    persisted.clear()
+                }
+            }
+
+        val machineKeyId = assertNotNull(EndpointIdentity.keyIdOfPubkey(machinePubkey))
+
+        E2eContentHub.install(store, machineKeyCache = cache)
+        E2eContentHub.observe(
+            MsgType.MACHINES_UPDATE,
+            buildJsonObject {
+                put(
+                    "upsert",
+                    buildJsonArray {
+                        add(
+                            buildJsonObject {
+                                put("machineId", JsonPrimitive("m1"))
+                                put("pubkey", JsonPrimitive(machinePubkey))
+                            },
+                        )
+                    },
+                )
+            },
+        )
+        assertEquals(mapOf("m1" to machinePubkey), persisted)
+
+        // Simulate cold process restart: reset RAM codec, then reinstall with cache only (no WS frames).
+        E2eContentHub.reset()
+        val coldCodec = assertNotNull(E2eContentHub.install(store, machineKeyCache = cache))
+        assertTrue(machineKeyId in coldCodec.knownKeyIds())
+        assertNotNull(coldCodec.contentKey(machineKeyId))
+    }
 }

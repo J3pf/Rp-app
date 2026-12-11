@@ -43,8 +43,10 @@ open class SecretStore
         @ApplicationContext private val context: Context,
     ) :
         SecretStore,
-        dev.j3pf.rp.data.crypto.DeviceKeyStore {
+        dev.j3pf.rp.data.crypto.DeviceKeyStore,
+        dev.j3pf.rp.data.crypto.MachineKeyCache {
         private val prefs: SharedPreferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        private val machineKeyPrefs: SharedPreferences = context.getSharedPreferences(PREFS_MACHINE_KEYS, Context.MODE_PRIVATE)
         private val aeadLock = Any()
 
         @Volatile
@@ -75,6 +77,7 @@ open class SecretStore
             runCatching {
                 context.getSharedPreferences(KEYSET_PREFS, Context.MODE_PRIVATE).edit { clear() }
                 prefs.edit { clear() }
+                machineKeyPrefs.edit { clear() }
             }
         }
 
@@ -140,7 +143,34 @@ open class SecretStore
 
         override fun clear() {
             prefs.edit { clear() }
+            clearMachinePubkeys()
             _session.value = null
+        }
+
+        /** Non-secret machine public keys cached for cold-start sealed FCM wake-ups. */
+        override fun loadMachinePubkeys(): Map<String, String> =
+            buildMap {
+                machineKeyPrefs.all.forEach { (id, value) ->
+                    val pubkey = value as? String
+                    if (id.isNotBlank() && !pubkey.isNullOrBlank()) {
+                        put(id, pubkey)
+                    }
+                }
+            }
+
+        override fun saveMachinePubkeys(pubkeys: Map<String, String>) {
+            machineKeyPrefs.edit {
+                clear()
+                pubkeys.forEach { (id, pubkey) ->
+                    if (id.isNotBlank() && pubkey.isNotBlank()) {
+                        putString(id, pubkey)
+                    }
+                }
+            }
+        }
+
+        override fun clearMachinePubkeys() {
+            machineKeyPrefs.edit { clear() }
         }
 
         /** Par E2E del dispositivo (PROTOCOLO-V2 §1): cifrado con la misma clave maestra que el token. */
@@ -262,6 +292,7 @@ open class SecretStore
         internal companion object {
             private const val TAG = "SecretStore"
             const val PREFS = "rp_secrets"
+            const val PREFS_MACHINE_KEYS = "rp_machine_pubkeys"
             const val KEYSET_NAME = "rp_keyset"
             const val KEYSET_PREFS = "rp_keyset_prefs"
             const val MASTER_KEY_ALIAS = "rp_master_key"

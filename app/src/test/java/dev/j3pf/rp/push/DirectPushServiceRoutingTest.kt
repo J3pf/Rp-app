@@ -615,4 +615,120 @@ class DirectPushServiceRoutingTest {
             )
         assertEquals("RP conectado · 1 PC", connectedTitle)
     }
+
+    @Test
+    fun `in-place re-pair restarts direct socket to new url and token and ignores stale 4001`() =
+        runBlocking {
+            val server1 = okhttp3.mockwebserver.MockWebServer().also { it.start() }
+            val server2 = okhttp3.mockwebserver.MockWebServer().also { it.start() }
+            val server1SocketRef = java.util.concurrent.atomic.AtomicReference<okhttp3.WebSocket?>(null)
+            val server2SocketRef = java.util.concurrent.atomic.AtomicReference<okhttp3.WebSocket?>(null)
+            var directSocket: dev.j3pf.rp.data.net.ReconnectingSocket? = null
+
+            try {
+                val oldSession =
+                    testSession(server1.url("/").toString(), relayId = "r-old").copy(
+                        deviceToken = "tok-old",
+                        endpointKind = dev.j3pf.rp.data.secure.Session.ENDPOINT_DIRECT,
+                    )
+                val newSession =
+                    testSession(server2.url("/").toString(), relayId = "r-new").copy(
+                        deviceToken = "tok-new",
+                        endpointKind = dev.j3pf.rp.data.secure.Session.ENDPOINT_DIRECT,
+                    )
+                val oldIdentity = with(DirectPushService) { oldSession.toDirectSessionIdentity() }
+                val newIdentity = with(DirectPushService) { newSession.toDirectSessionIdentity() }
+
+                assertTrue(DirectPushService.shouldRestartDirectSocketForSessionChange(oldIdentity, newIdentity))
+                assertFalse(DirectPushService.shouldRestartDirectSocketForSessionChange(oldIdentity, oldIdentity))
+                assertFalse(DirectPushService.shouldStopServiceOnFatal(oldIdentity, newIdentity, isCurrentSocketStateFatal = true))
+                assertFalse(DirectPushService.shouldStopServiceOnFatal(newIdentity, newIdentity, isCurrentSocketStateFatal = false))
+                assertTrue(DirectPushService.shouldStopServiceOnFatal(newIdentity, newIdentity, isCurrentSocketStateFatal = true))
+                assertTrue(DirectPushService.shouldStopServiceOnFatal(oldIdentity, null, isCurrentSocketStateFatal = true))
+
+                secrets.set(oldSession)
+
+                server1.enqueue(
+                    okhttp3.mockwebserver.MockResponse().withWebSocketUpgrade(
+                        object : okhttp3.WebSocketListener() {
+                            override fun onOpen(
+                                webSocket: okhttp3.WebSocket,
+                                response: okhttp3.Response,
+                            ) {
+                                server1SocketRef.set(webSocket)
+                            }
+                        },
+                    ),
+                )
+                server2.enqueue(
+                    okhttp3.mockwebserver.MockResponse().withWebSocketUpgrade(
+                        object : okhttp3.WebSocketListener() {
+                            override fun onOpen(
+                                webSocket: okhttp3.WebSocket,
+                                response: okhttp3.Response,
+                            ) {
+                                server2SocketRef.set(webSocket)
+                            }
+                        },
+                    ),
+                )
+
+                val ws =
+                    dev.j3pf.rp.data.net.ReconnectingSocket(
+                        networkMonitor = AndroidNetworkMonitor(context),
+                        client = DirectPushService.createDirectSocketClient(testClient()),
+                        scope = repositoryScope,
+                        requestProvider = service::buildDirectSocketRequest,
+                        onSocketOpen = {},
+                        onSocketText = {},
+                    )
+                directSocket = ws
+                inject("socket", ws)
+                inject("directSocketStarted", true)
+
+                ws.start()
+                withTimeout(5_000) {
+                    ws.state.first { it == dev.j3pf.rp.data.net.ConnState.Connected }
+                }
+                val req1 = server1.takeRequest(5, java.util.concurrent.TimeUnit.SECONDS)!!
+                assertEquals("Bearer tok-old", req1.getHeader("Authorization"))
+
+                // In-place re-pair commits new session before old server's 4001 close arrives.
+                secrets.set(newSession)
+                assertTrue(server1SocketRef.get()!!.close(4001, "revoked old device"))
+                val staleFatal =
+                    withTimeout(5_000) {
+                        ws.state.first { it is dev.j3pf.rp.data.net.ConnState.Fatal }
+                    }
+                assertFalse(
+                    service.handleSocketStateChange(staleFatal),
+                    "Stale 4001 from old session must be ignored after in-place re-pair",
+                )
+
+                // Session observer restarts direct socket cleanly against newSession.
+                assertTrue(service.handleSessionIdentityChange(oldIdentity, newIdentity))
+                withTimeout(5_000) {
+                    ws.state.first { it == dev.j3pf.rp.data.net.ConnState.Connected }
+                }
+                val req2 = server2.takeRequest(5, java.util.concurrent.TimeUnit.SECONDS)!!
+                assertEquals("Bearer tok-new", req2.getHeader("Authorization"))
+
+                // Genuine 4001 on the current session MUST stop the service.
+                assertTrue(server2SocketRef.get()!!.close(4001, "revoked current device"))
+                val genuineFatal =
+                    withTimeout(5_000) {
+                        ws.state.first { it is dev.j3pf.rp.data.net.ConnState.Fatal }
+                    }
+                assertTrue(
+                    service.handleSocketStateChange(genuineFatal),
+                    "Genuine 4001 for the active session must stop DirectPushService",
+                )
+            } finally {
+                directSocket?.stop()
+                server1SocketRef.get()?.close(1000, "done")
+                server2SocketRef.get()?.close(1000, "done")
+                runCatching { server1.shutdown() }
+                runCatching { server2.shutdown() }
+            }
+        }
 }

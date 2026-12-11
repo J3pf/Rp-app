@@ -4,10 +4,15 @@ import android.util.Log
 import dev.j3pf.rp.data.crypto.E2eContentHub
 import dev.j3pf.rp.data.crypto.SealedContent
 import dev.j3pf.rp.data.db.PromptDao
+import dev.j3pf.rp.data.net.ApiResult
+import dev.j3pf.rp.data.net.RelayApi
 import dev.j3pf.rp.data.ports.PushEnvelopeCrypto
 import dev.j3pf.rp.data.repo.SettingsRepository
 import dev.j3pf.rp.data.secure.SecretStore
 import dev.j3pf.rp.protocol.Danger
+import dev.j3pf.rp.protocol.MachineSummary
+import dev.j3pf.rp.protocol.MachinesUpdate
+import dev.j3pf.rp.protocol.MsgType
 import dev.j3pf.rp.protocol.PushCancelBody
 import dev.j3pf.rp.protocol.PushKind
 import dev.j3pf.rp.protocol.PushPromptBody
@@ -15,6 +20,7 @@ import dev.j3pf.rp.protocol.PushSettledBody
 import dev.j3pf.rp.protocol.RpJson
 import dev.j3pf.rp.protocol.str
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -24,15 +30,35 @@ import javax.inject.Singleton
  */
 @Singleton
 class PushRouter
-    @Inject
-    constructor(
+    private constructor(
         private val factory: NotificationFactory,
         private val deduper: NotificationDeduper,
         private val pushEnvelopeCrypto: PushEnvelopeCrypto,
         private val secrets: SecretStore,
         private val settings: SettingsRepository,
         private val promptDao: PromptDao,
+        private val fetchMachines: (suspend () -> ApiResult<List<MachineSummary>>)?,
     ) {
+        @Inject
+        constructor(
+            factory: NotificationFactory,
+            deduper: NotificationDeduper,
+            pushEnvelopeCrypto: PushEnvelopeCrypto,
+            secrets: SecretStore,
+            settings: SettingsRepository,
+            promptDao: PromptDao,
+            api: RelayApi,
+        ) : this(factory, deduper, pushEnvelopeCrypto, secrets, settings, promptDao, api::machines)
+
+        internal constructor(
+            factory: NotificationFactory,
+            deduper: NotificationDeduper,
+            pushEnvelopeCrypto: PushEnvelopeCrypto,
+            secrets: SecretStore,
+            settings: SettingsRepository,
+            promptDao: PromptDao,
+        ) : this(factory, deduper, pushEnvelopeCrypto, secrets, settings, promptDao, fetchMachines = null)
+
         /** FCM data: `{v,k,n,c}`. Falla de descifrado → se ignora (PLAN-APP §5.2.1). */
         suspend fun handleFcm(data: Map<String, String>): Boolean {
             val k = data["k"] ?: return false
@@ -50,7 +76,7 @@ class PushRouter
                     .getOrNull() ?: return false
             val sealed = body["enc"] as? JsonObject
             if (sealed != null) {
-                val opened = openSealedPush(sealed) ?: return false
+                val opened = openSealedPushWithFallback(sealed) ?: return false
                 return handle(k, opened, pushId = body.str("pushId"))
             }
             return handle(k, body, pushId = body.str("pushId"))
@@ -75,6 +101,35 @@ class PushRouter
                 return handle(k, opened, pushId ?: body.str("pushId"))
             }
             return handle(k, body, pushId)
+        }
+
+        /**
+         * Opens a sealed push payload; if the sender's machine key is not in RAM yet (e.g. a new
+         * machine paired while the app process was dead) and a session + API are available, fetches
+         * `/v1/machines` once, feeds it into [E2eContentHub], and retries once.
+         */
+        private suspend fun openSealedPushWithFallback(enc: JsonObject): JsonObject? {
+            val keyId = enc.str("k") ?: return null
+            val hub = E2eContentHub.current() ?: return null
+            if (hub.contentKey(keyId) == null && secrets.current() != null && fetchMachines != null) {
+                refreshMachinePubkeysOnce()
+            }
+            return openSealedPush(enc)
+        }
+
+        private suspend fun refreshMachinePubkeysOnce() {
+            val res = runCatching { fetchMachines?.invoke() }.getOrNull() ?: return
+            if (res is ApiResult.Ok && res.value.isNotEmpty()) {
+                runCatching {
+                    val body =
+                        RpJson
+                            .encodeToJsonElement(
+                                MachinesUpdate.serializer(),
+                                MachinesUpdate(upsert = res.value),
+                            ).jsonObject
+                    E2eContentHub.observe(MsgType.MACHINES_UPDATE, body)
+                }
+            }
         }
 
         /** Abre el cuerpo de push sellado, o `null` si no hay clave del par o la autenticación falla. */

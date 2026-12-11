@@ -1,5 +1,6 @@
 package dev.j3pf.rp.data.crypto
 
+import dev.j3pf.rp.protocol.AppWelcome
 import dev.j3pf.rp.protocol.MsgType
 import dev.j3pf.rp.protocol.Prompt
 import dev.j3pf.rp.protocol.RpJson
@@ -195,6 +196,67 @@ class E2eContentTest {
         assertEquals("Which environment?", q.question)
         assertEquals("Target", q.header)
         assertEquals(listOf("Production", "Staging"), q.options.map { it.label })
+    }
+
+    @Test
+    fun `opens sealed openPrompts inside app welcome and deserializes AppWelcome`() {
+        val welcomeBody =
+            buildJsonObject {
+                put(
+                    "machines",
+                    buildJsonArray {
+                        add(
+                            buildJsonObject {
+                                put("machineId", JsonPrimitive("M1"))
+                                put("name", JsonPrimitive("Workstation"))
+                                put("pubkey", JsonPrimitive(machinePubkey))
+                            },
+                        )
+                    },
+                )
+                put(
+                    "openPrompts",
+                    buildJsonArray {
+                        add(
+                            buildJsonObject {
+                                put("promptId", JsonPrimitive("P-WEL"))
+                                put("agentId", JsonPrimitive("M1:s"))
+                                put("kind", JsonPrimitive("confirm"))
+                                put("category", JsonPrimitive("permission"))
+                                put("title", sealedField("prompt.open", "P-WEL", "¿Ejecutar deploy?"))
+                                put("message", sealedField("prompt.open", "P-WEL", "Subirá cambios a producción"))
+                                put(
+                                    "options",
+                                    buildJsonArray {
+                                        add(
+                                            buildJsonObject {
+                                                put("id", JsonPrimitive("yes"))
+                                                put("label", sealedField("prompt.open", "P-WEL", "Aprobar"))
+                                            },
+                                        )
+                                    },
+                                )
+                            },
+                        )
+                    },
+                )
+            }
+
+        // Hub must observe app.welcome.machines[] BEFORE unsealing app.welcome.openPrompts[] in the same frame.
+        E2eContentHub.installForTest(E2eContent(identity()))
+        try {
+            val resolved = E2eContentHub.resolve(MsgType.APP_WELCOME, welcomeBody)
+            val welcome = RpJson.decodeFromJsonElement(AppWelcome.serializer(), resolved)
+            assertEquals(1, welcome.openPrompts.size)
+            val prompt = welcome.openPrompts.single()
+            assertEquals("P-WEL", prompt.promptId)
+            assertEquals("¿Ejecutar deploy?", prompt.title)
+            assertEquals("Subirá cambios a producción", prompt.message)
+            assertEquals(listOf("Aprobar"), prompt.options.map { it.label })
+            assertEquals(0, E2eContentHub.unsealFailuresFlow.value)
+        } finally {
+            E2eContentHub.reset()
+        }
     }
 
     @Test
