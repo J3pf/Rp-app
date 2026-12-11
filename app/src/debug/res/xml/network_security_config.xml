@@ -1,16 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Sólo en depuración: permite HTTP al emulador (10.0.2.2) y certificados de usuario. -->
+<!-- Debug-only: Android <domain-config> cannot whitelist RFC1918 IP ranges (10/8, 172.16/12,
+     192.168/16), so cleartext is enabled here for LAN Direct Mode while app-level
+     SessionRepository.normalizeUrl still blocks cleartext to all non-local/non-RFC1918 hosts.
+     Release builds use main/res/xml/network_security_config.xml (cleartextTrafficPermitted=false). -->
 <network-security-config xmlns:tools="http://schemas.android.com/tools">
-    <base-config cleartextTrafficPermitted="false">
+    <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />
             <!-- Needed in debug builds for self-signed development relay certificates. -->
             <certificates src="user" tools:ignore="AcceptsUserCertificates" />
         </trust-anchors>
     </base-config>
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">10.0.2.2</domain>
-        <domain includeSubdomains="false">127.0.0.1</domain>
-        <domain includeSubdomains="false">localhost</domain>
-    </domain-config>
 </network-security-config>

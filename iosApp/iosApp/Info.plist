@@ -29,6 +29,12 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<!-- Local-only ATS exception for LAN Direct Mode; public internet remains strictly HTTPS. -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>Se necesita la cámara para escanear el código QR</string>
 	<key>RPKeychainAccessGroup</key>

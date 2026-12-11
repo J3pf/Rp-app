@@ -466,6 +466,7 @@ fun RpRoot(
                         composable<ChatRoute> { entry ->
                             val route = entry.toRoute<ChatRoute>()
                             val agentId = route.agentId
+                            val expiredQuickTunnel by mainVm.isLikelyExpiredQuickTunnel.collectAsStateWithLifecycle()
                             ChatScreen(
                                 onBack = { nav.popBackStack() },
                                 onSwitchAgent = { targetId ->
@@ -478,6 +479,8 @@ fun RpRoot(
                                 },
                                 onOpenPrompt = mainVm::openPrompt,
                                 readOnly = route.readOnly,
+                                expiredQuickTunnel = expiredQuickTunnel,
+                                onRepair = { nav.navigate(ScanRoute) },
                             )
                         }
                         composable<NewAgentRoute> { NewAgentScreen(onBack = { nav.popBackStack() }, onCreated = { nav.popBackStack() }) }
@@ -632,12 +635,15 @@ private fun SplitAgentsPane(
                 }
                 composable<ChatRoute> { entry ->
                     val route = entry.toRoute<ChatRoute>()
+                    val expiredQuickTunnel by mainVm.isLikelyExpiredQuickTunnel.collectAsStateWithLifecycle()
                     ChatScreen(
                         onBack = onClearSelection,
                         onSwitchAgent = { targetId -> onSelectAgent(targetId, false) },
                         onOpenPrompt = onOpenPrompt,
                         readOnly = route.readOnly,
                         showBackButton = false,
+                        expiredQuickTunnel = expiredQuickTunnel,
+                        onRepair = onRepair,
                     )
                 }
             }

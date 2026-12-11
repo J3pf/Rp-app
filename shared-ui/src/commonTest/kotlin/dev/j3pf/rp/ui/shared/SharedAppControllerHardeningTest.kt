@@ -353,15 +353,26 @@ class SharedAppControllerHardeningTest {
     }
 
     @Test
-    fun normalizeRelayUrlEnforcesStrictHttpsAndLoopbackOnlyHttp() {
+    fun normalizeRelayUrlEnforcesStrictHttpsAndLocalOrRfc1918Http() {
         assertEquals("https://relay.example.com", SharedAppController.normalizeRelayUrl("relay.example.com"))
         assertEquals("https://relay.example.com:8443", SharedAppController.normalizeRelayUrl("HTTPS://relay.example.com:8443/"))
         assertEquals("http://localhost:8080", SharedAppController.normalizeRelayUrl("http://localhost:8080/"))
         assertEquals("http://127.0.0.1:9000", SharedAppController.normalizeRelayUrl("http://127.0.0.1:9000"))
 
-        // Reject remote cleartext HTTP
+        // Allow strict RFC1918 private LAN IPv4 cleartext (matching iOS NSAllowsLocalNetworking)
+        assertEquals("http://10.0.0.5:8080", SharedAppController.normalizeRelayUrl("http://10.0.0.5:8080/"))
+        assertEquals("http://172.16.0.1:8080", SharedAppController.normalizeRelayUrl("http://172.16.0.1:8080"))
+        assertEquals("http://172.31.255.1:8080", SharedAppController.normalizeRelayUrl("http://172.31.255.1:8080"))
+        assertEquals("http://192.168.1.50:8080", SharedAppController.normalizeRelayUrl("http://192.168.1.50:8080"))
+
+        // Reject remote/public cleartext HTTP and malformed private-like hosts
         assertNull(SharedAppController.normalizeRelayUrl("http://relay.example.com"))
-        assertNull(SharedAppController.normalizeRelayUrl("http://192.168.1.50:8080"))
+        assertNull(SharedAppController.normalizeRelayUrl("http://8.8.8.8:8080"))
+        assertNull(SharedAppController.normalizeRelayUrl("http://172.15.0.1:8080"))
+        assertNull(SharedAppController.normalizeRelayUrl("http://172.32.0.1:8080"))
+        assertNull(SharedAppController.normalizeRelayUrl("http://192.169.1.50:8080"))
+        assertNull(SharedAppController.normalizeRelayUrl("http://192.168.1.256:8080"))
+        assertNull(SharedAppController.normalizeRelayUrl("http://192.168.1.50.evil.com:8080"))
         assertNull(SharedAppController.normalizeRelayUrl("http://localhost.evil.com"))
 
         // Reject unknown schemes

@@ -148,6 +148,8 @@ fun ChatContent(
     voiceInputHost: VoiceInputHost? = null,
     isVoiceInputAvailable: Boolean = false,
     requiresAuthForSend: Boolean = false,
+    expiredQuickTunnel: Boolean = false,
+    onRepair: (() -> Unit)? = null,
 ) {
     val agent = ui.agent
     val working = ui.isEffectivelyWorking()
@@ -428,7 +430,11 @@ fun ChatContent(
                     },
                 )
             }
-            ConnectionBanner(ui.conn)
+            ConnectionBanner(
+                state = ui.conn,
+                expiredQuickTunnel = expiredQuickTunnel,
+                onRepair = onRepair,
+            )
             SyncingBanner(
                 syncing = ui.conn == ConnState.Connected && ui.syncingHistory && ui.chat.items.isNotEmpty(),
             )
@@ -711,6 +717,8 @@ fun ChatScreen(
     onOpenPrompt: ((String) -> Unit)? = null,
     readOnly: Boolean = false,
     showBackButton: Boolean = true,
+    expiredQuickTunnel: Boolean = false,
+    onRepair: (() -> Unit)? = null,
     vm: ChatViewModel = hiltViewModel(),
     promptVm: PromptSheetViewModel = hiltViewModel(),
 ) {
@@ -973,6 +981,8 @@ fun ChatScreen(
         voiceInputHost = voiceInputHost,
         isVoiceInputAvailable = voiceInputHost.isAvailable,
         requiresAuthForSend = vm.needsAuth(),
+        expiredQuickTunnel = expiredQuickTunnel,
+        onRepair = onRepair,
     )
 
     if (ui.showDiffSheet) {

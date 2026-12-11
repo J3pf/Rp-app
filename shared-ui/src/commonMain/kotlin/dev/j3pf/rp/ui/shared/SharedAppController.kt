@@ -33,6 +33,7 @@ import dev.j3pf.rp.data.net.ApiResult
 import dev.j3pf.rp.data.net.ConnState
 import dev.j3pf.rp.data.net.DirectTunnelHint
 import dev.j3pf.rp.data.net.WsReply
+import dev.j3pf.rp.data.net.isRfc1918PrivateIpv4
 import dev.j3pf.rp.data.pairing.PairingQr
 import dev.j3pf.rp.data.pairing.PairingQrParser
 import dev.j3pf.rp.data.ports.BiometricAuthResult
@@ -3223,7 +3224,7 @@ class SharedAppController(
                 }
             }
             if (host.isBlank() || host.startsWith('.') || host.endsWith('.') || host.contains("..")) return null
-            if (scheme == "http" && host != "localhost" && host != "127.0.0.1") {
+            if (scheme == "http" && host != "localhost" && host != "127.0.0.1" && !isRfc1918PrivateIpv4(host)) {
                 return null
             }
             return "$scheme://$rest"

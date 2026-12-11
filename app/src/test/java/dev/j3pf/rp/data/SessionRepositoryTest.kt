@@ -47,4 +47,29 @@ class SessionRepositoryTest {
         assertNull(SessionRepository.normalizeUrl("https://relay.example.com."))
         assertNull(SessionRepository.normalizeUrl("ftp://relay.example.com"))
     }
+
+    @Test
+    fun `normalizeUrl allows RFC1918 cleartext only in debug and rejects all http in release`() {
+        // Debug builds allow RFC1918 LAN IPv4 cleartext for LAN Direct Mode
+        assertEquals("http://10.0.0.42:8080", SessionRepository.normalizeUrl("http://10.0.0.42:8080/", allowCleartextLocalhost = true))
+        assertEquals("http://172.16.5.9:8080", SessionRepository.normalizeUrl("http://172.16.5.9:8080", allowCleartextLocalhost = true))
+        assertEquals("http://172.31.255.1:8080", SessionRepository.normalizeUrl("http://172.31.255.1:8080", allowCleartextLocalhost = true))
+        assertEquals("http://192.168.1.50:8080", SessionRepository.normalizeUrl("http://192.168.1.50:8080", allowCleartextLocalhost = true))
+
+        // Debug builds still reject public IPs, boundary-adjacent non-RFC1918 IPs, and spoofed hostnames
+        assertNull(SessionRepository.normalizeUrl("http://8.8.8.8:8080", allowCleartextLocalhost = true))
+        assertNull(SessionRepository.normalizeUrl("http://172.15.255.255:8080", allowCleartextLocalhost = true))
+        assertNull(SessionRepository.normalizeUrl("http://172.32.0.1:8080", allowCleartextLocalhost = true))
+        assertNull(SessionRepository.normalizeUrl("http://192.169.1.50:8080", allowCleartextLocalhost = true))
+        assertNull(SessionRepository.normalizeUrl("http://192.168.1.50.evil.example:8080", allowCleartextLocalhost = true))
+        assertNull(SessionRepository.normalizeUrl("http://192.168.1.256:8080", allowCleartextLocalhost = true))
+
+        // Release builds (allowCleartextLocalhost = false) strictly reject ALL http:// URLs including RFC1918
+        assertNull(SessionRepository.normalizeUrl("http://10.0.0.42:8080", allowCleartextLocalhost = false))
+        assertNull(SessionRepository.normalizeUrl("http://172.16.5.9:8080", allowCleartextLocalhost = false))
+        assertNull(SessionRepository.normalizeUrl("http://192.168.1.50:8080", allowCleartextLocalhost = false))
+        assertNull(SessionRepository.normalizeUrl("http://localhost:8080", allowCleartextLocalhost = false))
+        assertNull(SessionRepository.normalizeUrl("http://127.0.0.1:8080", allowCleartextLocalhost = false))
+        assertEquals("https://192.168.1.50:8443", SessionRepository.normalizeUrl("https://192.168.1.50:8443", allowCleartextLocalhost = false))
+    }
 }

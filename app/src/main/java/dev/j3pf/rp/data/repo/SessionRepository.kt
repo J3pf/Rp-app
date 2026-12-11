@@ -13,6 +13,7 @@ import dev.j3pf.rp.data.crypto.loadOrCreateDeviceIdentity
 import dev.j3pf.rp.data.db.DedupDao
 import dev.j3pf.rp.data.net.RelayApi
 import dev.j3pf.rp.data.net.RelayConnection
+import dev.j3pf.rp.data.net.isRfc1918PrivateIpv4
 import dev.j3pf.rp.data.secure.SecretStore
 import dev.j3pf.rp.data.pairing.PairingQr
 import dev.j3pf.rp.data.pairing.PairingQrParser
@@ -81,10 +82,12 @@ class SessionRepository
 
                         override fun onSessionPaired() {
                             E2eContentHub.reset()
-                            E2eContentHub.install(secrets) { secrets.current()?.fingerprint }
+                            secrets.clearMachinePubkeys()
+                            E2eContentHub.install(secrets, machineKeyCache = secrets) { secrets.current()?.fingerprint }
                         }
 
                         override fun onSessionCleared() {
+                            secrets.clearMachinePubkeys()
                             E2eContentHub.reset()
                         }
 
@@ -135,7 +138,7 @@ class SessionRepository
         }
 
         companion object {
-            /** Acepta `rp://pair?u=…&c=…`, URL con/sin esquema; fuerza https salvo emulador de depuración. */
+            /** Accepts `rp://pair?u=…&c=…` or URL with/without scheme; enforces HTTPS except loopback/RFC1918 LAN in debug. */
             fun normalizeUrl(
                 raw: String,
                 allowCleartextLocalhost: Boolean = BuildConfig.DEBUG,
@@ -154,7 +157,7 @@ class SessionRepository
                         "https" -> true
                         "http" ->
                             allowCleartextLocalhost &&
-                                (host == "localhost" || host == "10.0.2.2" || host == "127.0.0.1")
+                                (host == "localhost" || host == "10.0.2.2" || host == "127.0.0.1" || isRfc1918PrivateIpv4(host))
                         else -> false
                     }
                 return if (ok) parsed.toString().trimEnd('/') else null
