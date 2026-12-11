@@ -7,7 +7,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -151,77 +150,6 @@ data class ChatTopBarActions(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatTopBar(
-    agent: AgentSummary?,
-    sessionName: String?,
-    model: String?,
-    thinkingLevel: String?,
-    working: Boolean,
-    diffFileCount: Int,
-    chatFontScale: Float,
-    chatMessageSpacing: String,
-    muted: Boolean,
-    readOnly: Boolean,
-    onBack: () -> Unit,
-    @Suppress("UNUSED_PARAMETER") onAbort: () -> Unit = {},
-    onOpenDiff: () -> Unit,
-    onFontScaleChange: (Float) -> Unit,
-    onMessageSpacingChange: (String) -> Unit,
-    onInfo: () -> Unit,
-    onToggleMute: () -> Unit,
-    onQuit: () -> Unit,
-    onForget: () -> Unit,
-    searchQuery: String = "",
-    onSearchQueryChange: (String) -> Unit = {},
-    hideToolCalls: Boolean = false,
-    onToggleHideToolCalls: () -> Unit = {},
-    onSendTerminalCommand: ((String) -> Unit)? = null,
-    otherActiveAgents: List<AgentSummary> = emptyList(),
-    onSwitchAgent: (String) -> Unit = {},
-    showQuickShortcuts: Boolean = false,
-    onToggleQuickShortcuts: (() -> Unit)? = null,
-    onOpenMultitaskSwitcher: (() -> Unit)? = null,
-) {
-    ChatTopBar(
-        state =
-            ChatTopBarState(
-                agent = agent,
-                sessionName = sessionName,
-                model = model,
-                thinkingLevel = thinkingLevel,
-                working = working,
-                diffFileCount = diffFileCount,
-                chatFontScale = chatFontScale,
-                chatMessageSpacing = chatMessageSpacing,
-                muted = muted,
-                readOnly = readOnly,
-                searchQuery = searchQuery,
-                hideToolCalls = hideToolCalls,
-                otherActiveAgents = otherActiveAgents,
-                showQuickShortcuts = showQuickShortcuts,
-            ),
-        actions =
-            ChatTopBarActions(
-                onBack = onBack,
-                onOpenDiff = onOpenDiff,
-                onFontScaleChange = onFontScaleChange,
-                onMessageSpacingChange = onMessageSpacingChange,
-                onInfo = onInfo,
-                onToggleMute = onToggleMute,
-                onQuit = onQuit,
-                onForget = onForget,
-                onSearchQueryChange = onSearchQueryChange,
-                onToggleHideToolCalls = onToggleHideToolCalls,
-                onSendTerminalCommand = onSendTerminalCommand,
-                onSwitchAgent = onSwitchAgent,
-                onToggleQuickShortcuts = onToggleQuickShortcuts,
-                onOpenMultitaskSwitcher = onOpenMultitaskSwitcher,
-            ),
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ChatTopBar(
     state: ChatTopBarState,
     actions: ChatTopBarActions,
 ) {
@@ -337,7 +265,11 @@ fun ChatTopBar(
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             StatusChip(effectiveAgent)
                             if (!readOnly && onOpenGentleControl != null && supportsGentleControl(agent)) {
-                                val modeRaw = agent.gentleMode?.trim()?.lowercase()?.takeIf { it.isNotBlank() && it != "unknown" }
+                                val modeRaw =
+                                    agent.gentleMode
+                                        ?.trim()
+                                        ?.lowercase()
+                                        ?.takeIf { it.isNotBlank() && it != "unknown" }
                                 val isElevated = modeRaw == "yolo" || modeRaw == "super-yolo"
                                 val badgeLabel = modeRaw?.uppercase() ?: "GENTLE"
                                 Surface(
@@ -393,7 +325,10 @@ fun ChatTopBar(
                                     )
                                 }
                             }
-                            if (!isRedacted && dev.j3pf.rp.protocol.isManagedWorktreePath(agent.cwd)) {
+                            if (!isRedacted &&
+                                dev.j3pf.rp.protocol
+                                    .isManagedWorktreePath(agent.cwd)
+                            ) {
                                 Surface(
                                     shape = RoundedCornerShape(4.dp),
                                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),

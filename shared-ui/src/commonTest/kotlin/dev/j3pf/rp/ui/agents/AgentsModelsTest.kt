@@ -5,9 +5,9 @@ import dev.j3pf.rp.protocol.HerdrInfo
 import dev.j3pf.rp.protocol.MachineSummary
 import dev.j3pf.rp.protocol.ModelInfo
 import dev.j3pf.rp.protocol.Prompt
-import dev.j3pf.rp.ui.chat.SlashCommandCatalogs
 import dev.j3pf.rp.protocol.formatCompactTokens
 import dev.j3pf.rp.protocol.parseHerdrTabMeta
+import dev.j3pf.rp.ui.chat.SlashCommandCatalogs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

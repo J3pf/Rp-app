@@ -76,7 +76,7 @@ class SessionPolicy(
             runCatching { revokeDevice(previous.deviceId) }
             platform.clearLocalSession()
         }
-        platform.saveSession(
+        val nextSession =
             Session(
                 relayId = platform.newRelayId(),
                 relayUrl = url,
@@ -86,9 +86,9 @@ class SessionPolicy(
                 pushKey = paired.pushKey,
                 endpointKind = endpointKind,
                 fingerprint = pinned,
-            ),
-        )
+            )
         platform.onSessionPaired()
+        platform.saveSession(nextSession)
         val direct = platform.directPush()
         updatePush(fcm, direct)
         if (direct) platform.startDirectPush()

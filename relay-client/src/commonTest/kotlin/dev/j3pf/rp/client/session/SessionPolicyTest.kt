@@ -522,6 +522,7 @@ class SessionPolicyTest {
             var pairedHookCount = 0
             var clearedHookCount = 0
             var storedSession: Session? = null
+            val order = mutableListOf<String>()
             val platform =
                 object : SessionPlatform {
                     override fun currentSession(): Session? = storedSession
@@ -529,6 +530,7 @@ class SessionPolicyTest {
                     override fun newRelayId(): String = "r-new"
 
                     override fun saveSession(session: Session) {
+                        order += "saveSession"
                         storedSession = session
                     }
 
@@ -545,6 +547,7 @@ class SessionPolicyTest {
                     override fun devicePubkey(): String = "SPKI-DEVICE-PUBKEY"
 
                     override fun onSessionPaired() {
+                        order += "onSessionPaired"
                         pairedHookCount++
                     }
 
@@ -588,6 +591,7 @@ class SessionPolicyTest {
             assertEquals(PairResult.Success, policy.pair("https://direct.example", "ABCDEF", Session.ENDPOINT_DIRECT, "qLNV4haRjb3tLsm-JOmlOP"))
             assertEquals(listOf<String?>("SPKI-DEVICE-PUBKEY", "SPKI-DEVICE-PUBKEY"), capturedPubkeys)
             assertEquals(1, pairedHookCount)
+            assertEquals(listOf("onSessionPaired", "saveSession"), order, "C-03: onSessionPaired must run BEFORE saveSession emits")
             assertEquals(0, clearedHookCount)
 
             // Logout fires onSessionCleared after clearing credentials.

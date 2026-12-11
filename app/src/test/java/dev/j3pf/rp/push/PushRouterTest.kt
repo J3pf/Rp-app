@@ -5,20 +5,31 @@ import android.app.Application
 import android.app.NotificationManager
 import androidx.test.core.app.ApplicationProvider
 import dev.j3pf.rp.FakeSecretStore
-import dev.j3pf.rp.platform.AndroidPushEnvelopeCrypto
+import dev.j3pf.rp.data.crypto.E2eContentHub
+import dev.j3pf.rp.data.crypto.EndpointIdentity
+import dev.j3pf.rp.data.crypto.PlatformEcdh
+import dev.j3pf.rp.data.crypto.P256
+import dev.j3pf.rp.data.crypto.SealedContent
+import dev.j3pf.rp.data.crypto.loadOrCreateDeviceIdentity
 import dev.j3pf.rp.data.db.RpDatabase
+import dev.j3pf.rp.data.net.RelayApi
 import dev.j3pf.rp.data.repo.SettingsRepository
+import dev.j3pf.rp.data.secure.Session
 import dev.j3pf.rp.inMemoryDb
+import dev.j3pf.rp.platform.AndroidPushEnvelopeCrypto
 import dev.j3pf.rp.protocol.Danger
 import dev.j3pf.rp.protocol.PromptCategory
 import dev.j3pf.rp.protocol.PromptKind
 import dev.j3pf.rp.protocol.PushKind
 import dev.j3pf.rp.protocol.PushPromptBody
 import dev.j3pf.rp.protocol.RpJson
+import dev.j3pf.rp.testClient
 import dev.j3pf.rp.testSession
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import okhttp3.mockwebserver.MockResponse
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -71,6 +82,7 @@ class PushRouterTest {
 
     @After
     fun tearDown() {
+        E2eContentHub.reset()
         if (::db.isInitialized) db.close()
         if (::server.isInitialized) runCatching { server.shutdown() }
     }
@@ -257,6 +269,112 @@ class PushRouterTest {
                 it.extras.getString(android.app.Notification.EXTRA_TEXT) == "Test OK"
             }
             assertNotNull(posted, "PushKind.TEST must post a notification")
+        }
+    }
+
+    @Test
+    fun `handleDirect unseals enc1 push via MachineKeyCache and falls back to v1 machines on cold start`() {
+        runBlocking {
+            val machinePair = PlatformEcdh.generate()!!
+            val machinePubkey = P256.publicPointToSpkiBase64Url(machinePair.publicPoint)!!
+            val machineKeyId = EndpointIdentity.keyIdOfPubkey(machinePubkey)!!
+
+            secrets.save(
+                testSession(server.url("/").toString()).copy(
+                    endpointKind = Session.ENDPOINT_DIRECT,
+                    fingerprint = machineKeyId,
+                ),
+            )
+            E2eContentHub.install(secrets, machineKeyCache = secrets) { secrets.current()?.fingerprint }
+            val deviceIdentity = loadOrCreateDeviceIdentity(secrets)!!
+            val shared = PlatformEcdh.sharedSecret(machinePair.privateBlob, deviceIdentity.publicPoint)!!
+            val contentKey = SealedContent.deriveContentKey(deviceIdentity.keyId, machineKeyId, shared)
+
+            fun sealPush(body: PushPromptBody): JsonObject {
+                val plain = RpJson.encodeToString(PushPromptBody.serializer(), body)
+                val sealed = SealedContent.seal(contentKey, machineKeyId, plain, "push")
+                return buildJsonObject {
+                    put("s", JsonPrimitive("1"))
+                    put("k", JsonPrimitive(sealed.keyId))
+                    put("n", JsonPrimitive(sealed.nonce))
+                    put("c", JsonPrimitive(sealed.ciphertext))
+                }
+            }
+
+            // 1. Cold start without cached machine key: handleDirect uses /v1/machines fallback (C-06).
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"machines":[{"machineId":"M1","name":"PC","pubkey":"$machinePubkey"}]}"""),
+            )
+            val api = RelayApi(testClient(), secrets)
+            val routerWithApi =
+                PushRouter(factory, NotificationDeduper(db.dedup()), AndroidPushEnvelopeCrypto(), secrets, settings, db.prompts(), api)
+
+            val enc1 = sealPush(promptBody().copy(promptId = "01ENC-FALLBACK", title = "Sealed via fallback"))
+            assertTrue(routerWithApi.handleDirect(PushKind.PROMPT, JsonObject(emptyMap()), pushId = "p-fb", enc = enc1))
+            val n1 = shadowOf(nm).getNotification(NotificationFactory.PROMPT_TAG, NotificationFactory.notificationId("01ENC-FALLBACK"))
+            assertNotNull(n1)
+            assertEquals("Sealed via fallback", n1.extras.getString(android.app.Notification.EXTRA_TEXT))
+            assertEquals(1, server.requestCount)
+
+            // 2. Simulate process restart: reset RAM hub and reinstall from persisted MachineKeyCache (no HTTP call).
+            E2eContentHub.reset()
+            E2eContentHub.install(secrets, machineKeyCache = secrets) { secrets.current()?.fingerprint }
+            val enc2 = sealPush(promptBody().copy(promptId = "01ENC-CACHE", title = "Sealed via cache"))
+            assertTrue(routerWithApi.handleDirect(PushKind.PROMPT, JsonObject(emptyMap()), pushId = "p-cache", enc = enc2))
+            val n2 = shadowOf(nm).getNotification(NotificationFactory.PROMPT_TAG, NotificationFactory.notificationId("01ENC-CACHE"))
+            assertNotNull(n2)
+            assertEquals("Sealed via cache", n2.extras.getString(android.app.Notification.EXTRA_TEXT))
+            assertEquals(1, server.requestCount, "Cached machine key must avoid a second /v1/machines call")
+        }
+    }
+
+    @Test
+    fun `direct pinned session refuses unsealed plaintext prompt push and increments unsealFailures while allowing redacted and settled`() {
+        runBlocking {
+            secrets.save(
+                testSession(server.url("/").toString()).copy(
+                    endpointKind = Session.ENDPOINT_DIRECT,
+                    fingerprint = "qLNV4haRjb3tLsm-JOmlOP",
+                ),
+            )
+            E2eContentHub.install(secrets, machineKeyCache = secrets) { secrets.current()?.fingerprint }
+            assertEquals(0, E2eContentHub.unsealFailuresFlow.value)
+
+            // Unsealed plaintext PROMPT downgrade -> refused (false) & unsealFailures incremented (C-01).
+            val plaintextPrompt = promptJson()
+            assertFalse(router.handleDirect(PushKind.PROMPT, plaintextPrompt, pushId = "p-downgrade"))
+            assertEquals(null, posted())
+            assertEquals(1, E2eContentHub.unsealFailuresFlow.value)
+
+            // Relay-redacted PROMPT (redacted=true) -> allowed.
+            val redactedPrompt =
+                RpJson.encodeToJsonElement(
+                    PushPromptBody.serializer(),
+                    promptBody().copy(promptId = "01REDACTED", title = "PC · api", redacted = true),
+                ) as JsonObject
+            assertTrue(router.handleDirect(PushKind.PROMPT, redactedPrompt, pushId = "p-redacted"))
+            assertEquals(1, E2eContentHub.unsealFailuresFlow.value)
+
+            // Relay-originated SETTLED push -> still allowed.
+            val settled =
+                RpJson.encodeToJsonElement(
+                    dev.j3pf.rp.protocol.PushSettledBody.serializer(),
+                    dev.j3pf.rp.protocol.PushSettledBody(agentId = agentId, agentLabel = "api", preview = "Listo", machineId = "M1", machineName = "PC"),
+                ) as JsonObject
+            assertTrue(router.handleDirect(PushKind.SETTLED, settled, pushId = "p-settled"))
+
+            // Undecryptable sealed enc1 push -> returns false & increments unsealFailures (C-06).
+            val badEnc =
+                buildJsonObject {
+                    put("s", JsonPrimitive("1"))
+                    put("k", JsonPrimitive("unknown-key-id-0000000"))
+                    put("n", JsonPrimitive("AAAAAAAAAAAAAAAA"))
+                    put("c", JsonPrimitive("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"))
+                }
+            assertFalse(router.handleDirect(PushKind.PROMPT, JsonObject(emptyMap()), pushId = "p-bad", enc = badEnc))
+            assertEquals(2, E2eContentHub.unsealFailuresFlow.value)
         }
     }
 }

@@ -51,7 +51,7 @@ class ReconnectingSocket(
                 onSocketText = onSocketText,
                 onSocketClosed = onSocketClosed,
                 onStart = { networkMonitor.register(networkObserver) },
-                onStop = networkMonitor::unregister,
+                onStop = { networkMonitor.unregister(networkObserver) },
                 lock = lock,
             )
     }

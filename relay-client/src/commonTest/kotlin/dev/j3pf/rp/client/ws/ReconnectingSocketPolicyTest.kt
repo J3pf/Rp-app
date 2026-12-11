@@ -295,4 +295,37 @@ class ReconnectingSocketPolicyTest {
             policy.stop()
             assertEquals(0, policy.consecutiveFailures.value)
         }
+
+    @Test
+    fun stopOnNeverStartedPolicyDoesNotInvokeOnStop() =
+        runTest {
+            val driver = FakeSocketDriver()
+            var startCalls = 0
+            var stopCalls = 0
+            val policy =
+                ReconnectingSocketPolicy(
+                    scope = backgroundScope,
+                    driver = driver,
+                    requestProvider = { "request" },
+                    onSocketOpen = {},
+                    onSocketText = {},
+                    onStart = { startCalls++ },
+                    onStop = { stopCalls++ },
+                )
+
+            // C-08: stopping an idle policy must never invoke onStop() (which would unregister a shared NetworkMonitor).
+            policy.stop()
+            policy.stop()
+            assertEquals(0, startCalls)
+            assertEquals(0, stopCalls)
+
+            policy.start()
+            runCurrent()
+            assertEquals(1, startCalls)
+            assertEquals(0, stopCalls)
+
+            policy.stop()
+            policy.stop()
+            assertEquals(1, stopCalls)
+        }
 }

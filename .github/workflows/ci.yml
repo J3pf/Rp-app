@@ -52,8 +52,8 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
-      - name: Matriz KMP, tests unitarios y lint
-        run: ./gradlew :protocol:test :data-core:jvmTest :relay-client:compileCommonMainKotlinMetadata :relay-client:jvmTest :shared-ui:jvmTest :app:testDirectDebugUnitTest :app:lintDirectDebug --no-daemon
+      - name: Matriz KMP, tests unitarios, ktlint y lint
+        run: ./gradlew :protocol:test :data-core:jvmTest :relay-client:compileCommonMainKotlinMetadata :relay-client:jvmTest :shared-ui:jvmTest :shared-ui:ktlintCheck :app:testDirectDebugUnitTest :app:compileFcmDebugKotlin :app:lintDirectDebug --no-daemon
       - name: APK de depuración
         run: ./gradlew :app:assembleDirectDebug --no-daemon
       - uses: actions/upload-artifact@v4

@@ -26,7 +26,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import dev.j3pf.rp.ui.components.RpModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -50,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.HostTermInputResult
 import dev.j3pf.rp.protocol.HostTermSnapshotResult
+import dev.j3pf.rp.ui.components.RpModalBottomSheet
 import dev.j3pf.rp.ui.util.currentTimeMillis
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -67,7 +67,11 @@ data class LiveTerminalTarget(
  */
 fun resolveLiveTerminalTarget(agent: AgentSummary?): LiveTerminalTarget? {
     if (agent == null || !agent.online || agent.redacted) return null
-    val paneId = agent.herdr?.paneId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val paneId =
+        agent.herdr
+            ?.paneId
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() } ?: return null
     val backend =
         when {
             agent.agentId.startsWith("${agent.machineId}:herdr:") -> "herdr"
@@ -138,6 +142,7 @@ fun LiveTerminalSheet(
     onInput: suspend (text: String?, keys: List<String>?) -> Result<HostTermInputResult>,
     onDismiss: () -> Unit,
     onClearUnlock: () -> Unit = {},
+    connected: Boolean = true,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
@@ -155,8 +160,9 @@ fun LiveTerminalSheet(
         onDispose { onClearUnlock() }
     }
 
-    suspend fun fetchSnapshot(forceFull: Boolean = false) {
+    suspend fun fetchSnapshot(forceFull: Boolean = false): Boolean {
         val result = onSnapshot(if (forceFull) null else lastEtag)
+        var succeeded = false
         result
             .onSuccess { res ->
                 if (res.ok) {
@@ -165,6 +171,7 @@ fun LiveTerminalSheet(
                         content = res.content
                     }
                     snapshotError = null
+                    succeeded = true
                 } else {
                     snapshotError = res.error ?: "No se pudo capturar la terminal"
                 }
@@ -172,14 +179,27 @@ fun LiveTerminalSheet(
                 snapshotError = err.message ?: "Error al capturar la terminal"
             }
         loading = false
+        return succeeded
     }
 
-    LaunchedEffect(paneId, refreshTrigger) {
+    LaunchedEffect(paneId, refreshTrigger, connected) {
+        if (!connected) {
+            loading = false
+            return@LaunchedEffect
+        }
         var first = true
+        var consecutiveFailures = 0
         while (isActive) {
-            fetchSnapshot(forceFull = first && refreshTrigger > 0)
+            val ok = fetchSnapshot(forceFull = first && refreshTrigger > 0)
             first = false
-            delay(1_000L)
+            if (ok) {
+                consecutiveFailures = 0
+                delay(1_000L)
+            } else {
+                consecutiveFailures++
+                val backoffMs = (1_000L shl (consecutiveFailures - 1).coerceAtMost(4)).coerceAtMost(15_000L)
+                delay(backoffMs)
+            }
         }
     }
 

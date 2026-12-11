@@ -97,13 +97,24 @@ fun loadOrCreateDeviceIdentity(
     store: DeviceKeyStore,
     tag: String = DEVICE_KEY_TAG,
 ): DeviceIdentity? {
-    store.readDeviceKey(tag)?.let { stored -> identityFrom(DeviceKeyRecord.decode(stored))?.let { return it } }
+    val existing =
+        try {
+            store.readDeviceKey(tag)
+        } catch (_: Throwable) {
+            // Abort without rotating/overwriting the persisted keypair on transient Keystore/Keychain errors.
+            return null
+        }
+    existing?.let { stored -> identityFrom(DeviceKeyRecord.decode(stored))?.let { return it } }
 
     val generated = PlatformEcdh.generate() ?: return null
     val record = DeviceKeyRecord(generated.privateBlob, generated.publicPoint)
     val identity = identityFrom(record) ?: return null
-    store.writeDeviceKey(tag, record.encode())
-    return identity
+    return try {
+        store.writeDeviceKey(tag, record.encode())
+        identity
+    } catch (_: Throwable) {
+        null
+    }
 }
 
 /** Identidad a partir de un par ya decodificado, o `null` si el punto no es P-256 válido. */

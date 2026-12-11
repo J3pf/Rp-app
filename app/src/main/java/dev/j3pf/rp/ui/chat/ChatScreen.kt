@@ -612,6 +612,7 @@ fun ChatContent(
                 showLiveTerminal = false
             },
             onClearUnlock = onClearTermUnlock,
+            connected = ui.conn == ConnState.Connected,
         )
     }
 

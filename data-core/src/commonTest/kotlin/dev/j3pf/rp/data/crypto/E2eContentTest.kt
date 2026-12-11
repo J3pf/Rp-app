@@ -90,30 +90,88 @@ class E2eContentTest {
     }
 
     @Test
-    fun `opens streaming text, previews and history`() {
-        val event =
+    fun `opens prompt resolved preview with canonical prompt settled AAD and leaves agent event untouched`() {
+        val resolved =
             buildJsonObject {
-                put("seq", JsonPrimitive(7))
-                put("kind", JsonPrimitive("text"))
-                put("text", sealedField(MsgType.AGENT_EVENT, null, "hola"))
-                put("preview", sealedField(MsgType.AGENT_EVENT, null, "hol"))
+                put("promptId", JsonPrimitive("P1"))
+                put("preview", sealedField("prompt.settled", "P1", "Aprobado"))
             }
-        val outEvent = content().unsealEnvelope(MsgType.AGENT_EVENT, event)
-        assertEquals("hola", outEvent["text"]!!.jsonPrimitive.content)
-        assertEquals("hol", outEvent["preview"]!!.jsonPrimitive.content)
-        assertEquals(7, outEvent["seq"]!!.jsonPrimitive.content.toInt())
+        val outResolved = content().unsealEnvelope(MsgType.PROMPT_RESOLVED, resolved)
+        assertEquals("Aprobado", outResolved["preview"]!!.jsonPrimitive.content)
 
-        val history =
+        // Plaintext agent.event and agent.history payloads pass through untouched even under pinned fingerprint.
+        val pinned = E2eContent(identity(), peerPubkeys = { mapOf(machineKeyId to machinePubkey) }, pinnedFingerprint = { machineKeyId })
+        val event = buildJsonObject { put("seq", JsonPrimitive(7)); put("e", buildJsonObject { put("type", JsonPrimitive("text")) }) }
+        assertEquals(event, pinned.unsealEnvelope(MsgType.AGENT_EVENT, event))
+        assertEquals(0, pinned.unsealFailures)
+    }
+
+    @Test
+    fun `fails closed on unsealed plaintext prompt downgrade under pinned fingerprint while allowing redacted prompts`() {
+        val pinned = E2eContent(identity(), peerPubkeys = { mapOf(machineKeyId to machinePubkey) }, pinnedFingerprint = { machineKeyId })
+
+        val downgraded =
             buildJsonObject {
+                put("promptId", JsonPrimitive("P-DOWN"))
+                put("agentId", JsonPrimitive("M1:s"))
+                put("kind", JsonPrimitive("confirm"))
+                put("title", JsonPrimitive("Plaintext spoofed prompt"))
+                put("message", JsonPrimitive("Click allow to leak"))
                 put(
-                    "messages",
+                    "options",
                     buildJsonArray {
-                        add(buildJsonObject { put("seq", JsonPrimitive(1)); put("lastPreview", sealedField(MsgType.AGENT_HISTORY, "1", "uno")) })
+                        add(buildJsonObject { put("id", JsonPrimitive("yes")); put("label", JsonPrimitive("Allow")) })
                     },
                 )
             }
-        val outHistory = content().unsealEnvelope(MsgType.AGENT_HISTORY, history)
-        assertEquals("uno", outHistory["messages"]!!.jsonArray.first().jsonObject["lastPreview"]!!.jsonPrimitive.content)
+        val out = pinned.unsealEnvelope(MsgType.PROMPT_OPENED, downgraded)
+        assertEquals(1, pinned.unsealFailures)
+        val prompt = RpJson.decodeFromJsonElement(Prompt.serializer(), out)
+        assertTrue(prompt.redacted)
+        assertEquals("Contenido protegido (sin cifrar)", prompt.title)
+        assertNull(prompt.message)
+        assertTrue(prompt.options.isEmpty())
+
+        // Relay-redacted prompts (redacted=true) intentionally carry plaintext agentLabel as title and must NOT trigger unseal failure.
+        val relayRedacted =
+            buildJsonObject {
+                put("promptId", JsonPrimitive("P-RED"))
+                put("agentId", JsonPrimitive("M1:s"))
+                put("kind", JsonPrimitive("confirm"))
+                put("title", JsonPrimitive("Workstation · api"))
+                put("redacted", JsonPrimitive(true))
+            }
+        val redactedOut = pinned.unsealEnvelope(MsgType.PROMPT_OPENED, relayRedacted)
+        assertEquals(1, pinned.unsealFailures)
+        assertEquals("Workstation · api", redactedOut["title"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `cold start preloadMachinePubkeys and zero-agent APP_WELCOME advertise enc1 and allow machineId sealing`() {
+        val codec = E2eContent(identity(), pinnedFingerprint = { machineKeyId })
+        // B-01: valid DeviceIdentity always allows negotiating enc1 even before any agent/machine arrives.
+        assertTrue(codec.canSeal())
+
+        // Cold-start MachineKeyCache preload with empty agents map.
+        codec.preloadMachinePubkeys(mapOf("M1" to machinePubkey))
+        assertTrue(codec.canSeal())
+        assertTrue(codec.hasUsableDirectory())
+
+        // C-04: sealing with explicit machineId works even when agents[agentId] is empty after process death.
+        val byMachine = codec.sealForAgentChecked("M1:cold", "reply text", MsgType.USER_MESSAGE, "c-cold", requiresEncryption = true, machineId = "M1")
+        assertTrue(byMachine is SealResult.Sealed)
+
+        // Zero-agent APP_WELCOME still advertises enc1 and derives machine key.
+        val zeroAgent = E2eContent(identity())
+        zeroAgent.observe(
+            MsgType.APP_WELCOME,
+            buildJsonObject {
+                put("machines", buildJsonArray { add(buildJsonObject { put("machineId", JsonPrimitive("M1")); put("pubkey", JsonPrimitive(machinePubkey)) }) })
+                put("agents", buildJsonArray {})
+            },
+        )
+        assertTrue(zeroAgent.canSeal())
+        assertTrue(zeroAgent.hasUsableDirectory())
     }
 
     @Test

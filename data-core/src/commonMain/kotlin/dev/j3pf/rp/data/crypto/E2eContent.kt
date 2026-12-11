@@ -115,10 +115,20 @@ class E2eContent(
             key
         }
 
-    /** True once a known agent resolves to a machine key that can derive a usable content key. */
-    fun canSeal(): Boolean =
+    /** Records an external unseal failure (for example, a sealed push or plaintext downgrade rejected by PushRouter). */
+    fun recordUnsealFailure(): Int =
         lock.withLock {
-            agents.values.any { machineId -> machineKeys[machineId]?.let { contentKey(it) != null } == true }
+            _unsealFailures++
+            _unsealFailures
+        }
+
+    /** True whenever this codec holds a valid device E2E identity able to negotiate `enc1`. */
+    fun canSeal(): Boolean = identity.keyId.isNotBlank() && identity.pubkeyBase64Url.isNotBlank()
+
+    /** True once at least one learned machine public key can derive a usable content key. */
+    fun hasUsableDirectory(): Boolean =
+        lock.withLock {
+            keys.keys.any { contentKey(it) != null }
         }
 
     /** Invalida las claves derivadas (al cambiar el directorio de máquinas). */
@@ -314,6 +324,12 @@ class E2eContent(
                 // (PROTOCOLO-V2 §3, Rp-plugin sealing.ts); the relay forwards them unchanged inside
                 // "prompt.opened" envelopes, so AAD must bind to "prompt.open".
                 val promptId = (body["promptId"] as? JsonPrimitive)?.contentOrNull ?: id
+                val isRedacted = (body["redacted"] as? JsonPrimitive)?.contentOrNull == "true"
+                val requireSealed = !pinnedFingerprint()?.trim().isNullOrEmpty()
+                if (requireSealed && !isRedacted && hasUnsealedPromptPlaintext(body)) {
+                    recordUnsealFailure()
+                    return redactDowngradedPrompt(body)
+                }
                 val aadType = PROMPT_OPEN_AAD_TYPE
                 buildJsonObject {
                     body.forEach { (k, v) -> if (k !in PROMPT_OPEN_FIELDS) put(k, v) }
@@ -326,18 +342,8 @@ class E2eContent(
 
             MsgType.PROMPT_RESOLVED -> {
                 val promptId = (body["promptId"] as? JsonPrimitive)?.contentOrNull ?: id
-                withField(body, "preview", openField(str("preview"), type, promptId))
+                withField(body, "preview", openField(str("preview"), PROMPT_SETTLED_AAD_TYPE, promptId))
             }
-
-            MsgType.AGENT_EVENT ->
-                buildJsonObject {
-                    body.forEach { (k, v) -> if (k !in AGENT_EVENT_FIELDS) put(k, v) }
-                    AGENT_EVENT_FIELDS.forEach { name -> body[name]?.let { put(name, openField(it, type)!!) } }
-                }
-
-            // `agent.history` y `agent.history.page` son los tipos que sí llegan a la app; `agent.snapshot`
-            // sólo existe en la dirección máquina→relay, así que no tenía nada que abrir aquí.
-            MsgType.AGENT_HISTORY, MsgType.AGENT_HISTORY_PAGE -> withMessages(body, type)
 
             else -> body
         }
@@ -355,12 +361,15 @@ class E2eContent(
         type: String,
         id: String? = null,
         requiresEncryption: Boolean = false,
+        machineId: String? = null,
     ): SealResult =
         lock.withLock {
             val pinned = pinnedFingerprint()?.trim()?.takeIf { it.isNotEmpty() }
-            val machineId = agents[agentId]
-            val keyId = machineId?.let { machineKeys[it] }
-            val peerAdvertisedEnc1 = machineId != null && (machineId in enc1Machines || keyId != null)
+            val resolvedMachineId = agents[agentId] ?: machineId?.trim()?.takeIf { it.isNotEmpty() }
+            val keyId =
+                resolvedMachineId?.let { machineKeys[it] }
+                    ?: if (resolvedMachineId == null && pinned != null && pinned in keys) pinned else null
+            val peerAdvertisedEnc1 = resolvedMachineId != null && (resolvedMachineId in enc1Machines || keyId != null)
 
             if (keyId != null) {
                 if (pinned != null && pinned != keyId) {
@@ -382,10 +391,10 @@ class E2eContent(
         }
 
     /**
-     * Legacy convenience wrapper preserved for existing unit tests. Production senders must use
+     * Legacy convenience wrapper preserved for unit tests inside `:data-core`. Production senders must use
      * [sealForAgentChecked] so pinned or `enc1` peers fail closed instead of downgrading to clear text.
      */
-    fun sealForAgent(
+    internal fun sealForAgent(
         agentId: String,
         plain: String,
         type: String,
@@ -415,28 +424,45 @@ class E2eContent(
         }
     }
 
-    private fun withMessages(
-        body: JsonObject,
-        type: String,
-    ): JsonObject {
-        val messages = body["messages"] as? kotlinx.serialization.json.JsonArray ?: return body
-        val opened =
-            buildJsonArray {
-                messages.forEach { item ->
-                    val obj = item as? JsonObject
-                    if (obj == null) {
-                        add(item)
-                        return@forEach
-                    }
-                    val seq = (obj["seq"] as? JsonPrimitive)?.contentOrNull
-                    val preview = openField(obj["lastPreview"], type, seq)
-                    add(withField(obj, "lastPreview", preview))
-                }
-            }
-        return buildJsonObject {
-            body.forEach { (k, v) -> put(k, if (k == "messages") opened else v) }
+    private fun isNonEmptyPlaintext(value: JsonElement?): Boolean {
+        val prim = value as? JsonPrimitive ?: return false
+        return prim.isString && prim.content.isNotEmpty()
+    }
+
+    private fun hasUnsealedLabels(value: JsonElement?): Boolean {
+        val items = value as? JsonArray ?: return false
+        return items.any { item ->
+            val obj = item as? JsonObject ?: return@any false
+            isNonEmptyPlaintext(obj["label"])
         }
     }
+
+    private fun hasUnsealedQuestions(value: JsonElement?): Boolean {
+        val items = value as? JsonArray ?: return false
+        return items.any { item ->
+            val obj = item as? JsonObject ?: return@any false
+            isNonEmptyPlaintext(obj["question"]) ||
+                isNonEmptyPlaintext(obj["header"]) ||
+                hasUnsealedLabels(obj["options"])
+        }
+    }
+
+    private fun hasUnsealedPromptPlaintext(body: JsonObject): Boolean =
+        isNonEmptyPlaintext(body["title"]) ||
+            isNonEmptyPlaintext(body["message"]) ||
+            hasUnsealedLabels(body["options"]) ||
+            hasUnsealedQuestions(body["questions"])
+
+    private fun redactDowngradedPrompt(body: JsonObject): JsonObject =
+        buildJsonObject {
+            body.forEach { (k, v) ->
+                if (k !in REDACTED_STRIP_FIELDS) put(k, v)
+            }
+            put("title", JsonPrimitive(REDACTED_PROMPT_TITLE))
+            put("options", buildJsonArray {})
+            put("allowFreeText", JsonPrimitive(false))
+            put("redacted", JsonPrimitive(true))
+        }
 
     private fun openLabels(
         value: JsonElement,
@@ -514,7 +540,9 @@ class E2eContent(
 
     private companion object {
         const val PROMPT_OPEN_AAD_TYPE = "prompt.open"
+        const val PROMPT_SETTLED_AAD_TYPE = "prompt.settled"
+        const val REDACTED_PROMPT_TITLE = "Contenido protegido (sin cifrar)"
         val PROMPT_OPEN_FIELDS = setOf("title", "message", "options", "questions")
-        val AGENT_EVENT_FIELDS = setOf("text", "preview", "detail")
+        val REDACTED_STRIP_FIELDS = setOf("title", "message", "options", "questions", "placeholder", "tool", "allowFreeText", "redacted")
     }
 }

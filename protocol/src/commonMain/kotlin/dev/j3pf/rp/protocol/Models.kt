@@ -345,6 +345,7 @@ data class Prompt(
     @JsonNames("createdAt")
     @Serializable(with = LenientLongSerializer::class)
     val openedAt: Long? = null,
+    val redacted: Boolean = false,
 )
 
 /** Respuesta a un prompt (PROTOCOLO §5). Sólo se rellena el campo que corresponde. */
@@ -655,22 +656,6 @@ data class HerdrClosed(
     val paneId: String,
     val ok: Boolean,
     val error: String? = null,
-)
-
-/** `host.git_diff` (app→relay): pide el diff del árbol de trabajo del host. */
-@Serializable
-data class GitDiffRequest(
-    val machineId: String,
-    val cwd: String,
-    val path: String? = null,
-)
-
-/** `host.git_discard` (app→relay): descarta los cambios de un path. */
-@Serializable
-data class GitDiscardRequest(
-    val machineId: String,
-    val cwd: String,
-    val path: String,
 )
 
 object Delivery {

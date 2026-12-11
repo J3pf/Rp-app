@@ -959,4 +959,23 @@ class ChatReducerTest {
         assertEquals("subagent:sub-mid", s.items[1].key)
         assertTrue(s.items[2] is AssistantMsg)
     }
+
+    @Test
+    fun `applyEntries and repeated seq 0 system notes never emit duplicate ChatItem keys`() {
+        val entries =
+            listOf(
+                Entry(eid = "", kind = EntryKind.COMPACTION, at = 1L, msg = RpJson.parseToJsonElement("""{"summary":"one"}""") as JsonObject),
+                Entry(eid = "", kind = EntryKind.COMPACTION, at = 2L, msg = RpJson.parseToJsonElement("""{"summary":"two"}""") as JsonObject),
+                Entry(eid = "dup", kind = EntryKind.BASH, at = 3L, msg = RpJson.parseToJsonElement("""{"command":"ls"}""") as JsonObject),
+                Entry(eid = "dup", kind = EntryKind.BASH, at = 4L, msg = RpJson.parseToJsonElement("""{"command":"pwd"}""") as JsonObject),
+            )
+        var s = ChatReducer.applyEntries(ChatState(), entries, epoch = "E1")
+        s = ChatReducer.reduce(s, ev(0, """{"type":"session_compact","summary":"c1"}""", epoch = "E1"))
+        s = ChatReducer.reduce(s, ev(0, """{"type":"session_compact","summary":"c2"}""", epoch = "E1"))
+        s = ChatReducer.reduce(s, ev(0, """{"type":"model_select","model":"claude-sonnet"}""", epoch = "E1"))
+        s = ChatReducer.reduce(s, ev(0, """{"type":"model_select","model":"claude-opus"}""", epoch = "E1"))
+
+        val keys = s.display.map { it.key }
+        assertEquals(keys.size, keys.distinct().size, "Duplicate ChatItem keys would crash LazyColumn: $keys")
+    }
 }

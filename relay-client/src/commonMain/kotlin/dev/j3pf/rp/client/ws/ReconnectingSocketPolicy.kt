@@ -49,11 +49,14 @@ class ReconnectingSocketPolicy<Request, Socket>(
 
     fun stop() =
         lock.withLock {
+            val wasRunning = running
             running = false
             generation++
             job?.cancel()
             job = null
-            onStop()
+            if (wasRunning) {
+                onStop()
+            }
             val ws = socket
             socket = null
             if (ws != null) {

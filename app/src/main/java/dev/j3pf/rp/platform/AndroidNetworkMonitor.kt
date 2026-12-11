@@ -34,8 +34,10 @@ class AndroidNetworkMonitor private constructor(
     override fun register(observer: NetworkObserver) {
         val shouldRegister =
             synchronized(lock) {
-                observers.add(observer)
-                activeRegistrations += 1
+                val added = observers.add(observer)
+                if (added) {
+                    activeRegistrations = observers.size
+                }
                 if (registering || registered) {
                     false
                 } else {
@@ -56,11 +58,33 @@ class AndroidNetworkMonitor private constructor(
         }
     }
 
+    override fun unregister(observer: NetworkObserver) {
+        val shouldUnregister =
+            synchronized(lock) {
+                if (!observers.remove(observer)) {
+                    return
+                }
+                activeRegistrations = observers.size
+                if (activeRegistrations > 0) {
+                    false
+                } else {
+                    val wasRegistered = registered
+                    registered = false
+                    registering = false
+                    lastValidatedNetwork = null
+                    online.value = false
+                    wasRegistered
+                }
+            }
+        if (shouldUnregister) callbackSource.unregister()
+    }
+
     override fun unregister() {
         val shouldUnregister =
             synchronized(lock) {
                 if (activeRegistrations > 1) {
                     activeRegistrations -= 1
+                    observers.lastOrNull()?.let { observers.remove(it) }
                     false
                 } else {
                     val wasRegistered = registered

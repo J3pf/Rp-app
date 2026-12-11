@@ -21,6 +21,16 @@ import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.random.Random
 
 /**
+ * Signals a transient secure-storage error (for example, a locked iOS Keychain returning
+ * `errSecInteractionNotAllowed` or a failed Keychain write) that must abort the operation without
+ * regenerating or wiping persisted key material.
+ */
+class TransientSecretStoreException(
+    message: String,
+    cause: Throwable? = null,
+) : RuntimeException(message, cause)
+
+/**
  * Read outcome from [SecretKeyValueBacking] distinguishing absent entries from transient
  * storage errors (such as a locked iOS Keychain returning `errSecInteractionNotAllowed`).
  */
@@ -115,14 +125,26 @@ class EncryptedKeyValueSecretStore(
     @Volatile
     private var cachedCrypto: SecureCrypto? = null
 
+    @Volatile
+    private var lastLoadTransientError: Boolean = false
+
     private fun getOrCreateCrypto(): SecureCrypto {
         cachedCrypto?.let { return it }
-        val existingB64 = backing.getString(K_MASTER_KEY)
         val masterKey =
-            existingB64?.let {
-                runCatching { Base64.decode(it) }.getOrNull()?.takeIf { bytes -> bytes.size == Aes256Gcm.KEY_BYTES }
-            } ?: random.nextBytes(Aes256Gcm.KEY_BYTES).also { generated ->
-                backing.putString(K_MASTER_KEY, Base64.encode(generated))
+            when (val res = backing.read(K_MASTER_KEY)) {
+                is SecretReadResult.TransientError ->
+                    throw TransientSecretStoreException("Transient error reading master key", res.cause)
+                is SecretReadResult.Found ->
+                    runCatching { Base64.decode(res.value) }
+                        .getOrNull()
+                        ?.takeIf { bytes -> bytes.size == Aes256Gcm.KEY_BYTES }
+                        ?: random.nextBytes(Aes256Gcm.KEY_BYTES).also { generated ->
+                            backing.putString(K_MASTER_KEY, Base64.encode(generated))
+                        }
+                SecretReadResult.NotFound ->
+                    random.nextBytes(Aes256Gcm.KEY_BYTES).also { generated ->
+                        backing.putString(K_MASTER_KEY, Base64.encode(generated))
+                    }
             }
         return cryptoFactory(masterKey).also { cachedCrypto = it }
     }
@@ -148,12 +170,24 @@ class EncryptedKeyValueSecretStore(
 
     override fun current(): Session? = _session.value
 
+    override fun reloadIfNeeded(): Session? {
+        _session.value?.let { return it }
+        if (!lastLoadTransientError) return null
+        val loaded = load()
+        if (loaded != null) {
+            _session.value = loaded
+        }
+        return loaded
+    }
+
     override fun save(session: Session) {
         runCatching { writeEncryptedSession(session) }
-            .recoverCatching {
+            .recoverCatching { err ->
+                if (err is TransientSecretStoreException) throw err
                 resetCorruptedMasterKey()
                 writeEncryptedSession(session)
             }.getOrThrow()
+        lastLoadTransientError = false
         onPushKeyChanged(session.pushKey, accessGroup)
         _session.value = session
     }
@@ -169,7 +203,19 @@ class EncryptedKeyValueSecretStore(
 
     /** Par E2E del dispositivo (PROTOCOLO-V2 §1): cifrado con la misma clave maestra que el token. */
     override fun readDeviceKey(tag: String): String? =
-        runCatching { decryptValue(getOrCreateCrypto(), tag, backing.getString(tag)) }.getOrNull()
+        when (val res = backing.read(tag)) {
+            is SecretReadResult.TransientError ->
+                throw TransientSecretStoreException("Transient error reading device key", res.cause)
+            SecretReadResult.NotFound -> null
+            is SecretReadResult.Found ->
+                when (val masterResult = loadExistingCrypto()) {
+                    MasterKeyRead.TransientError ->
+                        throw TransientSecretStoreException("Transient error reading master key for device key")
+                    MasterKeyRead.CorruptedOrMissing -> null
+                    is MasterKeyRead.Ready ->
+                        runCatching { decryptValue(masterResult.crypto, tag, res.value) }.getOrNull()
+                }
+        }
 
     override fun writeDeviceKey(
         tag: String,
@@ -180,8 +226,15 @@ class EncryptedKeyValueSecretStore(
     }
 
     override fun clear() {
-        val master = backing.getString(K_MASTER_KEY)
+        val master =
+            when (val res = backing.read(K_MASTER_KEY)) {
+                is SecretReadResult.TransientError ->
+                    throw TransientSecretStoreException("Transient error reading master key during clear", res.cause)
+                is SecretReadResult.Found -> res.value
+                SecretReadResult.NotFound -> null
+            }
         loadedFromLegacy = false
+        lastLoadTransientError = false
         backing.remove(K_SESSION_V2)
         backing.clear()
         if (master != null) {
@@ -202,18 +255,26 @@ class EncryptedKeyValueSecretStore(
         return sb.toString()
     }
 
-    private fun load(): Session? =
-        when (val v2Res = backing.read(K_SESSION_V2)) {
-            is SecretReadResult.TransientError -> null
+    private fun load(): Session? {
+        lastLoadTransientError = false
+        return when (val v2Res = backing.read(K_SESSION_V2)) {
+            is SecretReadResult.TransientError -> {
+                lastLoadTransientError = true
+                null
+            }
             is SecretReadResult.Found -> loadV2(v2Res.value)
             SecretReadResult.NotFound -> loadLegacy()
         }
+    }
 
     private fun loadV2(rawCiphertext: String): Session? {
         val crypto =
             when (val masterResult = loadExistingCrypto()) {
                 is MasterKeyRead.Ready -> masterResult.crypto
-                MasterKeyRead.TransientError -> return null
+                MasterKeyRead.TransientError -> {
+                    lastLoadTransientError = true
+                    return null
+                }
                 MasterKeyRead.CorruptedOrMissing -> {
                     runCatching { clearEncryptedSessionEntries() }
                     return null
@@ -244,7 +305,10 @@ class EncryptedKeyValueSecretStore(
             when (val res = backing.read(key)) {
                 is SecretReadResult.Found -> rawEntries[key] = res.value
                 SecretReadResult.NotFound -> rawEntries[key] = null
-                is SecretReadResult.TransientError -> return null
+                is SecretReadResult.TransientError -> {
+                    lastLoadTransientError = true
+                    return null
+                }
             }
         }
         val hasStoredEntries = rawEntries.values.any { it != null }
@@ -253,7 +317,10 @@ class EncryptedKeyValueSecretStore(
         val crypto =
             when (val masterResult = loadExistingCrypto()) {
                 is MasterKeyRead.Ready -> masterResult.crypto
-                MasterKeyRead.TransientError -> return null
+                MasterKeyRead.TransientError -> {
+                    lastLoadTransientError = true
+                    return null
+                }
                 MasterKeyRead.CorruptedOrMissing -> {
                     runCatching { clearEncryptedSessionEntries() }
                     return null

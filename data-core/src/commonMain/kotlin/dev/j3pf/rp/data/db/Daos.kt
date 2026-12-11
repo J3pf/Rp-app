@@ -245,15 +245,21 @@ interface ChatDao {
         """SELECT * FROM (
                SELECT * FROM chat_records
                WHERE relayId = :relayId AND agentId = :agentId AND kind != 'pagination'
-               ORDER BY id DESC
+               ORDER BY CASE WHEN kind = 'event' THEN 1 ELSE 0 END DESC, seq DESC, id DESC
                LIMIT :limit
-           ) ORDER BY id ASC""",
+           ) ORDER BY CASE WHEN kind = 'event' THEN 1 ELSE 0 END ASC, seq ASC, id ASC""",
     )
     suspend fun recent(
         relayId: String,
         agentId: String,
         limit: Int,
     ): List<ChatRecordEntity>
+
+    @Query("SELECT COUNT(*) FROM chat_records WHERE relayId = :relayId AND agentId = :agentId AND kind = 'entry'")
+    suspend fun entryCount(
+        relayId: String,
+        agentId: String,
+    ): Int
 
     @Query(
         "SELECT * FROM chat_records WHERE relayId = :relayId AND agentId = :agentId AND kind = 'pagination' ORDER BY id DESC LIMIT 1",
@@ -342,7 +348,8 @@ interface ChatDao {
     /** Conserva sólo los `keep` registros más recientes de un agente (sin borrar metadatos de paginación). */
     @Query(
         """DELETE FROM chat_records WHERE relayId = :relayId AND agentId = :agentId AND kind != 'pagination' AND id NOT IN
-           (SELECT id FROM chat_records WHERE relayId = :relayId AND agentId = :agentId AND kind != 'pagination' ORDER BY id DESC LIMIT :keep)""",
+           (SELECT id FROM chat_records WHERE relayId = :relayId AND agentId = :agentId AND kind != 'pagination'
+            ORDER BY CASE WHEN kind = 'event' THEN 1 ELSE 0 END DESC, seq DESC, id DESC LIMIT :keep)""",
     )
     suspend fun trim(
         relayId: String,

@@ -74,26 +74,26 @@ import dev.j3pf.rp.ui.chat.ChatTopBarActions
 import dev.j3pf.rp.ui.chat.ChatTopBarState
 import dev.j3pf.rp.ui.chat.DeliveryChoice
 import dev.j3pf.rp.ui.chat.FileBrowserSheet
+import dev.j3pf.rp.ui.chat.GentleControlSheet
 import dev.j3pf.rp.ui.chat.HandsFreeControlBar
 import dev.j3pf.rp.ui.chat.HandsFreeVoiceEffect
-import dev.j3pf.rp.ui.chat.nextHandsFreeSpeechRate
 import dev.j3pf.rp.ui.chat.ImagePreviewCropDialog
 import dev.j3pf.rp.ui.chat.InfoDialog
 import dev.j3pf.rp.ui.chat.LiveTerminalSheet
-import dev.j3pf.rp.ui.chat.GentleControlSheet
 import dev.j3pf.rp.ui.chat.LocalGentleUiActionHandler
 import dev.j3pf.rp.ui.chat.MemoryBrowserSheet
-import dev.j3pf.rp.ui.chat.PromptSnippetsSheet
-import dev.j3pf.rp.ui.chat.supportsGentleControl
 import dev.j3pf.rp.ui.chat.MessageList
 import dev.j3pf.rp.ui.chat.MultitaskGroupingMode
 import dev.j3pf.rp.ui.chat.MultitaskSwitcherOverlay
+import dev.j3pf.rp.ui.chat.PromptSnippetsSheet
 import dev.j3pf.rp.ui.chat.TodoBanner
 import dev.j3pf.rp.ui.chat.applyAtMention
 import dev.j3pf.rp.ui.chat.decodeChatImageBitmap
 import dev.j3pf.rp.ui.chat.extractAtMentionQuery
+import dev.j3pf.rp.ui.chat.nextHandsFreeSpeechRate
 import dev.j3pf.rp.ui.chat.rememberPlatformTtsSpeaker
 import dev.j3pf.rp.ui.chat.resolveLiveTerminalTarget
+import dev.j3pf.rp.ui.chat.supportsGentleControl
 import dev.j3pf.rp.ui.components.ConnectionBanner
 import dev.j3pf.rp.ui.components.QuotaDynamicIsland
 import dev.j3pf.rp.ui.components.SyncingBanner
@@ -152,11 +152,13 @@ import dev.j3pf.rp.ui.theme.resolveThemeChoice
 import dev.j3pf.rp.ui.theme.rpSurfaces
 import dev.j3pf.rp.ui.util.agentTitle
 import dev.j3pf.rp.ui.util.relativeTime
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun RemotePiApp(controller: SharedAppController? = null) {
@@ -198,7 +200,11 @@ fun RemotePiApp(controller: SharedAppController? = null) {
                 s.appLock && isLocked && st.session != null
             }.distinctUntilChanged()
         }
-    val locked by lockedFlow.collectAsState(initial = false)
+    val initialLocked =
+        appController.settings.value.appLock &&
+            appController.isAppLocked.value &&
+            appController.secrets.current() != null
+    val locked by lockedFlow.collectAsState(initial = initialLocked)
 
     val snackbarHostState = remember { SnackbarHostState() }
     ActionSnackbarEffect(appController = appController, snackbarHostState = snackbarHostState)
@@ -436,7 +442,7 @@ fun RemotePiApp(controller: SharedAppController? = null) {
                                     machines = machines,
                                     agents = agents,
                                     onBack = { appController.navigateBack() },
-                                    onOpenSystemSettings = {},
+                                    onOpenSystemSettings = appController::openSystemSettings,
                                     onSendTestNotification = appController::sendTestNotification,
                                     onSetDirectPush = appController::setDirectPush,
                                     onSetCategory = appController::setCategoryEnabled,
@@ -734,6 +740,7 @@ private fun SharedTabBody(
                 onSelectMultitaskGrouping = appController::setMultitaskGrouping,
                 versionName = appController.appVersion,
                 onRepair = appController::openRepairScanner,
+                showBatterySettings = appController.showBatterySettings,
             )
         }
     }
@@ -1061,6 +1068,24 @@ private fun SharedChatScreen(
     val mediaThumbnailCache = remember(agentId) { mutableStateMapOf<String, ImageBitmap>() }
     val mediaThumbnailOrder = remember(agentId) { ArrayDeque<String>() }
     val mediaInFlight = remember(agentId) { mutableSetOf<String>() }
+    val memoryWarningTick by appController.memoryWarningTick.collectAsState()
+    LaunchedEffect(memoryWarningTick) {
+        if (memoryWarningTick > 0) {
+            mediaThumbnailCache.clear()
+            mediaThumbnailOrder.clear()
+        }
+    }
+    val putCachedMedia: (String, ImageBitmap) -> Unit =
+        remember(agentId) {
+            { blobId, bmp ->
+                mediaThumbnailCache[blobId] = bmp
+                mediaThumbnailOrder.remove(blobId)
+                mediaThumbnailOrder.addLast(blobId)
+                while (mediaThumbnailOrder.size > 24) {
+                    mediaThumbnailCache.remove(mediaThumbnailOrder.removeFirst())
+                }
+            }
+        }
     val requestBlobThumbnail: (String, String?) -> Unit =
         remember(agentId, appController) {
             { blobId, sha256 ->
@@ -1068,14 +1093,9 @@ private fun SharedChatScreen(
                     mediaScope.launch {
                         try {
                             val bytes = appController.downloadChatImageBytes(blobId, sha256)
-                            val bmp = bytes?.let { decodeChatImageBitmap(it) }
+                            val bmp = bytes?.let { withContext(Dispatchers.Default) { decodeChatImageBitmap(it, maxDim = 720) } }
                             if (bmp != null) {
-                                mediaThumbnailCache[blobId] = bmp
-                                mediaThumbnailOrder.remove(blobId)
-                                mediaThumbnailOrder.addLast(blobId)
-                                while (mediaThumbnailOrder.size > 48) {
-                                    mediaThumbnailCache.remove(mediaThumbnailOrder.removeFirst())
-                                }
+                                putCachedMedia(blobId, bmp)
                             }
                         } finally {
                             mediaInFlight.remove(blobId)
@@ -1427,6 +1447,7 @@ private fun SharedChatScreen(
                                 working = working,
                                 agent = agent,
                                 onSent = {},
+                                asCommandOverride = false,
                             )
                         }
                     } else {
@@ -1447,30 +1468,30 @@ private fun SharedChatScreen(
                         chatMessageSpacing = settings.chatMessageSpacing,
                         busyPromptId = busyPromptId,
                         searchQuery = searchQuery,
-                    activeSearchMatchIndex = activeSearchMatchIndex,
-                    onSearchMatchCountChanged = { count ->
-                        searchMatchCount = count
-                        if (count == 0) {
-                            activeSearchMatchIndex = 0
-                        } else if (activeSearchMatchIndex >= count) {
-                            activeSearchMatchIndex = count - 1
-                        }
-                    },
-                    hideToolCalls = hideToolCalls,
-                    onAnswerPrompt = { prompt, answer -> appController.answerPrompt(prompt.promptId, answer) },
-                    onRetryUserMessage = { userMsg ->
-                        val cId = userMsg.clientMsgId ?: userMsg.key.removePrefix("local:")
-                        appController.scope.launch { chatSession.retry(cId) }
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                    streaming = chatState.streaming,
-                    resolveAttachmentThumbnail = { blobId -> mediaThumbnailCache[blobId] },
-                    onOpenAttachmentImage = { ref -> viewingMediaBlob = ref },
-                    onRequestBlobThumbnail = requestBlobThumbnail,
-                    hasMoreOlder = chatState.hasMoreOlder,
-                    loadingOlder = loadingOlder,
-                    onLoadOlder = { chatSession.requestLoadOlder() },
-                )
+                        activeSearchMatchIndex = activeSearchMatchIndex,
+                        onSearchMatchCountChanged = { count ->
+                            searchMatchCount = count
+                            if (count == 0) {
+                                activeSearchMatchIndex = 0
+                            } else if (activeSearchMatchIndex >= count) {
+                                activeSearchMatchIndex = count - 1
+                            }
+                        },
+                        hideToolCalls = hideToolCalls,
+                        onAnswerPrompt = { prompt, answer -> appController.answerPrompt(prompt.promptId, answer) },
+                        onRetryUserMessage = { userMsg ->
+                            val cId = userMsg.clientMsgId ?: userMsg.key.removePrefix("local:")
+                            appController.scope.launch { chatSession.retry(cId) }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                        streaming = chatState.streaming,
+                        resolveAttachmentThumbnail = { blobId -> mediaThumbnailCache[blobId] },
+                        onOpenAttachmentImage = { ref -> viewingMediaBlob = ref },
+                        onRequestBlobThumbnail = requestBlobThumbnail,
+                        hasMoreOlder = chatState.hasMoreOlder,
+                        loadingOlder = loadingOlder,
+                        onLoadOlder = { chatSession.requestLoadOlder() },
+                    )
                 }
             }
         }
@@ -1488,8 +1509,8 @@ private fun SharedChatScreen(
             } else {
                 value = true to null
                 val bytes = appController.downloadChatImageBytes(activeMediaBlob.blobId, activeMediaBlob.sha256)
-                val decoded = bytes?.let { decodeChatImageBitmap(it) }
-                if (decoded != null) mediaThumbnailCache[activeMediaBlob.blobId] = decoded
+                val decoded = bytes?.let { withContext(Dispatchers.Default) { decodeChatImageBitmap(it, maxDim = 2048) } }
+                if (decoded != null) putCachedMedia(activeMediaBlob.blobId, decoded)
                 value = false to decoded
             }
         }
@@ -1535,12 +1556,18 @@ private fun SharedChatScreen(
             onSnapshot = { etag ->
                 appController.termSnapshot(agent, liveTerminalTarget.paneId, liveTerminalTarget.backend, ifNoneMatch = etag)
             },
-            onInput = { inputText, keys -> appController.termInput(agent, liveTerminalTarget.paneId, liveTerminalTarget.backend, inputText, keys) },
+            onInput = {
+                inputText,
+                keys,
+                ->
+                appController.termInput(agent, liveTerminalTarget.paneId, liveTerminalTarget.backend, inputText, keys)
+            },
             onDismiss = {
                 appController.clearTermUnlock()
                 showLiveTerminal = false
             },
             onClearUnlock = appController::clearTermUnlock,
+            connected = conn == ConnState.Connected,
         )
     }
 
@@ -1550,15 +1577,7 @@ private fun SharedChatScreen(
             onListFiles = { query -> appController.listAgentFiles(agent, query) },
             onReadFile = { path -> appController.readAgentFile(agent, path) },
             onMentionFile = { path ->
-                val mention = "@$path "
-                val next =
-                    if (text.isBlank()) {
-                        mention
-                    } else if (text.endsWith(" ") || text.endsWith("\n")) {
-                        text + mention
-                    } else {
-                        "$text $mention"
-                    }
+                val next = applyAtMention(text, path)
                 text = next
                 appController.setDraft(agentId, next)
                 showFileBrowser = false

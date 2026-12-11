@@ -6,6 +6,7 @@ import dev.j3pf.rp.client.http.RelayHttpResponse
 import dev.j3pf.rp.client.http.RelayHttpTimeout
 import dev.j3pf.rp.client.http.RelayHttpTransport
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -21,9 +22,9 @@ class OkHttpRelayTransport(
 ) : RelayHttpTransport {
     private val jsonType = "application/json; charset=utf-8".toMediaType()
 
-    /** Cliente con timeout corto para las acciones de notificación (8 s, PLAN-APP §5.3). */
+    /** Cliente con timeout corto para las acciones de notificación (6 s, bajo el límite ANR de 10 s). */
     private val quick: OkHttpClient by lazy {
-        client.newBuilder().callTimeout(8, TimeUnit.SECONDS).build()
+        client.newBuilder().callTimeout(6, TimeUnit.SECONDS).build()
     }
 
     override suspend fun execute(request: RelayHttpRequest): ApiResult<RelayHttpResponse> {
@@ -74,6 +75,7 @@ class OkHttpRelayTransport(
                     var total = 0L
                     response.body.byteStream().use { input ->
                         while (true) {
+                            coroutineContext.ensureActive()
                             val read = input.read(buf)
                             if (read < 0) break
                             total += read

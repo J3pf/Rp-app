@@ -67,14 +67,14 @@ Kotlin Multiplatform + Compose Multiplatform (KMP/CMP) mobile client for **Andro
 
 ## Download and Install
 
-1. **Download the APK (`v0.11.0`)**:
-   - Release page: **[RP App v0.11.0 — GitHub Releases](https://github.com/J3pf/Rp-app/releases/tag/v0.11.0)**
-   - Direct-channel APK (no Google services): **[rp-v0.11.0-direct.apk](https://github.com/J3pf/Rp-app/releases/download/v0.11.0/rp-v0.11.0-direct.apk)**
+1. **Download the APK (`v0.12.1`)**:
+   - Release page: **[RP App v0.12.1 — GitHub Releases](https://github.com/J3pf/Rp-app/releases/tag/v0.12.1)**
+   - Direct-channel APK (no Google services): **[rp-v0.12.1-direct.apk](https://github.com/J3pf/Rp-app/releases/download/v0.12.1/rp-v0.12.1-direct.apk)**
 2. **Install on Android**:
    - **On device**: Open the downloaded APK and allow unknown-app installation if prompted.
    - **Via ADB**:
      ```bash
-     adb install -r rp-v0.11.0-direct.apk
+     adb install -r rp-v0.12.1-direct.apk
      ```
 3. **Pair your phone**:
    - **Direct Mode (no relay server)**: Run `/rp serve` inside Pi and scan the QR code.

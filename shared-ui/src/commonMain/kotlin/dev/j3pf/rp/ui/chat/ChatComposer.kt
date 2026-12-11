@@ -9,7 +9,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -59,17 +58,15 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.j3pf.rp.protocol.AgentSummary
-import dev.j3pf.rp.ui.theme.RpShapes
 import dev.j3pf.rp.protocol.Delivery
 import dev.j3pf.rp.protocol.HostFileEntry
 import dev.j3pf.rp.ui.components.horizontalEdgeFade
+import dev.j3pf.rp.ui.theme.RpShapes
 
 /** Platform-neutral attachment state shown by the shared composer. */
 data class ComposerAttachment(
@@ -384,7 +381,12 @@ fun ChatComposer(
                     }
                 }
             }
-            val normalizedLauncher = agent?.launcher?.lowercase()?.trim().orEmpty()
+            val normalizedLauncher =
+                agent
+                    ?.launcher
+                    ?.lowercase()
+                    ?.trim()
+                    .orEmpty()
             val isExternalAgent =
                 normalizedLauncher in setOf("agy", "antigravity", "claude", "claude-code", "codex", "opencode", "gemini", "copilot")
             val isHerdrAgent = agent?.herdr != null || (agent != null && isExternalAgent)
@@ -646,7 +648,13 @@ fun ChatComposer(
                             when (item) {
                                 ComposerPlusActionId.DOCUMENT ->
                                     DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.Filled.AttachFile, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Filled.AttachFile,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        },
                                         text = { Text("Archivo") },
                                         onClick = {
                                             attachMenu = false
@@ -655,7 +663,13 @@ fun ChatComposer(
                                     )
                                 ComposerPlusActionId.GALLERY ->
                                     DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Filled.Image,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        },
                                         text = { Text("Foto de la galería") },
                                         onClick = {
                                             attachMenu = false
@@ -664,7 +678,13 @@ fun ChatComposer(
                                     )
                                 ComposerPlusActionId.CAMERA ->
                                     DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.Filled.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Filled.PhotoCamera,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        },
                                         text = { Text("Cámara") },
                                         onClick = {
                                             attachMenu = false
@@ -673,7 +693,13 @@ fun ChatComposer(
                                     )
                                 ComposerPlusActionId.QUICK_TERMINAL ->
                                     DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.Filled.Terminal, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Filled.Terminal,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        },
                                         text = {
                                             Text(
                                                 if (showQuickTermBar) {
@@ -690,7 +716,13 @@ fun ChatComposer(
                                     )
                                 ComposerPlusActionId.QUICK_SHORTCUTS ->
                                     DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.Filled.Bolt, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Filled.Bolt,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        },
                                         text = {
                                             Text(
                                                 if (showShortcuts) {

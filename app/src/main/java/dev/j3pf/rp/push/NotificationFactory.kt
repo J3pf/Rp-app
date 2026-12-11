@@ -14,6 +14,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
+import android.util.LruCache
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
@@ -81,7 +82,9 @@ class NotificationFactory internal constructor(
     )
 
     private val nm get() = NotificationManagerCompat.from(context)
+    private val avatarIconCache = LruCache<String, IconCompat>(32)
     private val activeWorkingAgents = ConcurrentHashMap<String, AgentSummary>()
+    private val activeSettledAgents = ConcurrentHashMap.newKeySet<String>()
     private val activeWorkingNotifIds = ConcurrentHashMap.newKeySet<Int>()
     private val workingOrder = CopyOnWriteArrayList<String>()
     private val workingStartTimes = ConcurrentHashMap<String, Long>()
@@ -131,6 +134,7 @@ class NotificationFactory internal constructor(
             if (!canNotify()) return
             // Si el agente está preguntando no está "terminado": el aviso anterior es basura en la bandeja.
             nm.cancel(SETTLED_TAG, stableId("settled:${p.agentId}"))
+            activeSettledAgents.remove(p.agentId)
             pruneOrphanSummaries()
             val s = settings.settings.first()
             val machineName = p.machineName.ifEmpty { "RP" }
@@ -158,6 +162,7 @@ class NotificationFactory internal constructor(
                     displayTitle.takeIf { it.isNotBlank() },
                     displayMessage?.takeIf { it.isNotBlank() },
                 ).joinToString("\n")
+            val now = nowMs()
             val promptStyle: NotificationCompat.Style =
                 if (isReplyablePrompt) {
                     val spokenText =
@@ -170,7 +175,7 @@ class NotificationFactory internal constructor(
                         agentId = p.agentId,
                         senderLabel = p.agentLabel.ifBlank { contentTitle },
                         messageText = spokenText,
-                        timestampMs = nowMs(),
+                        timestampMs = now,
                     )
                 } else {
                     NotificationCompat.BigTextStyle().bigText(promptFullText)
@@ -190,26 +195,26 @@ class NotificationFactory internal constructor(
                     .setAutoCancel(false)
                     .setOnlyAlertOnce(true)
                     .setGroup(groupKey(p.agentId))
-                    .setWhen(System.currentTimeMillis())
+                    .setWhen(now)
                     .setShowWhen(true)
             p.expiresAt?.let { exp ->
-                val remaining = exp - System.currentTimeMillis()
+                val remaining = exp - now
                 if (remaining > 0) builder.setTimeoutAfter(remaining)
             }
-            if (p.danger == Danger.HIGH || isPermission) {
-                if (p.danger == Danger.HIGH) {
-                    builder.setColor(DANGER_COLOR_ARGB)
-                }
-                val publicNotif =
-                    NotificationCompat
-                        .Builder(context, channel)
-                        .setSmallIcon(R.drawable.ic_stat_rp)
-                        .setContentTitle(contentTitle)
-                        .setContentText(context.getString(R.string.channel_approvals))
-                        .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-                        .build()
-                builder.setPublicVersion(publicNotif)
+            if (p.danger == Danger.HIGH) {
+                builder.setColor(DANGER_COLOR_ARGB)
             }
+            val publicTextRes =
+                if (p.danger == Danger.HIGH || isPermission) R.string.channel_approvals else R.string.channel_questions
+            val publicNotif =
+                NotificationCompat
+                    .Builder(context, channel)
+                    .setSmallIcon(R.drawable.ic_stat_rp)
+                    .setContentTitle(contentTitle)
+                    .setContentText(context.getString(publicTextRes))
+                    .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                    .build()
+            builder.setPublicVersion(publicNotif)
 
             // Acciones
             when {
@@ -235,7 +240,7 @@ class NotificationFactory internal constructor(
                 }
             }
             if (isReplyablePrompt) {
-                builder.addAction(replyAction(p, id, authRequired))
+                builder.addAction(replyAction(p, id, s.requireUnlockToApprove))
                 builder.addInvisibleAction(markAsReadAction(PROMPT_TAG, id, salt = 17))
             }
             // Se avisa la primera vez con sonido; cada actualización posterior es silenciosa.
@@ -267,8 +272,9 @@ class NotificationFactory internal constructor(
                     putExtra(PromptActionReceiver.EXTRA_PROMPT_ID, p.promptId)
                     putExtra(PromptActionReceiver.EXTRA_NOTIF_ID, id)
                     putExtra(PromptActionReceiver.EXTRA_AGENT_LABEL, p.agentLabel)
+                    putExtra(PromptActionReceiver.EXTRA_PROMPT_CATEGORY, p.category)
+                    putExtra(PromptActionReceiver.EXTRA_PROMPT_DANGER, p.danger)
                     putExtra(PromptActionReceiver.EXTRA_ANSWER_KIND, kind)
-                    putExtra(PromptActionReceiver.EXTRA_AUTH_REQUIRED, auth)
                     optionId?.let { putExtra(PromptActionReceiver.EXTRA_OPTION_ID, it) }
                 }
             val pi =
@@ -297,8 +303,9 @@ class NotificationFactory internal constructor(
                     putExtra(PromptActionReceiver.EXTRA_PROMPT_ID, p.promptId)
                     putExtra(PromptActionReceiver.EXTRA_NOTIF_ID, id)
                     putExtra(PromptActionReceiver.EXTRA_AGENT_LABEL, p.agentLabel)
+                    putExtra(PromptActionReceiver.EXTRA_PROMPT_CATEGORY, p.category)
+                    putExtra(PromptActionReceiver.EXTRA_PROMPT_DANGER, p.danger)
                     putExtra(PromptActionReceiver.EXTRA_ANSWER_KIND, PromptActionReceiver.ANSWER_TEXT)
-                    putExtra(PromptActionReceiver.EXTRA_AUTH_REQUIRED, auth)
                 }
             // RemoteInput necesita un PendingIntent mutable para que el sistema rellene el texto.
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
@@ -371,6 +378,10 @@ class NotificationFactory internal constructor(
             val project = primaryProjectSegment(label)
             val monogram = agentMonogram(label)
             val bgColor = AVATAR_PALETTE[stableId(project.ifBlank { agentId }.lowercase()) % AVATAR_PALETTE.size]
+            val cacheKey = "$monogram:$bgColor"
+            synchronized(avatarIconCache) {
+                avatarIconCache.get(cacheKey)?.let { return it }
+            }
             val sizePx = 96
             val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bmp)
@@ -392,7 +403,11 @@ class NotificationFactory internal constructor(
             val fm = textPaint.fontMetrics
             val baseline = radius - (fm.ascent + fm.descent) / 2f
             canvas.drawText(monogram, radius, baseline, textPaint)
-            return IconCompat.createWithBitmap(bmp)
+            return IconCompat.createWithBitmap(bmp).also { icon ->
+                synchronized(avatarIconCache) {
+                    avatarIconCache.put(cacheKey, icon)
+                }
+            }
         }
 
         private fun openAction(
@@ -411,6 +426,7 @@ class NotificationFactory internal constructor(
             val channel = channels.channelId(machineId, NotifyCategory.FINISHED)
             channels.ensureMachine(machineId, s.machineName.ifEmpty { "RP" }, s.machineContext)
             val id = stableId("settled:${s.agentId}")
+            activeSettledAgents.add(s.agentId)
             val requireUnlock = settings.settings.first().requireUnlockToApprove
             val auth = requireUnlock && Build.VERSION.SDK_INT >= 31
             val remote = RemoteInput.Builder(PromptActionReceiver.KEY_TEXT).setLabel(context.getString(R.string.notif_reply_hint)).build()
@@ -418,9 +434,9 @@ class NotificationFactory internal constructor(
                 Intent(context, PromptActionReceiver::class.java).apply {
                     action = PromptActionReceiver.ACTION_REPLY_AGENT
                     putExtra(PromptActionReceiver.EXTRA_AGENT_ID, s.agentId)
+                    putExtra(PromptActionReceiver.EXTRA_MACHINE_ID, s.machineId)
                     putExtra(PromptActionReceiver.EXTRA_NOTIF_ID, id)
                     putExtra(PromptActionReceiver.EXTRA_AGENT_LABEL, s.agentLabel)
-                    putExtra(PromptActionReceiver.EXTRA_AUTH_REQUIRED, requireUnlock)
                 }
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
             val replyPi = PendingIntent.getBroadcast(context, id, reply, flags)
@@ -591,6 +607,9 @@ class NotificationFactory internal constructor(
             if (prev == null) {
                 // Si el agente volvió a trabajar, cualquier notificación previa de "Terminó" es obsoleta.
                 nm.cancel(SETTLED_TAG, stableId("settled:${agent.agentId}"))
+                if (activeSettledAgents.remove(agent.agentId)) {
+                    pruneOrphanSummaries()
+                }
             }
             val merged =
                 if (prev == null) {
@@ -938,10 +957,11 @@ class NotificationFactory internal constructor(
             notifId: Int,
             agentLabel: String,
             channelId: String? = null,
+            tag: String = PROMPT_TAG,
         ) {
             if (!canNotify()) return
             nm.notify(
-                PROMPT_TAG,
+                tag,
                 notifId,
                 statusNotification(
                     agentLabel,
@@ -949,6 +969,7 @@ class NotificationFactory internal constructor(
                     ongoing = true,
                     channelId = channelId,
                     notifIdHint = notifId,
+                    tag = tag,
                     timeoutMs = SENDING_TIMEOUT_MS,
                 ),
             )
@@ -959,10 +980,11 @@ class NotificationFactory internal constructor(
             notifId: Int,
             agentLabel: String,
             channelId: String? = null,
+            tag: String = PROMPT_TAG,
         ) {
             if (!canNotify()) return
             nm.notify(
-                PROMPT_TAG,
+                tag,
                 notifId,
                 statusNotification(
                     agentLabel,
@@ -970,6 +992,35 @@ class NotificationFactory internal constructor(
                     ongoing = false,
                     channelId = channelId,
                     notifIdHint = notifId,
+                    tag = tag,
+                ),
+            )
+        }
+
+        @SuppressLint("MissingPermission") // Guarded by canNotify() which checks POST_NOTIFICATIONS on API 33+
+        fun showStatus(
+            tag: String,
+            notifId: Int,
+            agentLabel: String,
+            text: String,
+            ongoing: Boolean = false,
+            channelId: String? = null,
+        ) {
+            if (!canNotify()) {
+                nm.cancel(tag, notifId)
+                pruneOrphanSummaries()
+                return
+            }
+            nm.notify(
+                tag,
+                notifId,
+                statusNotification(
+                    agentLabel = agentLabel,
+                    text = text,
+                    ongoing = ongoing,
+                    channelId = channelId,
+                    notifIdHint = notifId,
+                    tag = tag,
                 ),
             )
         }
@@ -980,9 +1031,10 @@ class NotificationFactory internal constructor(
             ongoing: Boolean,
             channelId: String?,
             notifIdHint: Int,
+            tag: String = PROMPT_TAG,
             timeoutMs: Long? = null,
         ): Notification {
-            val existing = existingNotification(notifIdHint)
+            val existing = existingNotification(notifIdHint, tag)
             val builder =
                 NotificationCompat
                     .Builder(context, channelId ?: existing?.channelId ?: NotificationChannels.SERVICE_CHANNEL)
@@ -990,6 +1042,7 @@ class NotificationFactory internal constructor(
                     .setContentTitle(agentLabel.ifEmpty { "RP" })
                     .setContentText(text)
                     .setOngoing(ongoing)
+                    .setAutoCancel(!ongoing)
                     .setOnlyAlertOnce(true)
                     .setProgress(0, 0, ongoing)
                     .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -1001,12 +1054,15 @@ class NotificationFactory internal constructor(
         }
 
         /** Notificación activa con ese id (para conservar canal y grupo al reemplazarla). */
-        private fun existingNotification(id: Int): Notification? =
+        private fun existingNotification(
+            id: Int,
+            tag: String = PROMPT_TAG,
+        ): Notification? =
             runCatching {
                 context
                     .getSystemService(android.app.NotificationManager::class.java)
                     .activeNotifications
-                    .firstOrNull { it.id == id && it.tag == PROMPT_TAG }
+                    .firstOrNull { it.id == id && it.tag == tag }
                     ?.notification
             }.getOrNull()
 
@@ -1234,7 +1290,6 @@ class NotificationFactory internal constructor(
             const val SUMMARY_TAG = "rp.summary"
             const val WORKING_TAG = "rp.working"
 
-            const val WORKING_GROUP_KEY = "rp.group.working"
             const val SETTLED_GROUP_KEY = "rp.group.settled"
             const val SERVICE_GROUP_KEY = "rp.group.service"
 

@@ -117,15 +117,16 @@ object ChatReducer {
         var contextWindow = state.contextWindow
         var contextPercent = state.contextPercent
 
-        for (entry in entries) {
+        entries.forEachIndexed { index, entry ->
             val msg = entry.msg ?: JsonObject(emptyMap())
+            val entryKey = if (entry.eid.isNotBlank()) "eid${entry.eid}" else "eid:idx:$index"
             when (entry.kind) {
                 EntryKind.USER -> {
-                    applyUserEntryInto(items, itemKeys, localSent, msg, "eid${entry.eid}", entry.at, previousAttachmentsByKey)
+                    applyUserEntryInto(items, itemKeys, localSent, msg, entryKey, entry.at, previousAttachmentsByKey)
                 }
 
                 EntryKind.ASSISTANT -> {
-                    val item = assistantFrom(msg, keyOf(msg, "assistant", "eid${entry.eid}"), entry.at)
+                    val item = assistantFrom(msg, keyOf(msg, "assistant", entryKey), entry.at)
                     upsertInto(items, itemKeys, item)
                     addCallsInto(tools, item, 0L)
                     extractContextUsageValues(contextWindow, msg)?.let { (tokens, window, pct) ->
@@ -142,49 +143,45 @@ object ChatReducer {
                 EntryKind.BASH -> {
                     val cmd = msg.str("command") ?: ""
                     val out = msg.str("output") ?: extractText(msg["content"]) ?: ""
-                    val note = SystemNote("eid${entry.eid}", NoteKind.BASH, "\$ $cmd", detail = out.ifEmpty { null })
-                    items.add(note)
-                    itemKeys.add(note.key)
+                    upsertInto(items, itemKeys, SystemNote(entryKey, NoteKind.BASH, "\$ $cmd", detail = out.ifEmpty { null }))
                 }
 
                 EntryKind.COMPACTION -> {
-                    val note =
+                    upsertInto(
+                        items,
+                        itemKeys,
                         SystemNote(
-                            "eid${entry.eid}",
+                            entryKey,
                             NoteKind.COMPACTION,
                             "Contexto compactado",
                             detail = msg.str("summary"),
-                        )
-                    items.add(note)
-                    itemKeys.add(note.key)
+                        ),
+                    )
                 }
 
                 EntryKind.BRANCH_SUMMARY -> {
-                    val note =
+                    upsertInto(
+                        items,
+                        itemKeys,
                         SystemNote(
-                            "eid${entry.eid}",
+                            entryKey,
                             NoteKind.BRANCH_SUMMARY,
                             "Resumen de rama",
                             detail = msg.str("summary"),
-                        )
-                    items.add(note)
-                    itemKeys.add(note.key)
+                        ),
+                    )
                 }
 
                 EntryKind.MODEL_CHANGE -> {
                     val label = modelLabel(msg.obj("model")) ?: msg.str("modelId") ?: msg.str("model")
                     if (label != null) model = label
-                    val note = SystemNote("eid${entry.eid}", NoteKind.MODEL_CHANGE, "Modelo: ${label ?: "?"}")
-                    items.add(note)
-                    itemKeys.add(note.key)
+                    upsertInto(items, itemKeys, SystemNote(entryKey, NoteKind.MODEL_CHANGE, "Modelo: ${label ?: "?"}"))
                 }
 
                 else -> {
                     val text = msg.str("text") ?: extractText(msg["content"])
                     if (!text.isNullOrBlank()) {
-                        val note = SystemNote("eid${entry.eid}", NoteKind.CUSTOM, text)
-                        items.add(note)
-                        itemKeys.add(note.key)
+                        upsertInto(items, itemKeys, SystemNote(entryKey, NoteKind.CUSTOM, text))
                     }
                 }
             }
@@ -597,7 +594,7 @@ object ChatReducer {
                 } else {
                     s.copy(
                         sessionName = name,
-                        items = s.items + SystemNote("note:$seq:rename", NoteKind.SESSION_RENAMED, "Sesión renombrada: $name"),
+                        items = appendUniqueSystemNote(s.items, seq, "rename", NoteKind.SESSION_RENAMED, "Sesión renombrada: $name"),
                     )
                 }
             }
@@ -609,7 +606,7 @@ object ChatReducer {
                 } else {
                     s.copy(
                         model = label,
-                        items = s.items + SystemNote("note:$seq:model", NoteKind.MODEL_CHANGE, "Modelo: $label"),
+                        items = appendUniqueSystemNote(s.items, seq, "model", NoteKind.MODEL_CHANGE, "Modelo: $label"),
                     )
                 }
             }
@@ -621,7 +618,7 @@ object ChatReducer {
                 } else {
                     s.copy(
                         thinkingLevel = level,
-                        items = s.items + SystemNote("note:$seq:thinking", NoteKind.THINKING_LEVEL, "Razonamiento: $level"),
+                        items = appendUniqueSystemNote(s.items, seq, "thinking", NoteKind.THINKING_LEVEL, "Razonamiento: $level"),
                     )
                 }
             }
@@ -629,13 +626,14 @@ object ChatReducer {
             "session_compact" -> {
                 s.copy(
                     items =
-                        s.items +
-                            SystemNote(
-                                "note:$seq:compact",
-                                NoteKind.COMPACTION,
-                                "Contexto compactado",
-                                detail = e.str("summary") ?: e.obj("entry")?.str("summary"),
-                            ),
+                        appendUniqueSystemNote(
+                            s.items,
+                            seq,
+                            "compact",
+                            NoteKind.COMPACTION,
+                            "Contexto compactado",
+                            detail = e.str("summary") ?: e.obj("entry")?.str("summary"),
+                        ),
                 )
             }
 
@@ -1593,6 +1591,34 @@ object ChatReducer {
                 extractText(el["content"]) ?: el.str("text") ?: el.str("output") ?: el.str("stdout")
             }
         }
+
+    private fun appendUniqueSystemNote(
+        items: List<ChatItem>,
+        seq: Long,
+        suffix: String,
+        kind: NoteKind,
+        title: String,
+        detail: String? = null,
+    ): List<ChatItem> {
+        val baseKey = "note:$seq:$suffix"
+        if (seq > 0) {
+            val existingIdx = items.indexOfFirst { it.key == baseKey }
+            val note = SystemNote(baseKey, kind, title, detail)
+            return if (existingIdx >= 0) {
+                items.toMutableList().apply { set(existingIdx, note) }
+            } else {
+                items + note
+            }
+        }
+        val usedKeys = items.mapTo(HashSet(items.size)) { it.key }
+        var key = baseKey
+        var counter = 1
+        while (key in usedKeys) {
+            key = "$baseKey:$counter"
+            counter++
+        }
+        return items + SystemNote(key, kind, title, detail)
+    }
 
     /** Intenta parsear JSON de argumentos que puede estar incompleto; devuelve `null` si no es válido todavía. */
     private fun parsePartial(raw: String): JsonElement? {

@@ -242,7 +242,11 @@ fun NewAgentContent(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                                Text("Crear en git worktree aislado", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Text(
+                                    "Crear en git worktree aislado",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                )
                                 Text(
                                     "Crea una rama y carpeta aislada sin tocar tus cambios locales",
                                     style = MaterialTheme.typography.bodySmall,

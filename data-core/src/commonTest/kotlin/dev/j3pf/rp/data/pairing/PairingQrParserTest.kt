@@ -60,4 +60,10 @@ class PairingQrParserTest {
         assertEquals("https://relay.example", qr?.url)
         assertEquals("AB CD", qr?.code)
     }
+
+    @Test
+    fun `preserves literal multi-byte UTF-8 characters alongside percent escapes`() {
+        val qr = PairingQrParser.parse("rp://pair?u=https%3A%2F%2Frelay.example&c=ABCD2345&n=Estación%20José%20🚀")
+        assertEquals("Estación José 🚀", qr?.name)
+    }
 }

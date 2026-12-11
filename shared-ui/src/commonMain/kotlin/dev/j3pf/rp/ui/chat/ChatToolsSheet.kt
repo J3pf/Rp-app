@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -126,7 +125,11 @@ internal fun resolveAvailableChatToolActions(
     hasCleanWorktree: Boolean = false,
 ): List<ChatToolActionId> {
     val canHostInteract = !readOnly && agent?.online == true && !agent.redacted
-    val isWorktree = agent != null && !agent.redacted && dev.j3pf.rp.protocol.isManagedWorktreePath(agent.cwd)
+    val isWorktree =
+        agent != null &&
+            !agent.redacted &&
+            dev.j3pf.rp.protocol
+                .isManagedWorktreePath(agent.cwd)
     return buildList {
         if (agent != null) add(ChatToolActionId.DIFF)
         if (canHostInteract && hasBrowseFiles) add(ChatToolActionId.FILES)
@@ -195,7 +198,12 @@ internal fun ChatToolsSheet(
             canPeekTerminal = canPeekTerminal,
             hasCleanWorktree = hasCleanWorktree,
         )
-    val gentleModeRaw = agent?.gentleMode?.trim()?.lowercase()?.takeIf { it.isNotBlank() && it != "unknown" }
+    val gentleModeRaw =
+        agent
+            ?.gentleMode
+            ?.trim()
+            ?.lowercase()
+            ?.takeIf { it.isNotBlank() && it != "unknown" }
     val tiles =
         availableIds.map { id ->
             when (id) {

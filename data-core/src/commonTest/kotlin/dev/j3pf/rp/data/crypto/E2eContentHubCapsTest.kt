@@ -39,7 +39,7 @@ class E2eContentHubCapsTest {
     }
 
     @Test
-    fun `advertises and announces enc1 when a known agent has a known machine key`() {
+    fun `advertises enc1 immediately when identity is installed and announces directory usability when machine key arrives`() {
         E2eContentHub.reset()
         assertNull(E2eContentHub.advertisedCaps(), "no identity installed means no capability to announce")
 
@@ -47,7 +47,9 @@ class E2eContentHubCapsTest {
         assertNotNull(installed, "installing with a writable store must create the device identity")
         var announcements = 0
         E2eContentHub.onDirectoryUsable = { announcements++ }
-        assertNull(E2eContentHub.advertisedCaps(), "identity without a usable peer directory is insufficient")
+        assertTrue(installed.canSeal(), "valid device identity enables enc1 negotiation on cold start")
+        assertEquals(listOf(E2eContentHub.CAP_ENC), E2eContentHub.advertisedCaps(), "cold-start app.hello must negotiate enc1")
+        assertEquals(0, announcements, "directory callback waits until a peer machine key is observed")
 
         val machine =
             buildJsonObject {
@@ -58,9 +60,9 @@ class E2eContentHubCapsTest {
             MsgType.MACHINES_UPDATE,
             buildJsonObject { put("upsert", buildJsonArray { add(machine) }) },
         )
-        assertFalse(installed.canSeal(), "a machine key without an agent mapping is insufficient")
-        assertNull(E2eContentHub.advertisedCaps(), "a machine key without an agent mapping is insufficient")
-        assertEquals(0, announcements, "the callback waits until the directory is usable")
+        assertTrue(installed.hasUsableDirectory(), "a valid machine pubkey makes the peer directory usable even with zero agents")
+        assertEquals(listOf(E2eContentHub.CAP_ENC), E2eContentHub.advertisedCaps())
+        assertEquals(1, announcements, "the usable transition announces once")
 
         val agent =
             buildJsonObject {
@@ -71,9 +73,8 @@ class E2eContentHubCapsTest {
             MsgType.AGENTS_UPDATE,
             buildJsonObject { put("upsert", buildJsonArray { add(agent) }) },
         )
-        assertTrue(installed.canSeal(), "the known agent's machine key can derive the content key")
         assertEquals(listOf(E2eContentHub.CAP_ENC), E2eContentHub.advertisedCaps())
-        assertEquals(1, announcements, "the usable transition announces once")
+        assertEquals(1, announcements, "later updates do not repeat the announcement")
 
         E2eContentHub.observe(MsgType.MACHINES_UPDATE, buildJsonObject { put("upsert", buildJsonArray {}) })
         E2eContentHub.observe(MsgType.AGENTS_UPDATE, buildJsonObject { put("upsert", buildJsonArray {}) })
@@ -87,21 +88,17 @@ class E2eContentHubCapsTest {
             MsgType.MACHINES_UPDATE,
             buildJsonObject { put("upsert", buildJsonArray { add(machine) }) },
         )
-        E2eContentHub.observe(
-            MsgType.AGENTS_UPDATE,
-            buildJsonObject { put("upsert", buildJsonArray { add(agent) }) },
-        )
         assertEquals(2, announcements, "reset permits a new usable-directory announcement")
     }
 
     @Test
-    fun `reinstalling over the same identity does not claim an unknown directory is usable`() {
+    fun `reinstalling over the same identity keeps enc1 capability and reuses persisted identity`() {
         E2eContentHub.install(store)
         val firstCaps = E2eContentHub.advertisedCaps()
 
         E2eContentHub.install(store)
 
-        assertNull(firstCaps)
+        assertEquals(listOf(E2eContentHub.CAP_ENC), firstCaps)
         assertEquals(firstCaps, E2eContentHub.advertisedCaps())
         assertEquals(1, keys.size, "re-installing must reuse the persisted identity, not create a second one")
     }

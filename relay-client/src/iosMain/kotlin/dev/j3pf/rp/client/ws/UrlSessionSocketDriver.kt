@@ -353,6 +353,7 @@ class UrlSessionSocketDriver : RelaySocketDriver<NSURLRequest, NSURLSessionWebSo
             open.store(CLOSED)
             cancelTimers()
             val response = socket.response as? NSHTTPURLResponse
+            socket.cancel()
             listener.onFailure(response?.statusCode?.toInt(), message)
             remove(socket)
         }

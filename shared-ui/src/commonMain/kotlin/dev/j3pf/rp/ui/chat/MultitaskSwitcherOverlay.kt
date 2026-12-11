@@ -732,7 +732,10 @@ fun AgentGalleryTile(
                         modifier = Modifier.weight(1f),
                     )
                     val firstPort = if (!agent.redacted && agent.online) agent.devPorts.firstOrNull() else null
-                    val isWorktree = !agent.redacted && dev.j3pf.rp.protocol.isManagedWorktreePath(agent.cwd)
+                    val isWorktree =
+                        !agent.redacted &&
+                            dev.j3pf.rp.protocol
+                                .isManagedWorktreePath(agent.cwd)
                     val ctxPct = agent.contextPercent
                     if (isWorktree) {
                         Text(

@@ -367,6 +367,7 @@ class SessionRepositoryLifecycleTest {
             assertTrue(sentPubkey != initialPubkey, "Post-logout pairing must generate and send a fresh device pubkey")
             assertEquals(loadOrCreateDeviceIdentity(secrets)!!.pubkeyBase64Url, sentPubkey)
             assertTrue(E2eContentHub.current() != null, "pair must reinstall E2eContentHub")
-            assertNull(E2eContentHub.advertisedCaps(), "reinstalled hub starts with clean peer directory")
+            assertEquals(listOf(E2eContentHub.CAP_ENC), E2eContentHub.advertisedCaps(), "B-01: reinstalled hub advertises enc1 immediately")
+            assertTrue(E2eContentHub.current()!!.knownKeyIds().isEmpty(), "reinstalled hub starts with clean peer directory")
         }
 }

@@ -214,6 +214,8 @@ class ChatRepository
                             ?.takeIf { epoch == null || it.epoch == null || it.epoch == epoch }
                             ?.let { runCatching { RpJson.decodeFromString(ChatPaginationMeta.serializer(), it.json) }.getOrNull() }
                     val earliestEventSeq = eventRecords.firstOrNull()?.seq
+                    val totalEntries = if (roomTruncated && earliestEventSeq == null) chatDao.entryCount(relayId, agentId) else entryRecords.size
+                    val droppedEntries = (totalEntries - entryRecords.size).coerceAtLeast(0)
                     s =
                         when {
                             roomTruncated && earliestEventSeq != null -> {
@@ -224,19 +226,21 @@ class ChatRepository
                                 )
                             }
 
-                            meta != null -> {
-                                s.copy(
-                                    hasMoreOlder = meta.hasMoreOlder || roomTruncated,
-                                    oldestSeq = meta.oldestSeq,
-                                    oldestEntryIndex = meta.oldestEntryIndex,
-                                )
-                            }
-
                             roomTruncated -> {
+                                val baseIndex = meta?.oldestEntryIndex ?: 0
+                                val computedOldestEntryIndex = (baseIndex + droppedEntries).coerceAtLeast(1)
                                 s.copy(
                                     hasMoreOlder = true,
                                     oldestSeq = null,
-                                    oldestEntryIndex = (fetched.size - records.size).coerceAtLeast(1),
+                                    oldestEntryIndex = computedOldestEntryIndex,
+                                )
+                            }
+
+                            meta != null -> {
+                                s.copy(
+                                    hasMoreOlder = meta.hasMoreOlder,
+                                    oldestSeq = meta.oldestSeq,
+                                    oldestEntryIndex = meta.oldestEntryIndex,
                                 )
                             }
 

@@ -30,7 +30,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import dev.j3pf.rp.ui.components.RpModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -60,6 +59,7 @@ import dev.j3pf.rp.protocol.GentleSessionsState
 import dev.j3pf.rp.protocol.GentleSubagentItem
 import dev.j3pf.rp.protocol.GentleSubagentsState
 import dev.j3pf.rp.protocol.formatCompactTokens
+import dev.j3pf.rp.ui.components.RpModalBottomSheet
 import dev.j3pf.rp.ui.theme.RpColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -880,7 +880,7 @@ private fun SubagentControlCard(
                             add(formatGentleCostUsd(item.usage.cost))
                         }
                         item.turns?.let { add("${it}t") }
-                        item.toolCalls?.let { add("${it} tools") }
+                        item.toolCalls?.let { add("$it tools") }
                     }.joinToString(" · ")
                 Text(
                     text = stats,

@@ -262,7 +262,7 @@ private enum KeychainStoreHelper {
                 readString(account: key, accessGroup: accessGroup)
             },
             onPut: { key, value, accessGroup in
-                writeString(account: key, value: value, accessGroup: accessGroup)
+                KotlinBoolean(bool: writeString(account: key, value: value, accessGroup: accessGroup))
             },
             onRemove: { key, accessGroup in
                 deleteItem(account: key, accessGroup: accessGroup)
@@ -307,7 +307,7 @@ private enum KeychainStoreHelper {
         }
     }
 
-    private static func writeString(account: String, value: String, accessGroup: String?) {
+    private static func writeString(account: String, value: String, accessGroup: String?) -> Bool {
         let data = Data(value.utf8)
         let query = baseQuery(account: account, accessGroup: accessGroup)
         let attributes: [String: Any] = [
@@ -322,12 +322,13 @@ private enum KeychainStoreHelper {
             status = SecItemAdd(addQuery as CFDictionary, nil)
         }
         if status == missingEntitlementStatus, accessGroup != nil {
-            writeString(account: account, value: value, accessGroup: nil)
-            return
+            return writeString(account: account, value: value, accessGroup: nil)
         }
         if status != errSecSuccess {
             logger.error("Keychain write failed with OSStatus=\(status, privacy: .public)")
+            return false
         }
+        return true
     }
 
     private static func deleteItem(account: String, accessGroup: String?) {

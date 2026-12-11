@@ -209,7 +209,13 @@ class HostRepository
         override suspend fun resumeAgent(agent: AgentSummary): HostResult<HostSpawned> {
             val sessionId = agent.agentId.substringAfter(':')
             val host = _hosts.value[agent.machineId]
-            val effectiveBackend = host?.defaultBackend ?: if (host?.backends?.herdr != null) "herdr" else null
+            val effectiveBackend =
+                host?.defaultBackend
+                    ?: when {
+                        host?.backends?.herdr != null -> "herdr"
+                        host?.backends?.rex != null -> "rex"
+                        else -> null
+                    }
             val target = if (effectiveBackend == "herdr") HerdrTarget(type = "workspace") else null
             return spawn(
                 HostSpawn(

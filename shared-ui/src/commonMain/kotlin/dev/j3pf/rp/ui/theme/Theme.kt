@@ -360,29 +360,8 @@ fun RpTheme(
 ) {
     val scheme: ColorScheme =
         when (themeChoice) {
-            RpThemeChoice.GENTLE_CUTE -> {
-                if (darkTheme) CuteDarkColors else CuteLightColors
-            }
-
-            RpThemeChoice.GENTLE_SEXY -> {
-                if (darkTheme) SexyDarkColors else SexyLightColors
-            }
-
-            RpThemeChoice.MOSHI -> {
-                if (darkTheme) MoshiDarkColors else MoshiLightColors
-            }
-
-            RpThemeChoice.TERMINAL_BLUE -> {
-                if (darkTheme) TerminalBlueDarkColors else TerminalBlueLightColors
-            }
-
-            RpThemeChoice.OMARCHY -> {
-                if (darkTheme) OmarchyDarkColors else OmarchyLightColors
-            }
-
-            RpThemeChoice.SYSTEM, RpThemeChoice.AUTO -> {
-                dynamicScheme ?: if (darkTheme) DefaultDarkColors else DefaultLightColors
-            }
+            RpThemeChoice.SYSTEM, RpThemeChoice.AUTO -> dynamicScheme ?: paletteFor(themeChoice, darkTheme)
+            else -> paletteFor(themeChoice, darkTheme)
         }
     val surfaces = remember(scheme) { computeRpSurfaceTokens(scheme) }
     CompositionLocalProvider(LocalRpSurfaces provides surfaces) {

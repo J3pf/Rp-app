@@ -16,6 +16,7 @@ import dev.j3pf.rp.domain.model.toModel
 import dev.j3pf.rp.protocol.AgentArchivedList
 import dev.j3pf.rp.protocol.AgentArchivedRequest
 import dev.j3pf.rp.protocol.AgentRef
+import dev.j3pf.rp.protocol.AgentStatus
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.AgentsUpdate
 import dev.j3pf.rp.protocol.AppWelcome
@@ -229,12 +230,13 @@ class AgentsRepository
             prev: AgentEntity?,
         ): AgentEntity {
             val entity = s.toEntity(relayId)
+            val isActive = s.status == AgentStatus.WORKING || s.status == AgentStatus.COMPACTING
             return if (prev != null) {
                 entity.copy(
                     todoCompleted =
                         if (s.todoTotal > 0) {
                             s.todoCompleted
-                        } else if (s.status == "working") {
+                        } else if (isActive) {
                             prev.todoCompleted
                         } else {
                             0
@@ -242,7 +244,7 @@ class AgentsRepository
                     todoTotal =
                         if (s.todoTotal > 0) {
                             s.todoTotal
-                        } else if (s.status == "working") {
+                        } else if (isActive) {
                             prev.todoTotal
                         } else {
                             0
@@ -250,7 +252,7 @@ class AgentsRepository
                     activeTask =
                         when {
                             s.activeTask != null -> s.activeTask
-                            s.status == "working" -> prev.activeTask
+                            isActive -> prev.activeTask
                             else -> null
                         },
                 )
@@ -378,7 +380,11 @@ class AgentsRepository
             secrets.current()?.relayId?.let { dao.clear(it) }
         }
 
-        private fun isHerdrManagedSession(agent: AgentSummary): Boolean = agent.herdr != null || agent.agentId.contains(":herdr:")
+        private fun isHerdrManagedSession(agent: AgentSummary): Boolean =
+            agent.herdr != null ||
+                agent.agentId.contains(":herdr:") ||
+                agent.agentId.contains(":rex:") ||
+                agent.launcher.equals("rex", ignoreCase = true)
 
         companion object {
             private const val BATCH_LOOKUP_CHUNK_SIZE = 500

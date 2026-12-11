@@ -41,6 +41,7 @@ import dev.j3pf.rp.protocol.PushNotify
 import dev.j3pf.rp.protocol.Ulid
 import dev.j3pf.rp.util.agentTitle
 import dev.j3pf.rp.util.lastSegment
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -523,11 +524,13 @@ class DirectPushService : LifecycleService() {
         val env = Envelope.parseOrNull(text) ?: return
         when (env.t) {
             MsgType.PUSH_NOTIFY ->
-                lifecycleScope.launch {
+                lifecycleScope.launch(Dispatchers.Default) {
                     idleStandby.value = false
                     val n = runCatching { env.body<PushNotify>() }.getOrNull() ?: return@launch
-                    router.handleDirect(n.k, n.body, n.pushId, n.enc)
-                    n.pushId?.let { socket.send(Envelope.of(MsgType.PUSH_ACK, PushAck(it)).encode()) }
+                    val handled = router.handleDirect(n.k, n.body, n.pushId, n.enc)
+                    if (handled) {
+                        n.pushId?.let { socket.send(Envelope.of(MsgType.PUSH_ACK, PushAck(it)).encode()) }
+                    }
                 }
             MsgType.PROMPT_OPENED, MsgType.PROMPT_RESOLVED -> {
                 if (env.t == MsgType.PROMPT_OPENED) {
@@ -536,7 +539,7 @@ class DirectPushService : LifecycleService() {
                 bus.publish(env)
             }
             MsgType.AGENTS_UPDATE ->
-                lifecycleScope.launch {
+                lifecycleScope.launch(Dispatchers.Default) {
                     val u = runCatching { env.body<AgentsUpdate>() }.getOrNull() ?: return@launch
                     runCatching { agents.applyAgentsUpdate(u) }
                     if (u.upsert.any { it.status == AgentStatus.WORKING || it.status == AgentStatus.COMPACTING }) {
@@ -544,7 +547,7 @@ class DirectPushService : LifecycleService() {
                     }
                 }
             MsgType.APP_WELCOME ->
-                lifecycleScope.launch {
+                lifecycleScope.launch(Dispatchers.Default) {
                     val w = runCatching { env.body<AppWelcome>() }.getOrNull() ?: return@launch
                     val working = w.agents.filter { it.status == AgentStatus.WORKING || it.status == AgentStatus.COMPACTING }
                     if (working.isNotEmpty()) {
@@ -640,8 +643,14 @@ class DirectPushService : LifecycleService() {
         private const val NOTIF_ID = 4200
         private const val IDLE_STANDBY_TIMEOUT_MS = 10 * 60_000L
 
+        private const val DIRECT_SOCKET_READ_TIMEOUT_SECONDS = 110L
+
         internal fun createDirectSocketClient(base: OkHttpClient): OkHttpClient =
-            base.newBuilder().pingInterval(0, TimeUnit.SECONDS).build()
+            base
+                .newBuilder()
+                .pingInterval(0, TimeUnit.SECONDS)
+                .readTimeout(DIRECT_SOCKET_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .build()
 
         internal fun encodeAppState(screenOn: Boolean): String =
             Envelope.of(MsgType.APP_STATE, AppState(screenOn = screenOn)).encode()

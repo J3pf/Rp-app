@@ -25,6 +25,7 @@ import dev.j3pf.rp.client.ws.RelaySocketListener
 import dev.j3pf.rp.client.ws.RelayWsClient
 import dev.j3pf.rp.data.crypto.DeviceKeyStore
 import dev.j3pf.rp.data.crypto.E2eContentHub
+import dev.j3pf.rp.data.crypto.MachineKeyCache
 import dev.j3pf.rp.data.crypto.SealResult
 import dev.j3pf.rp.data.crypto.loadOrCreateDeviceIdentity
 import dev.j3pf.rp.data.crypto.userMessage
@@ -54,6 +55,7 @@ import dev.j3pf.rp.protocol.AgentControlResult
 import dev.j3pf.rp.protocol.AgentEvent
 import dev.j3pf.rp.protocol.AgentHistory
 import dev.j3pf.rp.protocol.AgentRef
+import dev.j3pf.rp.protocol.AgentStatus
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.AgentsUpdate
 import dev.j3pf.rp.protocol.Answer
@@ -71,34 +73,32 @@ import dev.j3pf.rp.protocol.ErrorCodes
 import dev.j3pf.rp.protocol.HerdrLayout
 import dev.j3pf.rp.protocol.HerdrTarget
 import dev.j3pf.rp.protocol.HostDirs
+import dev.j3pf.rp.protocol.HostFileEntry
 import dev.j3pf.rp.protocol.HostFileExport
 import dev.j3pf.rp.protocol.HostFileExportResult
-import dev.j3pf.rp.protocol.HostFileEntry
 import dev.j3pf.rp.protocol.HostFileRead
 import dev.j3pf.rp.protocol.HostFileReadResult
 import dev.j3pf.rp.protocol.HostFilesList
 import dev.j3pf.rp.protocol.HostFilesListResult
-import dev.j3pf.rp.protocol.HostMemoryQuery
-import dev.j3pf.rp.protocol.HostMemoryResult
-import dev.j3pf.rp.protocol.HostPreviewOpen
-import dev.j3pf.rp.protocol.HostPreviewOpened
-import dev.j3pf.rp.protocol.HostTermInput
-import dev.j3pf.rp.protocol.HostTermInputResult
-import dev.j3pf.rp.protocol.HostTermSnapshot
-import dev.j3pf.rp.protocol.HostTermSnapshotResult
-import dev.j3pf.rp.protocol.resolvePreviewUrl
 import dev.j3pf.rp.protocol.HostGitDiff
 import dev.j3pf.rp.protocol.HostGitDiffResult
 import dev.j3pf.rp.protocol.HostGitDiscard
 import dev.j3pf.rp.protocol.HostInfo
 import dev.j3pf.rp.protocol.HostListDirs
 import dev.j3pf.rp.protocol.HostMachineRef
+import dev.j3pf.rp.protocol.HostMemoryQuery
+import dev.j3pf.rp.protocol.HostMemoryResult
+import dev.j3pf.rp.protocol.HostPreviewOpen
+import dev.j3pf.rp.protocol.HostPreviewOpened
 import dev.j3pf.rp.protocol.HostSpawn
+import dev.j3pf.rp.protocol.HostTermInput
+import dev.j3pf.rp.protocol.HostTermInputResult
+import dev.j3pf.rp.protocol.HostTermSnapshot
+import dev.j3pf.rp.protocol.HostTermSnapshotResult
 import dev.j3pf.rp.protocol.HostWorktreeRemove
 import dev.j3pf.rp.protocol.HostWorktreeRemoveResult
 import dev.j3pf.rp.protocol.HostWorktreeSpec
 import dev.j3pf.rp.protocol.HostsUpdate
-import dev.j3pf.rp.protocol.isManagedWorktreePath
 import dev.j3pf.rp.protocol.MachinePatch
 import dev.j3pf.rp.protocol.MachinePrefs
 import dev.j3pf.rp.protocol.MachineSummary
@@ -117,9 +117,12 @@ import dev.j3pf.rp.protocol.PromptCategory
 import dev.j3pf.rp.protocol.PromptResolved
 import dev.j3pf.rp.protocol.QuietHours
 import dev.j3pf.rp.protocol.ResolvedBy
+import dev.j3pf.rp.protocol.RpJson
 import dev.j3pf.rp.protocol.Ulid
 import dev.j3pf.rp.protocol.UserMessage
+import dev.j3pf.rp.protocol.isManagedWorktreePath
 import dev.j3pf.rp.protocol.normalized
+import dev.j3pf.rp.protocol.resolvePreviewUrl
 import dev.j3pf.rp.ui.agents.AgentsUiState
 import dev.j3pf.rp.ui.agents.MachineGroup
 import dev.j3pf.rp.ui.agents.indexOpenPromptsByAgent
@@ -182,6 +185,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.jsonObject
 
 /** Default [BiometricAuthorizer] for non-device/headless environments. */
 object PermissiveBiometricAuthorizer : BiometricAuthorizer {
@@ -217,17 +221,27 @@ class SharedAppController(
     private val onFileDownloaded: ((HostFileExportResult, ByteArray) -> Unit)? = null,
     private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
     val consecutiveFailures: StateFlow<Int> = MutableStateFlow(0),
+    private val onDisposePlatform: () -> Unit = {},
+    private val onSessionClearedPlatform: () -> Unit = {},
+    private val onOpenSystemSettingsPlatform: (() -> Unit)? = null,
+    val showBatterySettings: Boolean = true,
 ) {
+    private val directoryUsableHandler: () -> Unit = { sendAppHello() }
+
     init {
         // Modo directo: si el almacén de secretos también guarda el par E2E, desde aquí los campos
         // sellados llegan descifrados al resto de la app (Android lo instala en su Application).
-        (secrets as? DeviceKeyStore)?.let { E2eContentHub.install(it) { secrets.current()?.fingerprint } }
+        runCatching {
+            (secrets as? DeviceKeyStore)?.let {
+                E2eContentHub.install(it, machineKeyCache = secrets as? MachineKeyCache) { secrets.current()?.fingerprint }
+            }
+        }
         // Mismo gancho que en Android: `Envelope.parse` entrega el cuerpo ya descifrado a todo el que lo
         // lea, y el directorio de claves (`app.welcome`, `machines.update`, `agents.update`) se alimenta
         // en esa misma pasada. Fuera de toda rama de éxito: un descifrado fallido no debe impedir
         // aprender la clave del mensaje siguiente.
         ContentCodec.unseal = E2eContentHub::resolve
-        E2eContentHub.onDirectoryUsable = { sendAppHello() }
+        E2eContentHub.onDirectoryUsable = directoryUsableHandler
     }
 
     private val storeLock = RelayLock()
@@ -254,7 +268,8 @@ class SharedAppController(
             invalidResponse = { IllegalStateException(it) },
         )
 
-    private val _settings = MutableStateFlow(AppSettings())
+    private val _settings =
+        MutableStateFlow((settingsStore as? KeyValueSettingsStore)?.state?.value ?: AppSettings())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
     private val _currentRoute =
@@ -299,6 +314,7 @@ class SharedAppController(
     val appLockMessage: StateFlow<String?> = _appLockMessage.asStateFlow()
 
     private var backgroundedAtMs: Long = 0L
+    private var wasBackgrounded: Boolean = false
     private var unlockJob: Job? = null
 
     private val _interactiveUnavailable = MutableStateFlow(false)
@@ -382,6 +398,9 @@ class SharedAppController(
     private val chatHistoryStore = LinkedHashMap<String, ChatState>()
     private val activeChatSessions = mutableMapOf<String, ChatSession>()
     private val outboxStore = mutableMapOf<String, UserMessage>()
+    private val pendingPromptAnswers = LinkedHashMap<String, Answer>()
+    private val _memoryWarningTick = MutableStateFlow(0)
+    val memoryWarningTick: StateFlow<Int> = _memoryWarningTick.asStateFlow()
 
     internal val cachedChatHistoryCount: Int
         get() = storeLock.withLock { chatHistoryStore.size }
@@ -391,9 +410,9 @@ class SharedAppController(
     internal fun cachedChatState(agentId: String): ChatState? = storeLock.withLock { chatHistoryStore[agentId] }
 
     internal val hasPendingMeshBubbleCleanupJob: Boolean
-        get() = meshBubbleCleanupJob?.isActive == true
+        get() = storeLock.withLock { meshBubbleCleanupJob?.isActive == true }
 
-    /** Evicts inactive cached chat histories under OS memory pressure (e.g. iOS memory warning). */
+    /** Evicts inactive cached chat histories and signals image caches under OS memory pressure (e.g. iOS memory warning). */
     fun onMemoryWarning() {
         storeLock.withLock {
             if (activeChatSessions.isEmpty()) {
@@ -402,6 +421,7 @@ class SharedAppController(
                 chatHistoryStore.keys.retainAll(activeChatSessions.keys)
             }
         }
+        _memoryWarningTick.update { it + 1 }
     }
 
     private fun getChatHistoryLocked(agentId: String): ChatState? {
@@ -599,6 +619,7 @@ class SharedAppController(
                         storeLock.withLock {
                             chatHistoryStore.clear()
                             outboxStore.clear()
+                            pendingPromptAnswers.clear()
                             drafts.clear()
                         }
                         _machines.value = emptyList()
@@ -629,11 +650,18 @@ class SharedAppController(
 
                     override fun onSessionPaired() {
                         E2eContentHub.reset()
-                        (secrets as? DeviceKeyStore)?.let { E2eContentHub.install(it) { secrets.current()?.fingerprint } }
+                        (secrets as? MachineKeyCache)?.clearMachinePubkeys()
+                        runCatching {
+                            (secrets as? DeviceKeyStore)?.let {
+                                E2eContentHub.install(it, machineKeyCache = secrets as? MachineKeyCache) { secrets.current()?.fingerprint }
+                            }
+                        }
                     }
 
                     override fun onSessionCleared() {
+                        (secrets as? MachineKeyCache)?.clearMachinePubkeys()
                         E2eContentHub.reset()
+                        onSessionClearedPlatform()
                     }
 
                     override suspend fun directPush(): Boolean = _settings.value.directPush
@@ -764,6 +792,7 @@ class SharedAppController(
             connState.collect { st ->
                 if (st == ConnState.Connected) {
                     chatDeliveryPolicy.flushOutbox()
+                    flushPendingPromptAnswers()
                     if (_currentRoute.value is MeshRoute) {
                         sendMeshSubscribe(_meshState.value.selectedMachineId)
                     }
@@ -865,13 +894,12 @@ class SharedAppController(
                         val a = raw.normalized()
                         val prev = prevById[a.agentId]
                         val count = counts[a.agentId] ?: a.openPromptCount
-                        val activeTask = a.activeTask ?: if (a.status == "working") prev?.activeTask else null
+                        val isActive = a.status == AgentStatus.WORKING || a.status == AgentStatus.COMPACTING
+                        val activeTask = a.activeTask ?: if (isActive) prev?.activeTask else null
                         val todoCompleted =
-                            if (a.todoTotal >
-                                0
-                            ) {
+                            if (a.todoTotal > 0) {
                                 a.todoCompleted
-                            } else if (a.status == "working") {
+                            } else if (isActive) {
                                 (prev?.todoCompleted ?: 0)
                             } else {
                                 0
@@ -879,7 +907,7 @@ class SharedAppController(
                         val todoTotal =
                             if (a.todoTotal > 0) {
                                 a.todoTotal
-                            } else if (a.status == "working") {
+                            } else if (isActive) {
                                 (prev?.todoTotal ?: 0)
                             } else {
                                 0
@@ -920,13 +948,12 @@ class SharedAppController(
                         val a = raw.normalized()
                         val prev = map[a.agentId]
                         val count = counts[a.agentId] ?: a.openPromptCount
-                        val activeTask = a.activeTask ?: if (a.status == "working") prev?.activeTask else null
+                        val isActive = a.status == AgentStatus.WORKING || a.status == AgentStatus.COMPACTING
+                        val activeTask = a.activeTask ?: if (isActive) prev?.activeTask else null
                         val todoCompleted =
-                            if (a.todoTotal >
-                                0
-                            ) {
+                            if (a.todoTotal > 0) {
                                 a.todoCompleted
-                            } else if (a.status == "working") {
+                            } else if (isActive) {
                                 (prev?.todoCompleted ?: 0)
                             } else {
                                 0
@@ -934,7 +961,7 @@ class SharedAppController(
                         val todoTotal =
                             if (a.todoTotal > 0) {
                                 a.todoTotal
-                            } else if (a.status == "working") {
+                            } else if (isActive) {
                                 (prev?.todoTotal ?: 0)
                             } else {
                                 0
@@ -961,6 +988,7 @@ class SharedAppController(
 
             MsgType.PROMPT_RESOLVED -> {
                 val resolved = runCatching { env.body<PromptResolved>() }.getOrNull() ?: return
+                storeLock.withLock { pendingPromptAnswers.remove(resolved.promptId) }
                 _openPrompts.update { list ->
                     list.filterNot { it.promptId == resolved.promptId }
                 }
@@ -995,19 +1023,32 @@ class SharedAppController(
         }
     }
 
+    fun openSystemSettings() {
+        onOpenSystemSettingsPlatform?.invoke()
+    }
+
     fun dispose() {
         if (_currentRoute.value is MeshRoute) {
             sendMeshUnsubscribe()
         }
-        meshRefreshJob?.cancel()
-        meshRefreshJob = null
-        meshBubbleCleanupJob?.cancel()
-        meshBubbleCleanupJob = null
+        storeLock.withLock {
+            meshRefreshJob?.cancel()
+            meshRefreshJob = null
+            meshBubbleCleanupJob?.cancel()
+            meshBubbleCleanupJob = null
+        }
         unlockJob?.cancel()
         unlockJob = null
+        if (E2eContentHub.onDirectoryUsable === directoryUsableHandler) {
+            E2eContentHub.onDirectoryUsable = null
+        }
         stopSocketConnection()
         chatSessions.clear()
-        storeLock.withLock { activeChatSessions.clear() }
+        storeLock.withLock {
+            activeChatSessions.clear()
+            pendingPromptAnswers.clear()
+        }
+        onDisposePlatform()
     }
 
     // ───────────────────────────── Navigation ─────────────────────────────
@@ -1035,12 +1076,23 @@ class SharedAppController(
 
     fun onAppBackgrounded() {
         backgroundedAtMs = currentTimeMillis()
+        wasBackgrounded = true
         stopSocketConnection()
     }
 
     fun onAppForegrounded() {
         val bgAt = backgroundedAtMs
+        val resumedFromBackground = wasBackgrounded
         backgroundedAtMs = 0L
+        wasBackgrounded = false
+        secrets.reloadIfNeeded()
+        if (E2eContentHub.current() == null) {
+            runCatching {
+                (secrets as? DeviceKeyStore)?.let {
+                    E2eContentHub.install(it, machineKeyCache = secrets as? MachineKeyCache) { secrets.current()?.fingerprint }
+                }
+            }
+        }
         val hasSession = secrets.current() != null
         if (_settings.value.appLock && hasSession && bgAt > 0L) {
             if (currentTimeMillis() - bgAt > APP_LOCK_TIMEOUT_MS) {
@@ -1049,8 +1101,12 @@ class SharedAppController(
             }
         }
         if (hasSession) {
-            startSocketConnection()
-            forceRetrySocketConnection()
+            if (resumedFromBackground) {
+                startSocketConnection()
+            } else {
+                startSocketConnection()
+                forceRetrySocketConnection()
+            }
             refreshAll()
         }
     }
@@ -1097,6 +1153,8 @@ class SharedAppController(
                                 }
                             }
                             _archivedNextBefore.value = res.nextBefore
+                        } else {
+                            _archivedError.value = "Respuesta inválida del relay"
                         }
                     }
                     is WsReply.Error -> {
@@ -1214,32 +1272,37 @@ class SharedAppController(
     // ───────────────────────────── Agents & Prompts ─────────────────────────────
 
     fun refreshAll() {
-        val session = secrets.current() ?: return
+        secrets.current() ?: return
         retrySocketConnection()
         if (isSocketConnected()) {
-            wsClient.send(
-                Envelope.of(
-                    MsgType.APP_HELLO,
-                    AppHello(
-                        deviceId = session.deviceId,
-                        app = AppInfo(version = appVersion),
-                        caps = E2eContentHub.advertisedCaps(),
-                    ),
-                ),
-            )
+            sendAppHello()
         }
         scope.launch {
             refreshingAgents.value = true
-            when (val mRes = httpClient.machines()) {
-                is ApiResult.Ok -> _machines.value = mRes.value
-                else -> {}
+            try {
+                when (val mRes = httpClient.machines()) {
+                    is ApiResult.Ok -> {
+                        _machines.value = mRes.value
+                        runCatching {
+                            val body =
+                                RpJson
+                                    .encodeToJsonElement(
+                                        MachinesUpdate.serializer(),
+                                        MachinesUpdate(upsert = mRes.value),
+                                    ).jsonObject
+                            E2eContentHub.observe(MsgType.MACHINES_UPDATE, body)
+                        }
+                    }
+                    else -> {}
+                }
+                when (val pRes = httpClient.openPrompts()) {
+                    is ApiResult.Ok -> _openPrompts.value = pRes.value
+                    else -> {}
+                }
+                syncAgentPromptCounts()
+            } finally {
+                refreshingAgents.value = false
             }
-            when (val pRes = httpClient.openPrompts()) {
-                is ApiResult.Ok -> _openPrompts.value = pRes.value
-                else -> {}
-            }
-            syncAgentPromptCounts()
-            refreshingAgents.value = false
         }
     }
 
@@ -1578,6 +1641,7 @@ class SharedAppController(
                     }
 
                     is AnswerOutcome.Queued -> {
+                        enqueuePendingPromptAnswer(promptId, answer)
                         if (_activePromptId.value == promptId) {
                             _promptSheetState.value =
                                 PromptSheetChromeState.Queued("Sin conexión — respuesta en cola")
@@ -1594,6 +1658,58 @@ class SharedAppController(
                     val remaining = _busyPromptIds.value - promptId
                     _busyPromptIds.value = remaining
                     _busyPromptId.value = remaining.firstOrNull()
+                }
+            }
+        }
+    }
+
+    private fun enqueuePendingPromptAnswer(
+        promptId: String,
+        answer: Answer,
+    ) {
+        storeLock.withLock {
+            pendingPromptAnswers.remove(promptId)
+            pendingPromptAnswers[promptId] = answer
+            while (pendingPromptAnswers.size > MAX_PENDING_PROMPT_ANSWERS) {
+                val oldestKey = pendingPromptAnswers.keys.firstOrNull() ?: break
+                pendingPromptAnswers.remove(oldestKey)
+            }
+        }
+    }
+
+    private suspend fun flushPendingPromptAnswers() {
+        val snapshot = storeLock.withLock { pendingPromptAnswers.entries.map { it.key to it.value } }
+        if (snapshot.isEmpty()) return
+        for ((promptId, answer) in snapshot) {
+            val outcome = httpClient.answerPrompt(promptId, answer)
+            when (outcome) {
+                is AnswerOutcome.Sent, is AnswerOutcome.AlreadyResolved -> {
+                    storeLock.withLock { pendingPromptAnswers.remove(promptId) }
+                    _openPrompts.update { list -> list.filterNot { it.promptId == promptId } }
+                    syncAgentPromptCounts()
+                    if (_activePromptId.value == promptId) {
+                        _activePromptId.value = null
+                    }
+                    bus.publish(
+                        Envelope.of(
+                            MsgType.PROMPT_RESOLVED,
+                            PromptResolved(
+                                promptId = promptId,
+                                by = ResolvedBy.REMOTE,
+                                answer = if (outcome is AnswerOutcome.Sent) answer else null,
+                            ),
+                        ),
+                    )
+                }
+
+                is AnswerOutcome.Failed -> {
+                    storeLock.withLock { pendingPromptAnswers.remove(promptId) }
+                    _actionMessage.value = outcome.message
+                }
+
+                is AnswerOutcome.Queued -> {
+                    // Still offline / 5xx: keep queued for the next reconnect.
+                    break
                 }
             }
         }
@@ -1633,11 +1749,12 @@ class SharedAppController(
         working: Boolean,
         agent: AgentSummary? = _agents.value.firstOrNull { it.agentId == session.agentId },
         onSent: () -> Unit = {},
+        asCommandOverride: Boolean? = null,
     ) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
         val isSlash = trimmed.startsWith("/")
-        val asCommand = isSlash && (choice == DeliveryChoice.COMMAND || choice == DeliveryChoice.AUTO)
+        val asCommand = asCommandOverride ?: (isSlash && (choice == DeliveryChoice.COMMAND || choice == DeliveryChoice.AUTO))
         val method =
             when (choice) {
                 DeliveryChoice.TYPED -> DeliveryMethod.INTERACTIVE
@@ -1719,16 +1836,43 @@ class SharedAppController(
         _showDiffSheet.value = true
         _diffLoading.value = true
         scope.launch {
-            val reply =
-                wsClient.request(
-                    Envelope.of(MsgType.HOST_GIT_DIFF, HostGitDiff(machineId = target.machineId, cwd = cwd, path = targetFile)),
-                )
-            if (reply is WsReply.Ok) {
-                val diff = runCatching { reply.envelope.body<HostGitDiffResult>() }.getOrNull()
-                _diffResult.value = diff
-                _selectedDiffFile.value = targetFile ?: diff?.files?.firstOrNull()?.path
+            try {
+                when (
+                    val reply =
+                        wsClient.request(
+                            Envelope.of(MsgType.HOST_GIT_DIFF, HostGitDiff(machineId = target.machineId, cwd = cwd, path = targetFile)),
+                        )
+                ) {
+                    is WsReply.Ok -> {
+                        val diff = runCatching { reply.envelope.body<HostGitDiffResult>() }.getOrNull()
+                        if (diff != null) {
+                            _diffResult.value = diff
+                            _selectedDiffFile.value = targetFile ?: diff.files.firstOrNull()?.path
+                        } else {
+                            _actionMessage.value = "Respuesta inválida al cargar cambios"
+                        }
+                    }
+
+                    is WsReply.Error -> {
+                        _actionMessage.value =
+                            if (reply.message.isNotBlank()) {
+                                "No se pudo cargar el diff: ${reply.message}"
+                            } else {
+                                "No se pudo cargar el diff: ${reply.code}"
+                            }
+                    }
+
+                    WsReply.Timeout -> {
+                        _actionMessage.value = "Tiempo de espera agotado al cargar cambios"
+                    }
+
+                    WsReply.NotConnected -> {
+                        _actionMessage.value = "Sin conexión con el relay"
+                    }
+                }
+            } finally {
+                _diffLoading.value = false
             }
-            _diffLoading.value = false
         }
     }
 
@@ -1891,21 +2035,18 @@ class SharedAppController(
     suspend fun setGentlePermissionMode(
         agent: AgentSummary?,
         mode: String,
-    ): Result<AgentControlResult> =
-        sendGentleControl(agent = agent, action = "set_permission_mode", mode = mode)
+    ): Result<AgentControlResult> = sendGentleControl(agent = agent, action = "set_permission_mode", mode = mode)
 
     suspend fun setGentleReviewMode(
         agent: AgentSummary?,
         enabled: Boolean,
         scope: String = "clone",
-    ): Result<AgentControlResult> =
-        sendGentleControl(agent = agent, action = "set_review_mode", enabled = enabled, scope = scope)
+    ): Result<AgentControlResult> = sendGentleControl(agent = agent, action = "set_review_mode", enabled = enabled, scope = scope)
 
     suspend fun cancelGentleSubagent(
         agent: AgentSummary?,
         taskId: String,
-    ): Result<AgentControlResult> =
-        sendGentleControl(agent = agent, action = "cancel_subagent", taskId = taskId.trim().take(128))
+    ): Result<AgentControlResult> = sendGentleControl(agent = agent, action = "cancel_subagent", taskId = taskId.trim().take(128))
 
     suspend fun applyGentleProfile(
         agent: AgentSummary?,
@@ -1927,8 +2068,7 @@ class SharedAppController(
     suspend fun switchGentleSession(
         agent: AgentSummary?,
         sessionId: String,
-    ): Result<AgentControlResult> =
-        sendGentleControl(agent = agent, action = "switch_session", sessionId = sessionId.trim().take(256))
+    ): Result<AgentControlResult> = sendGentleControl(agent = agent, action = "switch_session", sessionId = sessionId.trim().take(256))
 
     private suspend fun sendGentleControl(
         agent: AgentSummary?,
@@ -1997,7 +2137,9 @@ class SharedAppController(
         }
     }
 
-    private val termUnlock = dev.j3pf.rp.ui.chat.TermUnlockWindow()
+    private val termUnlock =
+        dev.j3pf.rp.ui.chat
+            .TermUnlockWindow()
 
     fun clearTermUnlock() {
         termUnlock.clear()
@@ -2255,34 +2397,40 @@ class SharedAppController(
     ) {
         _newAgentForm.update { it.copy(loadingDirs = true, error = null) }
         scope.launch {
-            val reply = wsClient.request(Envelope.of(MsgType.HOST_LIST_DIRS, HostListDirs(machineId, path), id = newId()))
-            when (reply) {
-                is WsReply.Ok -> {
-                    val hostDirs = runCatching { reply.envelope.body<HostDirs>() }.getOrNull()
-                    val dirs = hostDirs?.dirs?.sorted().orEmpty()
-                    val workspaces = hostDirs?.workspaces.orEmpty()
-                    _newAgentForm.update {
-                        if (it.machineId != machineId || it.path != path) return@update it
-                        it.copy(
-                            dirs = dirs,
-                            workspaces = if (workspaces.isNotEmpty()) workspaces else it.workspaces,
-                            loadingDirs = false,
-                        )
+            try {
+                val reply = wsClient.request(Envelope.of(MsgType.HOST_LIST_DIRS, HostListDirs(machineId, path), id = newId()))
+                when (reply) {
+                    is WsReply.Ok -> {
+                        val hostDirs = runCatching { reply.envelope.body<HostDirs>() }.getOrNull()
+                        val dirs = hostDirs?.dirs?.sorted().orEmpty()
+                        val workspaces = hostDirs?.workspaces.orEmpty()
+                        _newAgentForm.update {
+                            if (it.machineId != machineId || it.path != path) return@update it
+                            it.copy(
+                                dirs = dirs,
+                                workspaces = if (workspaces.isNotEmpty()) workspaces else it.workspaces,
+                                loadingDirs = false,
+                            )
+                        }
+                    }
+
+                    is WsReply.Error -> {
+                        _newAgentForm.update {
+                            if (it.machineId != machineId || it.path != path) return@update it
+                            it.copy(dirs = emptyList(), loadingDirs = false, error = reply.message.ifEmpty { reply.code })
+                        }
+                    }
+
+                    else -> {
+                        _newAgentForm.update {
+                            if (it.machineId != machineId || it.path != path) return@update it
+                            it.copy(dirs = emptyList(), loadingDirs = false)
+                        }
                     }
                 }
-
-                is WsReply.Error -> {
-                    _newAgentForm.update {
-                        if (it.machineId != machineId || it.path != path) return@update it
-                        it.copy(dirs = emptyList(), loadingDirs = false, error = reply.message.ifEmpty { reply.code })
-                    }
-                }
-
-                else -> {
-                    _newAgentForm.update {
-                        if (it.machineId != machineId || it.path != path) return@update it
-                        it.copy(dirs = emptyList(), loadingDirs = false)
-                    }
+            } finally {
+                _newAgentForm.update {
+                    if (it.machineId == machineId && it.path == path && it.loadingDirs) it.copy(loadingDirs = false) else it
                 }
             }
         }
@@ -2292,14 +2440,15 @@ class SharedAppController(
         val machineId = _newAgentForm.value.machineId ?: return
         _newAgentForm.update { it.copy(loadingLayout = true) }
         scope.launch {
-            val reply = wsClient.request(Envelope.of(MsgType.HOST_HERDR_LAYOUT, HostMachineRef(machineId), id = newId()))
-            val layout =
+            var layout: HerdrLayout? = null
+            try {
+                val reply = wsClient.request(Envelope.of(MsgType.HOST_HERDR_LAYOUT, HostMachineRef(machineId), id = newId()))
                 if (reply is WsReply.Ok) {
-                    runCatching { reply.envelope.body<HerdrLayout>() }.getOrNull()
-                } else {
-                    null
+                    layout = runCatching { reply.envelope.body<HerdrLayout>() }.getOrNull()
                 }
-            _newAgentForm.update { it.copy(layout = layout, loadingLayout = false) }
+            } finally {
+                _newAgentForm.update { it.copy(layout = layout, loadingLayout = false) }
+            }
         }
     }
 
@@ -2419,35 +2568,37 @@ class SharedAppController(
     }
 
     private fun applyMeshSnapshot(snapshot: MeshSnapshot) {
-        _meshState.update { current ->
-            val machineId = current.selectedMachineId
-            val machineChips = buildMeshMachineChips(_machines.value, snapshot)
-            val groupChips = buildMeshGroupChips(snapshot, machineId)
-            var nextGroupId = current.selectedGroupId
-            if (nextGroupId != null && groupChips.none { it.groupId == nextGroupId }) {
-                nextGroupId = null
+        storeLock.withLock {
+            _meshState.update { current ->
+                val machineId = current.selectedMachineId
+                val machineChips = buildMeshMachineChips(_machines.value, snapshot)
+                val groupChips = buildMeshGroupChips(snapshot, machineId)
+                var nextGroupId = current.selectedGroupId
+                if (nextGroupId != null && groupChips.none { it.groupId == nextGroupId }) {
+                    nextGroupId = null
+                }
+                if (nextGroupId == null && groupChips.isNotEmpty()) {
+                    nextGroupId = mostActiveMeshGroup(snapshot, groupChips, machineId)
+                }
+                val (nextState, nextFingerprint) =
+                    current
+                        .copy(
+                            isLoading = false,
+                            snapshot = snapshot,
+                            selectedGroupId = nextGroupId,
+                            machineChips = machineChips,
+                            groupChips = groupChips,
+                            errorMessage = null,
+                        ).withComputedLayout(
+                            meshLayoutEngine,
+                            meshViewportWidth,
+                            meshViewportHeight,
+                            lastMeshTopologyFingerprint,
+                            meshCardHeights,
+                        )
+                lastMeshTopologyFingerprint = nextFingerprint
+                nextState
             }
-            if (nextGroupId == null && groupChips.isNotEmpty()) {
-                nextGroupId = mostActiveMeshGroup(snapshot, groupChips, machineId)
-            }
-            val (nextState, nextFingerprint) =
-                current
-                    .copy(
-                        isLoading = false,
-                        snapshot = snapshot,
-                        selectedGroupId = nextGroupId,
-                        machineChips = machineChips,
-                        groupChips = groupChips,
-                        errorMessage = null,
-                    ).withComputedLayout(
-                        meshLayoutEngine,
-                        meshViewportWidth,
-                        meshViewportHeight,
-                        lastMeshTopologyFingerprint,
-                        meshCardHeights,
-                    )
-            lastMeshTopologyFingerprint = nextFingerprint
-            nextState
         }
     }
 
@@ -2469,26 +2620,28 @@ class SharedAppController(
     }
 
     private fun scheduleMeshBubbleCleanup() {
-        meshBubbleCleanupJob?.cancel()
-        val earliest =
-            _meshState.value.activeBubbles.minOfOrNull { it.expiresAtMs } ?: run {
-                meshBubbleCleanupJob = null
-                return
-            }
-        val waitMs = (earliest - currentTimeMillis()).coerceAtLeast(0L)
-        meshBubbleCleanupJob =
-            scope.launch {
-                if (waitMs > 0L) delay(waitMs)
-                val pruneNow = currentTimeMillis()
-                _meshState.update { st ->
-                    st.copy(activeBubbles = st.activeBubbles.filter { it.expiresAtMs > pruneNow })
-                }
-                if (_meshState.value.activeBubbles.isNotEmpty()) {
-                    scheduleMeshBubbleCleanup()
-                } else {
+        storeLock.withLock {
+            meshBubbleCleanupJob?.cancel()
+            val earliest =
+                _meshState.value.activeBubbles.minOfOrNull { it.expiresAtMs } ?: run {
                     meshBubbleCleanupJob = null
+                    return@withLock
                 }
-            }
+            val waitMs = (earliest - currentTimeMillis()).coerceAtLeast(0L)
+            meshBubbleCleanupJob =
+                scope.launch {
+                    if (waitMs > 0L) delay(waitMs)
+                    val pruneNow = currentTimeMillis()
+                    _meshState.update { st ->
+                        st.copy(activeBubbles = st.activeBubbles.filter { it.expiresAtMs > pruneNow })
+                    }
+                    if (_meshState.value.activeBubbles.isNotEmpty()) {
+                        scheduleMeshBubbleCleanup()
+                    } else {
+                        storeLock.withLock { meshBubbleCleanupJob = null }
+                    }
+                }
+        }
     }
 
     fun toggleMeshListView() {
@@ -2497,50 +2650,54 @@ class SharedAppController(
 
     fun selectMeshMachine(machineId: String?) {
         scope.launch { settingsStore.setMeshSelectedMachine(machineId) }
-        _meshState.update { current ->
-            val snapshot = current.snapshot
-            val groupChips = buildMeshGroupChips(snapshot, machineId)
-            var nextGroup = current.selectedGroupId
-            if (snapshot != null) {
-                if (nextGroup != null && groupChips.none { it.groupId == nextGroup }) nextGroup = null
-                if (nextGroup == null && groupChips.isNotEmpty()) {
-                    nextGroup = mostActiveMeshGroup(snapshot, groupChips, machineId)
+        storeLock.withLock {
+            _meshState.update { current ->
+                val snapshot = current.snapshot
+                val groupChips = buildMeshGroupChips(snapshot, machineId)
+                var nextGroup = current.selectedGroupId
+                if (snapshot != null) {
+                    if (nextGroup != null && groupChips.none { it.groupId == nextGroup }) nextGroup = null
+                    if (nextGroup == null && groupChips.isNotEmpty()) {
+                        nextGroup = mostActiveMeshGroup(snapshot, groupChips, machineId)
+                    }
                 }
+                val (nextState, nextFingerprint) =
+                    current
+                        .copy(
+                            selectedMachineId = machineId,
+                            selectedGroupId = nextGroup,
+                            groupChips = groupChips,
+                        ).withComputedLayout(
+                            meshLayoutEngine,
+                            meshViewportWidth,
+                            meshViewportHeight,
+                            lastMeshTopologyFingerprint,
+                            meshCardHeights,
+                        )
+                lastMeshTopologyFingerprint = nextFingerprint
+                nextState
             }
-            val (nextState, nextFingerprint) =
-                current
-                    .copy(
-                        selectedMachineId = machineId,
-                        selectedGroupId = nextGroup,
-                        groupChips = groupChips,
-                    ).withComputedLayout(
-                        meshLayoutEngine,
-                        meshViewportWidth,
-                        meshViewportHeight,
-                        lastMeshTopologyFingerprint,
-                        meshCardHeights,
-                    )
-            lastMeshTopologyFingerprint = nextFingerprint
-            nextState
         }
         refreshMesh(machineId)
     }
 
     fun selectMeshGroup(groupId: String?) {
         scope.launch { settingsStore.setMeshSelectedGroup(groupId) }
-        _meshState.update { current ->
-            val (nextState, nextFingerprint) =
-                current
-                    .copy(selectedGroupId = groupId)
-                    .withComputedLayout(
-                        meshLayoutEngine,
-                        meshViewportWidth,
-                        meshViewportHeight,
-                        lastMeshTopologyFingerprint,
-                        meshCardHeights,
-                    )
-            lastMeshTopologyFingerprint = nextFingerprint
-            nextState
+        storeLock.withLock {
+            _meshState.update { current ->
+                val (nextState, nextFingerprint) =
+                    current
+                        .copy(selectedGroupId = groupId)
+                        .withComputedLayout(
+                            meshLayoutEngine,
+                            meshViewportWidth,
+                            meshViewportHeight,
+                            lastMeshTopologyFingerprint,
+                            meshCardHeights,
+                        )
+                lastMeshTopologyFingerprint = nextFingerprint
+                nextState
+            }
         }
     }
 
@@ -2550,38 +2707,42 @@ class SharedAppController(
     ) {
         val w = width.coerceAtLeast(1f)
         val h = height.coerceAtLeast(1f)
-        if (w == meshViewportWidth && h == meshViewportHeight && _meshState.value.layoutResult != null) return
-        meshViewportWidth = w
-        meshViewportHeight = h
-        _meshState.update { current ->
-            val (nextState, nextFingerprint) =
-                current.withComputedLayout(
-                    meshLayoutEngine,
-                    meshViewportWidth,
-                    meshViewportHeight,
-                    lastMeshTopologyFingerprint,
-                    meshCardHeights,
-                )
-            lastMeshTopologyFingerprint = nextFingerprint
-            nextState
+        storeLock.withLock {
+            if (w == meshViewportWidth && h == meshViewportHeight && _meshState.value.layoutResult != null) return@withLock
+            meshViewportWidth = w
+            meshViewportHeight = h
+            _meshState.update { current ->
+                val (nextState, nextFingerprint) =
+                    current.withComputedLayout(
+                        meshLayoutEngine,
+                        meshViewportWidth,
+                        meshViewportHeight,
+                        lastMeshTopologyFingerprint,
+                        meshCardHeights,
+                    )
+                lastMeshTopologyFingerprint = nextFingerprint
+                nextState
+            }
         }
     }
 
     fun onMeshCardHeightsChanged(heights: Map<String, Float>) {
         val next = heights.toMap()
-        if (next == meshCardHeights && _meshState.value.layoutResult != null) return
-        meshCardHeights = next
-        _meshState.update { current ->
-            val (nextState, nextFingerprint) =
-                current.withComputedLayout(
-                    meshLayoutEngine,
-                    meshViewportWidth,
-                    meshViewportHeight,
-                    lastMeshTopologyFingerprint,
-                    meshCardHeights,
-                )
-            lastMeshTopologyFingerprint = nextFingerprint
-            nextState
+        storeLock.withLock {
+            if (next == meshCardHeights && _meshState.value.layoutResult != null) return@withLock
+            meshCardHeights = next
+            _meshState.update { current ->
+                val (nextState, nextFingerprint) =
+                    current.withComputedLayout(
+                        meshLayoutEngine,
+                        meshViewportWidth,
+                        meshViewportHeight,
+                        lastMeshTopologyFingerprint,
+                        meshCardHeights,
+                    )
+                lastMeshTopologyFingerprint = nextFingerprint
+                nextState
+            }
         }
     }
 
@@ -2804,7 +2965,13 @@ class SharedAppController(
     }
 
     fun sendTestNotification() {
-        scope.launch { httpClient.pushTest() }
+        scope.launch {
+            when (val r = httpClient.pushTest()) {
+                is ApiResult.Ok -> _actionMessage.value = "Notificación de prueba enviada"
+                is ApiResult.Http -> _actionMessage.value = "Error al enviar prueba (HTTP ${r.code})"
+                is ApiResult.Network -> _actionMessage.value = "Sin conexión al enviar notificación de prueba"
+            }
+        }
     }
 
     fun setDirectPush(enabled: Boolean) {
@@ -2824,7 +2991,11 @@ class SharedAppController(
                 machines = wireMachines,
                 criticalAlways = cfg.criticalAlways,
             )
-        httpClient.putPrefs(prefs)
+        when (val r = httpClient.putPrefs(prefs)) {
+            is ApiResult.Ok -> Unit
+            is ApiResult.Http -> _actionMessage.value = "No se pudieron guardar las preferencias (HTTP ${r.code})"
+            is ApiResult.Network -> _actionMessage.value = "Sin conexión al guardar preferencias"
+        }
     }
 
     fun setCategoryEnabled(
@@ -2961,7 +3132,8 @@ class SharedAppController(
     }
 
     companion object {
-        const val APP_VERSION = "0.11.0"
+        const val APP_VERSION = "0.12.1"
+        private const val MAX_PENDING_PROMPT_ANSWERS = 32
         const val SOLO_GROUP_ID = "solo"
         internal const val MAX_CACHED_CHAT_HISTORIES = 8
         private const val APP_LOCK_TIMEOUT_MS = 30_000L

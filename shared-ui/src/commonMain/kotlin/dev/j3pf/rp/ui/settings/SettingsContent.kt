@@ -159,8 +159,9 @@ fun SettingsContent(
     onSelectFontScale: (Float) -> Unit = {},
     onSelectMessageSpacing: (String) -> Unit = {},
     onSelectMultitaskGrouping: (String) -> Unit = {},
-    versionName: String = "0.10.1",
+    versionName: String = "0.12.1",
     onRepair: (() -> Unit)? = null,
+    showBatterySettings: Boolean = true,
 ) {
     var confirmLogout by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
@@ -375,13 +376,15 @@ fun SettingsContent(
             NavRow("Notificaciones", healthSummary(state.health), icon = Icons.Filled.Notifications) { onNav(SettingsDest.Notifications) }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
             NavRow("Seguridad", "Desbloqueo para aprobar, bloqueo de la app", icon = Icons.Filled.Security) { onNav(SettingsDest.Security) }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
-            NavRow(
-                "Optimización de batería",
-                if (state.health.batteryExcluded) "RP está excluida ✓" else "Recomendado excluir RP",
-                icon = Icons.Filled.BatteryChargingFull,
-            ) {
-                onNav(SettingsDest.Battery)
+            if (showBatterySettings) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                NavRow(
+                    "Optimización de batería",
+                    if (state.health.batteryExcluded) "RP está excluida ✓" else "Recomendado excluir RP",
+                    icon = Icons.Filled.BatteryChargingFull,
+                ) {
+                    onNav(SettingsDest.Battery)
+                }
             }
         }
 

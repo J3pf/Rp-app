@@ -18,6 +18,9 @@ interface SecretStore {
     /** Synchronous read for receivers/services (session cache value). */
     fun current(): Session?
 
+    /** Retries loading a persisted session if startup encountered a transient Keystore/Keychain error. */
+    fun reloadIfNeeded(): Session? = current()
+
     fun save(session: Session)
 
     fun clear()

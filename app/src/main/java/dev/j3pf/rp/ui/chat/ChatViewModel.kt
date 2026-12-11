@@ -998,8 +998,12 @@ class ChatViewModel
                     session.send(body, refs, delivery, method, asCommand)
                 }
             viewModelScope.launch {
-                val res = sendDeferred.await()
-                extra.update { it.copy(sending = false) }
+                val res =
+                    try {
+                        sendDeferred.await()
+                    } finally {
+                        extra.update { it.copy(sending = false) }
+                    }
                 when (res) {
                     is SendResult.Delivered -> {
                         val err = res.ack?.error
@@ -1070,8 +1074,12 @@ class ChatViewModel
                     session.send(body, emptyList(), delivery, method, asCommand = false)
                 }
             viewModelScope.launch {
-                val res = sendDeferred.await()
-                extra.update { it.copy(sending = false) }
+                val res =
+                    try {
+                        sendDeferred.await()
+                    } finally {
+                        extra.update { it.copy(sending = false) }
+                    }
                 when (res) {
                     is SendResult.Delivered -> {
                         val err = res.ack?.error

@@ -35,7 +35,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import dev.j3pf.rp.ui.components.RpModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -55,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.j3pf.rp.protocol.HostGitDiffFile
 import dev.j3pf.rp.protocol.HostGitDiffResult
+import dev.j3pf.rp.ui.components.RpModalBottomSheet
 
 private val DiffAdditionTextColor = Color(0xFF2E7D32)
 private val DiffDeletionTextColor = Color(0xFFC62828)

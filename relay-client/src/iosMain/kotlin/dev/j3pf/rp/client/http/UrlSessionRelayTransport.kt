@@ -92,6 +92,47 @@ class UrlSessionRelayTransport : RelayHttpTransport {
 
         override fun URLSession(
             session: NSURLSession,
+            task: NSURLSessionTask,
+            willPerformHTTPRedirection: NSHTTPURLResponse,
+            newRequest: NSURLRequest,
+            completionHandler: (NSURLRequest?) -> Unit,
+        ) {
+            val originalUrl = task.originalRequest?.URL
+            val targetUrl = newRequest.URL
+            if (originalUrl == null || targetUrl == null || !isAllowedSameOriginRedirect(originalUrl, targetUrl)) {
+                completionHandler(null)
+                return
+            }
+            val sanitized = newRequest.mutableCopy() as? NSMutableURLRequest
+            if (sanitized != null) {
+                sanitized.setValue(null, AUTHORIZATION_HEADER)
+                completionHandler(sanitized)
+            } else {
+                completionHandler(null)
+            }
+        }
+
+        private fun isAllowedSameOriginRedirect(
+            original: NSURL,
+            target: NSURL,
+        ): Boolean {
+            val origScheme = original.scheme?.lowercase() ?: return false
+            val targetScheme = target.scheme?.lowercase() ?: return false
+            if (targetScheme != "https" && targetScheme != "http") return false
+            if (origScheme == "https" && targetScheme != "https") return false
+            if (origScheme != targetScheme) return false
+            val origHost = original.host?.lowercase() ?: return false
+            val targetHost = target.host?.lowercase() ?: return false
+            if (origHost != targetHost) return false
+            val origPort = original.port?.intValue ?: defaultPortForScheme(origScheme)
+            val targetPort = target.port?.intValue ?: defaultPortForScheme(targetScheme)
+            return origPort == targetPort
+        }
+
+        private fun defaultPortForScheme(scheme: String): Int = if (scheme == "https") 443 else 80
+
+        override fun URLSession(
+            session: NSURLSession,
             dataTask: NSURLSessionDataTask,
             didReceiveData: NSData,
         ) {

@@ -40,7 +40,7 @@ interface SessionPlatform {
     /** Device P-256 public key (SPKI base64url) to register during pairing, or null if unavailable. */
     fun devicePubkey(): String? = null
 
-    /** Called after a new session is persisted so in-memory E2E state resets/reinstalls cleanly. */
+    /** Called immediately before [saveSession] publishes a newly paired session so E2E state resets/reinstalls before sockets reconnect. */
     fun onSessionPaired() {}
 
     /** Called during logout after credentials are cleared so in-memory E2E state is reset. */

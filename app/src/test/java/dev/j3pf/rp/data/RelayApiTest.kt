@@ -297,7 +297,7 @@ class RelayApiTest {
                         .joinToString("") { "%02x".format(it) }
                 val expectedSeconds =
                     when {
-                        label.startsWith("answer") || label == "message" -> 8L
+                        label.startsWith("answer") || label == "message" -> 6L
                         label == "upload" -> 0L
                         else -> 19L
                     }

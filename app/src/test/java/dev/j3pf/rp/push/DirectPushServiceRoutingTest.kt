@@ -552,7 +552,14 @@ class DirectPushServiceRoutingTest {
                     frame
                 }
                 val initialHello = Envelope.parse(initialHelloRaw).body<dev.j3pf.rp.protocol.AppHello>()
-                assertNull(initialHello.caps, "Initial cold-boot hello has no enc1 cap before app.welcome arrives")
+                assertEquals(
+                    listOf(dev.j3pf.rp.data.crypto.E2eContentHub.CAP_ENC),
+                    initialHello.caps,
+                    "B-01: Initial cold-boot hello must advertise enc1 whenever E2E identity is installed",
+                )
+
+                val directClient = DirectPushService.createDirectSocketClient(testClient())
+                assertEquals(110_000, directClient.readTimeoutMillis, "C-07: direct socket must enforce bounded 110s readTimeout")
 
                 // Server sends app.welcome carrying machine pubkey and agent mapping -> directory becomes usable.
                 val welcomeJson =

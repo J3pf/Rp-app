@@ -26,6 +26,9 @@ interface NetworkMonitor {
 
     fun unregister()
 
+    /** Unregisters a specific [observer] without disrupting other active observers on shared monitors. */
+    fun unregister(observer: NetworkObserver) = unregister()
+
     val isOnline: StateFlow<Boolean>
 }
 

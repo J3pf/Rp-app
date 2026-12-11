@@ -18,6 +18,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import dagger.hilt.android.AndroidEntryPoint
+import dev.j3pf.rp.data.crypto.E2eContentHub
 import dev.j3pf.rp.data.net.RelayConnection
 import dev.j3pf.rp.data.repo.SettingsRepository
 import dev.j3pf.rp.data.secure.SecretStore
@@ -142,6 +143,12 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
+        secrets.reloadIfNeeded()
+        if (E2eContentHub.current() == null) {
+            runCatching {
+                E2eContentHub.install(secrets, machineKeyCache = secrets) { secrets.current()?.fingerprint }
+            }
+        }
         vm.onAppStarted()
         // Canal directo: se (re)arranca al abrir la app (el arranque desde segundo plano puede rechazarse).
         lifecycleScope.launch {

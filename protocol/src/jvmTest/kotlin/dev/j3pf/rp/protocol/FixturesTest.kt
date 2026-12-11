@@ -135,11 +135,11 @@ class FixturesTest {
                     }
 
                     MsgType.HOST_GIT_DIFF -> {
-                        RpJson.encodeToJsonElement(GitDiffRequest.serializer(), env.body<GitDiffRequest>())
+                        RpJson.encodeToJsonElement(HostGitDiff.serializer(), env.body<HostGitDiff>())
                     }
 
                     MsgType.HOST_GIT_DISCARD -> {
-                        RpJson.encodeToJsonElement(GitDiscardRequest.serializer(), env.body<GitDiscardRequest>())
+                        RpJson.encodeToJsonElement(HostGitDiscard.serializer(), env.body<HostGitDiscard>())
                     }
 
                     MsgType.HOST_FILE_EXPORT -> {

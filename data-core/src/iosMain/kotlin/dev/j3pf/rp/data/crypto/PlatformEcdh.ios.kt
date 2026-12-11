@@ -49,13 +49,23 @@ actual object PlatformEcdh {
 
     actual fun generate(): PlatformKeyPair? {
         val attributes = keyAttributes(kSecAttrKeyClassPrivate) ?: return null
-        val key = SecKeyCreateRandomKey(attributes, null)
-        CFRelease(attributes)
-        if (key == null) return null
-        val exported = SecKeyCopyExternalRepresentation(key, null) ?: return null
-        val blob = exported.toByteArray()
-        CFRelease(exported)
-        CFRelease(key)
+        val key =
+            try {
+                SecKeyCreateRandomKey(attributes, null)
+            } finally {
+                CFRelease(attributes)
+            } ?: return null
+        val blob =
+            try {
+                val exported = SecKeyCopyExternalRepresentation(key, null) ?: return null
+                try {
+                    exported.toByteArray()
+                } finally {
+                    CFRelease(exported)
+                }
+            } finally {
+                CFRelease(key)
+            }
         if (blob == null || blob.size != X963_PRIVATE_BYTES) return null
         return PlatformKeyPair(blob, blob.copyOfRange(0, P256.POINT_BYTES))
     }
@@ -66,18 +76,21 @@ actual object PlatformEcdh {
     ): ByteArray? {
         if (privateBlob.size != X963_PRIVATE_BYTES || peerPublicPoint.size != P256.POINT_BYTES) return null
         val privateKey = createKey(privateBlob, kSecAttrKeyClassPrivate) ?: return null
-        val peerKey = createKey(peerPublicPoint, kSecAttrKeyClassPublic)
-        if (peerKey == null) {
+        try {
+            val peerKey = createKey(peerPublicPoint, kSecAttrKeyClassPublic) ?: return null
+            try {
+                val secret = SecKeyCopyKeyExchangeResult(privateKey, kSecKeyAlgorithmECDHKeyExchangeStandard, peerKey, null, null) ?: return null
+                try {
+                    return secret.toByteArray()?.takeIf { it.size == 32 }
+                } finally {
+                    CFRelease(secret)
+                }
+            } finally {
+                CFRelease(peerKey)
+            }
+        } finally {
             CFRelease(privateKey)
-            return null
         }
-        val secret = SecKeyCopyKeyExchangeResult(privateKey, kSecKeyAlgorithmECDHKeyExchangeStandard, peerKey, null, null)
-        CFRelease(privateKey)
-        CFRelease(peerKey)
-        if (secret == null) return null
-        val bytes = secret.toByteArray()
-        CFRelease(secret)
-        return bytes?.takeIf { it.size == 32 }
     }
 
     /** `SecKey` a partir de una representación x9.63: par completo para la privada, punto para la pública. */

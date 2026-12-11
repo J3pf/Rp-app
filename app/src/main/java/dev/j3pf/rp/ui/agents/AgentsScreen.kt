@@ -66,7 +66,7 @@ fun AgentsScreen(
         onSelect = vm::select,
         onRefresh = vm::refresh,
         onResume = { a, machineName ->
-            if (state.machines.find { it.name == machineName }?.hostOnline == true) {
+            if (state.machines.find { it.machineId == a.machineId }?.hostOnline == true) {
                 vm.resumeAgent(a) { msg -> scope.launch { snackbar.showSnackbar(msg) } }
             } else {
                 scope.launch { snackbar.showSnackbar("Para reanudar agentes, ejecuta rp-host en $machineName") }

@@ -20,6 +20,8 @@ import dev.j3pf.rp.protocol.PushSettledBody
 import dev.j3pf.rp.protocol.RpJson
 import dev.j3pf.rp.protocol.str
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -76,8 +78,17 @@ class PushRouter
                     .getOrNull() ?: return false
             val sealed = body["enc"] as? JsonObject
             if (sealed != null) {
-                val opened = openSealedPushWithFallback(sealed) ?: return false
+                val opened = openSealedPushWithFallback(sealed)
+                if (opened == null) {
+                    E2eContentHub.recordUnsealFailure()
+                    return false
+                }
                 return handle(k, opened, pushId = body.str("pushId"))
+            }
+            if (isDisallowedUnsealedPromptPush(k, body)) {
+                E2eContentHub.recordUnsealFailure()
+                Log.w(TAG, "Refusing unsealed plaintext prompt push under strict E2E (fcm)")
+                return false
             }
             return handle(k, body, pushId = body.str("pushId"))
         }
@@ -97,10 +108,31 @@ class PushRouter
         ): Boolean {
             val sealed = enc ?: (body["enc"] as? JsonObject)
             if (sealed != null) {
-                val opened = openSealedPush(sealed) ?: return false
+                val opened = openSealedPushWithFallback(sealed)
+                if (opened == null) {
+                    E2eContentHub.recordUnsealFailure()
+                    return false
+                }
                 return handle(k, opened, pushId ?: body.str("pushId"))
             }
+            if (isDisallowedUnsealedPromptPush(k, body)) {
+                E2eContentHub.recordUnsealFailure()
+                Log.w(TAG, "Refusing unsealed plaintext prompt push under strict E2E (direct)")
+                return false
+            }
             return handle(k, body, pushId)
+        }
+
+        private fun isDisallowedUnsealedPromptPush(
+            k: String,
+            body: JsonObject,
+        ): Boolean {
+            if (k != PushKind.PROMPT) return false
+            val session = secrets.current() ?: return false
+            val strictE2e = session.isDirect || !session.fingerprint.isNullOrBlank()
+            if (!strictE2e) return false
+            val isRedacted = (body["redacted"] as? JsonPrimitive)?.contentOrNull == "true"
+            return !isRedacted
         }
 
         /**

@@ -84,6 +84,7 @@ internal fun formatChecklistReply(
 ): String =
     buildString {
         appendLine("[Checklist: $title]")
+
         fun appendItems(
             list: List<ChecklistItem>,
             indent: String,

@@ -104,12 +104,25 @@ open class SecretStore
 
         private val rng = SecureRandom()
 
+        @Volatile
+        private var lastLoadTransientError: Boolean = false
+
         private val _session: MutableStateFlow<Session?> = MutableStateFlow(load())
         override val session: StateFlow<Session?> = _session.asStateFlow()
         protected val sessionState: MutableStateFlow<Session?> get() = _session
 
         /** Lectura síncrona (receivers y servicios). */
         override fun current(): Session? = _session.value
+
+        override fun reloadIfNeeded(): Session? {
+            _session.value?.let { return it }
+            if (!lastLoadTransientError) return null
+            val loaded = load()
+            if (loaded != null) {
+                _session.value = loaded
+            }
+            return loaded
+        }
 
         override fun save(session: Session) {
             try {
@@ -123,6 +136,7 @@ open class SecretStore
                     throw t
                 }
             }
+            lastLoadTransientError = false
             _session.value = session
         }
 
@@ -142,6 +156,7 @@ open class SecretStore
         }
 
         override fun clear() {
+            lastLoadTransientError = false
             prefs.edit { clear() }
             clearMachinePubkeys()
             _session.value = null
@@ -188,8 +203,9 @@ open class SecretStore
                 .also { rng.nextBytes(it) }
                 .joinToString("") { "%02x".format(it) }
 
-        private fun load(): Session? =
-            try {
+        private fun load(): Session? {
+            lastLoadTransientError = false
+            return try {
                 if (prefs.contains(K_SESSION_V2)) {
                     val decoded = decryptField(K_SESSION_V2)?.let(::decodeSessionJson)
                     if (decoded == null) {
@@ -206,10 +222,12 @@ open class SecretStore
                     Log.w(TAG, "Permanent stored secret corruption; resetting keyset", t)
                     synchronized(aeadLock) { resetCorruptedKeyset() }
                 } else {
+                    lastLoadTransientError = true
                     Log.w(TAG, "Transient failure reading SecretStore; preserving stored credentials", t)
                 }
                 null
             }
+        }
 
         private fun loadLegacy(): Session? {
             val hasStoredSession = prefs.contains(K_RELAY_ID) || prefs.contains(K_TOKEN)

@@ -123,6 +123,38 @@ class AndroidNetworkMonitorTest {
         }
 
     @Test
+    fun perObserverUnregisterRemovesOnlyTargetObserverAndIgnoresUnknownObserver() =
+        runTest {
+            val callbackSource = RecordingNetworkCallbackSource()
+            val monitor: NetworkMonitor = AndroidNetworkMonitor.withCallbackSource(callbackSource)
+            val avail1 = mutableListOf<Boolean>()
+            val avail2 = mutableListOf<Boolean>()
+            val obs1 = NetworkObserver { avail1 += it }
+            val obs2 = NetworkObserver { avail2 += it }
+            val unknown = NetworkObserver { }
+
+            monitor.register(obs1)
+            monitor.register(obs2)
+            assertEquals(1, callbackSource.registerCalls)
+
+            // Unregistering an observer that was never registered must be a no-op.
+            monitor.unregister(unknown)
+            assertEquals(0, callbackSource.unregisterCalls)
+
+            // Unregistering obs1 stops events to obs1 while keeping OS callback alive for obs2.
+            monitor.unregister(obs1)
+            assertEquals(0, callbackSource.unregisterCalls)
+
+            val wifi = NetworkIdentity("wifi")
+            callbackSource.available(wifi)
+            assertEquals(emptyList(), avail1)
+            assertEquals(listOf(true), avail2)
+
+            monitor.unregister(obs2)
+            assertEquals(1, callbackSource.unregisterCalls)
+        }
+
+    @Test
     fun portsModuleBindsNetworkMonitorAsSingleton() {
         val bindMethod =
             PortsModule::class.java.declaredMethods.single { it.name == "bindNetworkMonitor" }

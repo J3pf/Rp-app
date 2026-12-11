@@ -32,20 +32,38 @@ private class InMemorySettingsStore : SettingsStore {
     override val settings: StateFlow<AppSettings> = state
 
     override suspend fun setSelectedContext(v: String) {}
+
     override suspend fun setDirectPush(v: Boolean) {}
+
     override suspend fun setRequireUnlock(v: Boolean) {}
+
     override suspend fun setCriticalAlways(v: Boolean) {}
+
     override suspend fun setAppLock(v: Boolean) {}
+
     override suspend fun setFlagSecure(v: Boolean) {}
+
     override suspend fun setOnboardingDone(v: Boolean) {}
+
     override suspend fun setBatteryAsked(v: Boolean) {}
+
     override suspend fun setNotifyPrefs(v: NotifyPrefs) {}
-    override suspend fun setAgentMuted(agentId: String, muted: Boolean) {}
+
+    override suspend fun setAgentMuted(
+        agentId: String,
+        muted: Boolean,
+    ) {}
+
     override suspend fun setAppTheme(v: String) {}
+
     override suspend fun setChatFontScale(v: Float) {}
+
     override suspend fun setChatMessageSpacing(v: String) {}
+
     override suspend fun setMeshSelectedMachine(machineId: String?) {}
+
     override suspend fun setMeshSelectedGroup(groupId: String?) {}
+
     override suspend fun wipe() {}
 }
 
@@ -70,55 +88,56 @@ class GentleControlPolicyTest {
     }
 
     @Test
-    fun `controller blocks sending any agent_control frame when biometric fails or is unavailable`() = runBlocking {
-        for (result in listOf(BiometricAuthResult.FAILED, BiometricAuthResult.UNAVAILABLE)) {
-            val sentFrames = mutableListOf<String>()
-            var authCalls = 0
-            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-            try {
-                val controller =
-                    SharedAppController(
-                        scope = scope,
-                        secrets = EncryptedKeyValueSecretStore(InMemorySecretKeyValueBacking()),
-                        settingsStore = InMemorySettingsStore(),
-                        biometricAuthorizer =
-                            object : BiometricAuthorizer {
-                                override suspend fun authenticate(reason: String): BiometricAuthResult {
-                                    authCalls += 1
-                                    return result
-                                }
+    fun `controller blocks sending any agent_control frame when biometric fails or is unavailable`() =
+        runBlocking {
+            for (result in listOf(BiometricAuthResult.FAILED, BiometricAuthResult.UNAVAILABLE)) {
+                val sentFrames = mutableListOf<String>()
+                var authCalls = 0
+                val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+                try {
+                    val controller =
+                        SharedAppController(
+                            scope = scope,
+                            secrets = EncryptedKeyValueSecretStore(InMemorySecretKeyValueBacking()),
+                            settingsStore = InMemorySettingsStore(),
+                            biometricAuthorizer =
+                                object : BiometricAuthorizer {
+                                    override suspend fun authenticate(reason: String): BiometricAuthResult {
+                                        authCalls += 1
+                                        return result
+                                    }
+                                },
+                            isSocketConnected = { true },
+                            sendSocketText = { text ->
+                                sentFrames += text
+                                true
                             },
-                        isSocketConnected = { true },
-                        sendSocketText = { text ->
-                            sentFrames += text
-                            true
-                        },
-                    )
-                val onlineAgent =
-                    AgentSummary(
-                        agentId = "m1:s1",
-                        machineId = "m1",
-                        machineName = "pc",
-                        status = AgentStatus.IDLE,
-                        online = true,
-                        launcher = "gentle-shell-desktop",
-                        redacted = false,
-                    )
+                        )
+                    val onlineAgent =
+                        AgentSummary(
+                            agentId = "m1:s1",
+                            machineId = "m1",
+                            machineName = "pc",
+                            status = AgentStatus.IDLE,
+                            online = true,
+                            launcher = "gentle-shell-desktop",
+                            redacted = false,
+                        )
 
-                val permRes = controller.setGentlePermissionMode(onlineAgent, "yolo")
-                val revRes = controller.setGentleReviewMode(onlineAgent, enabled = false, scope = "clone")
-                val profRes = controller.applyGentleProfile(onlineAgent, "fast", profileMode = "default")
+                    val permRes = controller.setGentlePermissionMode(onlineAgent, "yolo")
+                    val revRes = controller.setGentleReviewMode(onlineAgent, enabled = false, scope = "clone")
+                    val profRes = controller.applyGentleProfile(onlineAgent, "fast", profileMode = "default")
 
-                assertTrue(permRes.isFailure)
-                assertTrue(revRes.isFailure)
-                assertTrue(profRes.isFailure)
-                assertEquals(3, authCalls)
-                assertTrue("Expected zero frames on $result, got $sentFrames", sentFrames.isEmpty())
-            } finally {
-                scope.cancel()
+                    assertTrue(permRes.isFailure)
+                    assertTrue(revRes.isFailure)
+                    assertTrue(profRes.isFailure)
+                    assertEquals(3, authCalls)
+                    assertTrue("Expected zero frames on $result, got $sentFrames", sentFrames.isEmpty())
+                } finally {
+                    scope.cancel()
+                }
             }
         }
-    }
 
     @Test
     fun `supportsGentleControl allows online non-redacted gentle-shell and gentle-shell-desktop agents only`() {

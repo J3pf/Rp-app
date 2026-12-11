@@ -19,13 +19,18 @@ import dev.j3pf.rp.data.secure.IosKeychainBridge
 import dev.j3pf.rp.data.secure.IosNativeAeadBridge
 import dev.j3pf.rp.data.secure.SecretKeyValueBacking
 import dev.j3pf.rp.data.secure.SecretStoreIos
+import dev.j3pf.rp.data.secure.TransientSecretStoreException
 import dev.j3pf.rp.data.settings.SettingsKeys
 import dev.j3pf.rp.protocol.HostFileExportResult
 import dev.j3pf.rp.ui.push.IosPushRegistrationBridge
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,6 +53,7 @@ import platform.LocalAuthentication.LAContext
 import platform.LocalAuthentication.LAPolicyDeviceOwnerAuthentication
 import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIApplication
+import platform.UIKit.UIApplicationOpenSettingsURLString
 import platform.UIKit.UIDevice
 import platform.UIKit.UISceneActivationStateForegroundActive
 import platform.UIKit.UIViewController
@@ -71,7 +77,7 @@ object IosKeychainStoreBridge {
     private var getHook: ((key: String, accessGroup: String?) -> String?)? = null
 
     @Volatile
-    private var putHook: ((key: String, value: String, accessGroup: String?) -> Unit)? = null
+    private var putHook: ((key: String, value: String, accessGroup: String?) -> Boolean)? = null
 
     @Volatile
     private var removeHook: ((key: String, accessGroup: String?) -> Unit)? = null
@@ -81,7 +87,7 @@ object IosKeychainStoreBridge {
 
     fun configure(
         onGet: (key: String, accessGroup: String?) -> String?,
-        onPut: (key: String, value: String, accessGroup: String?) -> Unit,
+        onPut: (key: String, value: String, accessGroup: String?) -> Boolean,
         onRemove: (key: String, accessGroup: String?) -> Unit,
     ) {
         getHook = onGet
@@ -127,6 +133,8 @@ object IosKeychainStoreBridge {
                 EncryptedKeyValueSecretStore.K_DEVICE_ID,
                 EncryptedKeyValueSecretStore.K_TOKEN,
                 EncryptedKeyValueSecretStore.K_PUSH_KEY,
+                EncryptedKeyValueSecretStore.K_ENDPOINT_KIND,
+                EncryptedKeyValueSecretStore.K_FINGERPRINT,
                 EncryptedKeyValueSecretStore.K_NSE_PUSH_KEY,
                 DEVICE_KEY_TAG,
             )
@@ -137,7 +145,10 @@ object IosKeychainStoreBridge {
             key: String,
             value: String,
         ) {
-            putHook?.invoke(key, value, accessGroup)
+            val hook = putHook ?: return
+            if (!hook.invoke(key, value, accessGroup)) {
+                throw TransientSecretStoreException("Keychain write failed for key=$key")
+            }
         }
 
         override fun remove(key: String) {
@@ -212,7 +223,7 @@ object IosAeadBridge {
 class IosNetworkMonitor : NetworkMonitor {
     private val lock = RelayLock()
     private val online = MutableStateFlow(false)
-    private var observer: NetworkObserver? = null
+    private val observers = LinkedHashSet<NetworkObserver>()
     private var hasSeenPath = false
     private var lastSatisfied = false
     private var lastInterfaceSignature: String? = null
@@ -221,13 +232,19 @@ class IosNetworkMonitor : NetworkMonitor {
 
     override fun register(observer: NetworkObserver) {
         lock.withLock {
-            this.observer = observer
+            observers.add(observer)
+        }
+    }
+
+    override fun unregister(observer: NetworkObserver) {
+        lock.withLock {
+            observers.remove(observer)
         }
     }
 
     override fun unregister() {
         lock.withLock {
-            this.observer = null
+            observers.clear()
         }
     }
 
@@ -235,7 +252,7 @@ class IosNetworkMonitor : NetworkMonitor {
         satisfied: Boolean,
         interfaceSignature: String,
     ) {
-        val (action, currentObserver) =
+        val (action, snapshot) =
             lock.withLock {
                 val previousHasSeen = hasSeenPath
                 val previousSatisfied = lastSatisfied
@@ -260,12 +277,12 @@ class IosNetworkMonitor : NetworkMonitor {
                             PathAction.AVAILABLE
                         }
                     }
-                nextAction to observer
+                nextAction to observers.toList()
             }
         when (action) {
-            PathAction.LOST -> currentObserver?.onAvailability(false)
-            PathAction.AVAILABLE -> currentObserver?.onAvailability(true)
-            PathAction.IDENTITY_CHANGED -> currentObserver?.onNetworkIdentityChange()
+            PathAction.LOST -> snapshot.forEach { it.onAvailability(false) }
+            PathAction.AVAILABLE -> snapshot.forEach { it.onAvailability(true) }
+            PathAction.IDENTITY_CHANGED -> snapshot.forEach { it.onNetworkIdentityChange() }
             PathAction.NONE -> Unit
         }
     }
@@ -354,6 +371,31 @@ object IosFileExportBridge {
     }
 
     @OptIn(ExperimentalForeignApi::class)
+    internal fun clearExports() {
+        val exportDir = NSTemporaryDirectory().trimEnd('/') + "/rp-exports"
+        runCatching {
+            NSFileManager.defaultManager.removeItemAtPath(exportDir, error = null)
+        }
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    private fun pruneStaleExports(
+        exportDir: String,
+        keepFileName: String,
+    ) {
+        runCatching {
+            val fm = NSFileManager.defaultManager
+            val contents = fm.contentsOfDirectoryAtPath(exportDir, error = null) ?: return
+            for (item in contents) {
+                val name = item as? String ?: continue
+                if (name != keepFileName) {
+                    fm.removeItemAtPath("$exportDir/$name", error = null)
+                }
+            }
+        }
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
     internal fun presentDownloadedFile(
         meta: HostFileExportResult,
         bytes: ByteArray,
@@ -372,6 +414,7 @@ object IosFileExportBridge {
             attributes = null,
             error = null,
         )
+        pruneStaleExports(exportDir, keepFileName = safeName)
         val filePath = "$exportDir/$safeName"
         val data = NSMutableData.dataWithCapacity(bytes.size.toULong()) ?: return
         if (bytes.isNotEmpty()) {
@@ -453,9 +496,15 @@ object IosAppScope {
     }
 
     fun createController(
-        scope: CoroutineScope,
+        @Suppress("UNUSED_PARAMETER") scope: CoroutineScope,
         accessGroup: String? = resolveSharedKeychainAccessGroup(),
     ): SharedAppController {
+        val ownedScope =
+            CoroutineScope(
+                SupervisorJob() +
+                    Dispatchers.Main.immediate +
+                    CoroutineExceptionHandler { _, _ -> },
+            )
         val sharedNseAccessGroup = accessGroup ?: resolveSharedKeychainAccessGroup()
         IosKeychainStoreBridge.nseAccessGroup = sharedNseAccessGroup
         // Main-app secrets stay in the app-private default Keychain group (accessGroup = null)
@@ -499,7 +548,7 @@ object IosAppScope {
 
         val socketPolicy =
             ReconnectingSocketPolicy(
-                scope = scope,
+                scope = ownedScope,
                 driver = socketDriver,
                 requestProvider = {
                     val s = secrets.current() ?: return@ReconnectingSocketPolicy null
@@ -509,14 +558,14 @@ object IosAppScope {
                 onSocketText = { text -> controllerRef?.wsClient?.onText(text) },
                 onSocketClosed = { controllerRef?.wsClient?.failPending(WsReply.NotConnected) },
                 onStart = { networkMonitor.register(networkObserver) },
-                onStop = networkMonitor::unregister,
+                onStop = { networkMonitor.unregister(networkObserver) },
                 lock = socketLock,
             )
         socketPolicyRef = socketPolicy
 
         val controller =
             SharedAppController(
-                scope = scope,
+                scope = ownedScope,
                 secrets = secrets,
                 settingsStore = settingsStore,
                 httpTransport = httpTransport,
@@ -538,6 +587,25 @@ object IosAppScope {
                 connState = socketPolicy.state,
                 onFileDownloaded = { meta, bytes -> IosFileExportBridge.presentDownloadedFile(meta, bytes) },
                 consecutiveFailures = socketPolicy.consecutiveFailures,
+                onDisposePlatform = {
+                    if (activeController === controllerRef) {
+                        activeController = null
+                    }
+                    httpTransport.close()
+                    socketDriver.shutdown()
+                    ownedScope.cancel()
+                },
+                onSessionClearedPlatform = {
+                    IosFileExportBridge.clearExports()
+                },
+                onOpenSystemSettingsPlatform = {
+                    dispatch_async(dispatch_get_main_queue()) {
+                        NSURL.URLWithString(UIApplicationOpenSettingsURLString)?.let { url ->
+                            UIApplication.sharedApplication.openURL(url)
+                        }
+                    }
+                },
+                showBatterySettings = false,
             )
         controllerRef = controller
         activeController = controller
@@ -545,7 +613,7 @@ object IosAppScope {
         IosPushRegistrationBridge.registration = applePushRegistration
         val cachedToken = IosPushRegistrationBridge.lastApnsTokenHex
         if (cachedToken != null && secrets.current() != null) {
-            scope.launch {
+            ownedScope.launch {
                 applePushRegistration.register(cachedToken, IosPushRegistrationBridge.apnsEnvironment)
             }
         }

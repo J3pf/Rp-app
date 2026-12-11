@@ -85,8 +85,20 @@ object PairingQrParser {
                     continue
                 }
             }
-            bytes.add(if (ch == '+') ' '.code.toByte() else ch.code.toByte())
-            i += 1
+            if (ch == '+') {
+                bytes.add(' '.code.toByte())
+                i += 1
+            } else if (ch.isHighSurrogate() && i + 1 < value.length && value[i + 1].isLowSurrogate()) {
+                for (b in value.substring(i, i + 2).encodeToByteArray()) {
+                    bytes.add(b)
+                }
+                i += 2
+            } else {
+                for (b in ch.toString().encodeToByteArray()) {
+                    bytes.add(b)
+                }
+                i += 1
+            }
         }
         return bytes.toByteArray().decodeToString()
     }

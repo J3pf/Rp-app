@@ -271,6 +271,48 @@ class EncryptedKeyValueSecretStoreTest {
             )
         assertNull(tamperedNativeStore.current())
     }
+
+    @Test
+    fun transientReadErrorPreservesMasterKeyAndDeviceKeyAndReloadsAfterRecovery() {
+        val inner = InMemorySecretKeyValueBacking()
+        var locked = false
+        val gated =
+            object : SecretKeyValueBacking {
+                override fun getString(key: String): String? =
+                    if (locked) EncryptedKeyValueSecretStore.TRANSIENT_READ_ERROR_SENTINEL else inner.getString(key)
+
+                override fun putString(
+                    key: String,
+                    value: String,
+                ) = inner.putString(key, value)
+
+                override fun remove(key: String) = inner.remove(key)
+
+                override fun clear() = inner.clear()
+            }
+
+        val initialStore = EncryptedKeyValueSecretStore(backing = gated)
+        initialStore.save(sampleSession)
+        initialStore.writeDeviceKey("rp_device_e2e", "device-key-payload")
+        val masterBefore = inner.getString(EncryptedKeyValueSecretStore.K_MASTER_KEY)
+        val deviceKeyBefore = inner.getString("rp_device_e2e")
+
+        // Simulate locked Keychain during cold start.
+        locked = true
+        val lockedStore = EncryptedKeyValueSecretStore(backing = gated)
+        assertNull(lockedStore.current())
+        assertTrue(runCatching { lockedStore.readDeviceKey("rp_device_e2e") }.exceptionOrNull() is TransientSecretStoreException)
+        assertTrue(runCatching { lockedStore.writeDeviceKey("rp_device_e2e", "should-not-overwrite") }.exceptionOrNull() is TransientSecretStoreException)
+        assertTrue(runCatching { lockedStore.clear() }.exceptionOrNull() is TransientSecretStoreException)
+        assertEquals(masterBefore, inner.getString(EncryptedKeyValueSecretStore.K_MASTER_KEY))
+        assertEquals(deviceKeyBefore, inner.getString("rp_device_e2e"))
+
+        // Unlock Keychain: reloadIfNeeded recovers the session without re-pairing.
+        locked = false
+        assertEquals(sampleSession, lockedStore.reloadIfNeeded())
+        assertEquals(sampleSession, lockedStore.current())
+        assertEquals("device-key-payload", lockedStore.readDeviceKey("rp_device_e2e"))
+    }
 }
 
 /**

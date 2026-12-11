@@ -565,43 +565,109 @@ private fun extractHttpHost(url: String): String? {
 
 private fun isLoopbackHttpUrl(url: String): Boolean {
     val host = extractHttpHost(url) ?: return false
-    return host == "127.0.0.1" || host == "localhost" || host == "::1"
+    return host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "10.0.2.2"
+}
+
+private fun isPrivateLanIpv4Host(host: String): Boolean {
+    val parts = host.split('.')
+    if (parts.size != 4) return false
+    val octets = parts.map { it.toIntOrNull() ?: return false }
+    if (octets.any { it !in 0..255 }) return false
+    val (a, b) = octets[0] to octets[1]
+    return a == 10 || (a == 172 && b in 16..31) || (a == 192 && b == 168)
+}
+
+private fun isLocalOrPrivateHttpUrl(url: String): Boolean {
+    if (isLoopbackHttpUrl(url)) return true
+    val host = extractHttpHost(url) ?: return false
+    return isPrivateLanIpv4Host(host)
+}
+
+private fun hasForbiddenUrlChars(value: String): Boolean =
+    value.any { ch -> ch <= ' ' || ch.isISOControl() || ch == '@' || ch == '\\' }
+
+private fun extractOrigin(url: String): String? {
+    val lower = url.lowercase()
+    val scheme =
+        when {
+            lower.startsWith("https://") -> "https"
+            lower.startsWith("http://") -> "http"
+            else -> return null
+        }
+    val afterScheme = url.substring(scheme.length + 3)
+    val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+    if (authority.isEmpty() || authority.contains('@')) return null
+    val normalizedAuthority = authority.lowercase()
+    val defaultPortSuffix = if (scheme == "https") ":443" else ":80"
+    val canonicalAuthority =
+        if (normalizedAuthority.endsWith(defaultPortSuffix) && !normalizedAuthority.endsWith("]$defaultPortSuffix")) {
+            normalizedAuthority.removeSuffix(defaultPortSuffix)
+        } else {
+            normalizedAuthority
+        }
+    return "$scheme://$canonicalAuthority"
+}
+
+private fun isSafePreviewPath(path: String): Boolean {
+    if (!path.startsWith("/preview/")) return false
+    if (hasForbiddenUrlChars(path)) return false
+    val pathOnly = path.substringBefore('?').substringBefore('#')
+    val segments = pathOnly.split('/')
+    return segments.none { seg ->
+        seg == ".." || seg.equals("%2e%2e", ignoreCase = true) || seg.equals(".%2e", ignoreCase = true) || seg.equals("%2e.", ignoreCase = true)
+    }
 }
 
 /**
  * Resolves a safe HTTP(S) preview URL from a relay [HostPreviewOpened] response.
- * Rejects non-HTTP(S) schemes so untrusted URLs can never launch arbitrary intents.
+ * Constrains absolute URLs to [relayBaseUrl]'s origin, rejects non-local cleartext `http://`,
+ * userinfo (`@`), whitespace/control characters, and path traversal (`..`).
  */
 fun resolvePreviewUrl(
     opened: HostPreviewOpened,
     relayBaseUrl: String?,
 ): String? {
     val rawUrl = opened.url.trim()
+    val explicitPath = opened.path.trim()
+    if (hasForbiddenUrlChars(rawUrl) || hasForbiddenUrlChars(explicitPath)) return null
+
+    val isAbsRaw = rawUrl.startsWith("https://", ignoreCase = true) || rawUrl.startsWith("http://", ignoreCase = true)
     val rawPath =
-        opened.path.trim().ifEmpty {
-            if (rawUrl.startsWith("https://") || rawUrl.startsWith("http://")) {
-                val afterScheme =
-                    if (rawUrl.startsWith("https://")) {
-                        rawUrl.removePrefix("https://")
-                    } else {
-                        rawUrl.removePrefix("http://")
-                    }
+        explicitPath.ifEmpty {
+            if (isAbsRaw) {
+                val schemeEnd = rawUrl.indexOf("://") + 3
+                val afterScheme = rawUrl.substring(schemeEnd)
                 val slashIdx = afterScheme.indexOf('/')
                 if (slashIdx >= 0) afterScheme.substring(slashIdx) else ""
             } else {
                 rawUrl
             }
         }
-    val base = relayBaseUrl?.trim()?.trimEnd('/')
-    val validBase = base != null && (base.startsWith("https://") || base.startsWith("http://"))
+    if (!isSafePreviewPath(rawPath)) return null
 
-    if (rawUrl.startsWith("https://") || rawUrl.startsWith("http://")) {
-        if (isLoopbackHttpUrl(rawUrl) && validBase && !isLoopbackHttpUrl(base) && rawPath.startsWith("/preview/")) {
+    val base = relayBaseUrl?.trim()?.trimEnd('/')?.takeIf { !hasForbiddenUrlChars(it) }
+    val baseOrigin = base?.let(::extractOrigin)
+    val baseAllowed =
+        base != null &&
+            baseOrigin != null &&
+            (base.startsWith("https://", ignoreCase = true) || isLocalOrPrivateHttpUrl(base))
+
+    if (isAbsRaw) {
+        val rawOrigin = extractOrigin(rawUrl) ?: return null
+        if (isLoopbackHttpUrl(rawUrl) && baseAllowed && !isLoopbackHttpUrl(base)) {
             return base + rawPath
         }
-        return rawUrl
+        if (rawUrl.startsWith("http://", ignoreCase = true) && !isLocalOrPrivateHttpUrl(rawUrl)) {
+            return null
+        }
+        if (baseOrigin != null) {
+            if (rawOrigin != baseOrigin) return null
+            if (!baseAllowed) return null
+            return rawUrl
+        }
+        return if (isLoopbackHttpUrl(rawUrl)) rawUrl else null
     }
-    if (!rawPath.startsWith("/preview/")) return null
-    if (!validBase) return null
+
+    if (!baseAllowed) return null
     return base + rawPath
 }

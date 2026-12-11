@@ -15,7 +15,7 @@ import kotlinx.serialization.builtins.serializer
 
 /**
  * Multiplatform [SettingsStore] backed by [SecretKeyValueBacking] (in-memory for tests/JVM or
- * `NSUserDefaults` on iOS) using the canonical 15 [SettingsKeys] names.
+ * `NSUserDefaults` on iOS) using the canonical 19 [SettingsKeys] names.
  */
 class KeyValueSettingsStore(
     private val backing: SecretKeyValueBacking = InMemorySecretKeyValueBacking(),

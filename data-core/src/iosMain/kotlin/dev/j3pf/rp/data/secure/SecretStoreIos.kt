@@ -2,9 +2,16 @@ package dev.j3pf.rp.data.secure
 
 import dev.j3pf.rp.data.crypto.AesGcmSecureCrypto
 import dev.j3pf.rp.data.crypto.DeviceKeyStore
+import dev.j3pf.rp.data.crypto.MachineKeyCache
 import dev.j3pf.rp.data.ports.SecretStore
 import dev.j3pf.rp.data.ports.SecureCrypto
+import dev.j3pf.rp.protocol.RpJson
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import platform.Foundation.NSUserDefaults
 import kotlin.concurrent.Volatile
 
 /**
@@ -57,8 +64,10 @@ class SecretStoreIos(
     cryptoFactory: (masterKey: ByteArray) -> SecureCrypto = { masterKey ->
         IosNativeAeadBridge.cryptoFactory?.invoke(masterKey) ?: AesGcmSecureCrypto(masterKey)
     },
+    private val defaults: NSUserDefaults = NSUserDefaults.standardUserDefaults,
 ) : SecretStore,
-    DeviceKeyStore {
+    DeviceKeyStore,
+    MachineKeyCache {
     private val delegate =
         EncryptedKeyValueSecretStore(
             backing = backing,
@@ -73,9 +82,14 @@ class SecretStoreIos(
 
     override fun current(): Session? = delegate.current()
 
+    override fun reloadIfNeeded(): Session? = delegate.reloadIfNeeded()
+
     override fun save(session: Session) = delegate.save(session)
 
-    override fun clear() = delegate.clear()
+    override fun clear() {
+        delegate.clear()
+        clearMachinePubkeys()
+    }
 
     override fun newRelayId(): String = delegate.newRelayId()
 
@@ -85,4 +99,37 @@ class SecretStoreIos(
         tag: String,
         value: String,
     ) = delegate.writeDeviceKey(tag, value)
+
+    override fun loadMachinePubkeys(): Map<String, String> {
+        val raw = defaults.stringForKey(K_MACHINE_PUBKEYS) ?: return emptyMap()
+        val obj = runCatching { RpJson.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return emptyMap()
+        return buildMap {
+            obj.forEach { (id, elem) ->
+                val pubkey = (elem as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+                if (id.isNotBlank() && pubkey.isNotEmpty()) {
+                    put(id, pubkey)
+                }
+            }
+        }
+    }
+
+    override fun saveMachinePubkeys(pubkeys: Map<String, String>) {
+        val json =
+            buildJsonObject {
+                pubkeys.forEach { (id, pubkey) ->
+                    if (id.isNotBlank() && pubkey.isNotBlank()) {
+                        put(id, JsonPrimitive(pubkey))
+                    }
+                }
+            }.toString()
+        defaults.setObject(json, forKey = K_MACHINE_PUBKEYS)
+    }
+
+    override fun clearMachinePubkeys() {
+        defaults.removeObjectForKey(K_MACHINE_PUBKEYS)
+    }
+
+    private companion object {
+        const val K_MACHINE_PUBKEYS = "rp_machine_pubkeys"
+    }
 }

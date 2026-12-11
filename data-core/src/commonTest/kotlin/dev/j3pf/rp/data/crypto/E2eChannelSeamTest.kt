@@ -152,48 +152,32 @@ class E2eChannelSeamTest {
                 MsgType.PROMPT_RESOLVED,
                 buildJsonObject {
                     put("promptId", JsonPrimitive(promptId))
-                    put("preview", sealedField(MsgType.PROMPT_RESOLVED, promptId, "Finished"))
+                    put("preview", sealedField("prompt.settled", promptId, "Finished"))
                 },
             )
         assertEquals("Finished", resolved["preview"]!!.jsonPrimitive.content)
     }
 
     @Test
-    fun `hub opens history previews for both history message types`() {
+    fun `hub passes canonical history and agent event envelopes through untouched`() {
         observeDirectory()
         for (type in listOf(MsgType.AGENT_HISTORY, MsgType.AGENT_HISTORY_PAGE)) {
             val body =
                 buildJsonObject {
-                    put(
-                        "messages",
-                        buildJsonArray {
-                            add(buildJsonObject { put("seq", JsonPrimitive(7)); put("lastPreview", sealedField(type, "7", "History preview")) })
-                        },
-                    )
+                    put("agentId", JsonPrimitive("machine-1:s"))
+                    put("entries", buildJsonArray {})
+                    put("events", buildJsonArray {})
                 }
-            val opened = E2eContentHub.resolve(type, body)
-            assertEquals("History preview", opened["messages"]!!.jsonArray.first().jsonObject["lastPreview"]!!.jsonPrimitive.content)
+            assertEquals(body, E2eContentHub.resolve(type, body))
         }
-    }
-
-    @Test
-    fun `hub opens agent event text preview and detail`() {
-        observeDirectory()
-        val opened =
-            E2eContentHub.resolve(
-                MsgType.AGENT_EVENT,
-                buildJsonObject {
-                    put("seq", JsonPrimitive(9))
-                    put("kind", JsonPrimitive("text"))
-                    put("text", sealedField(MsgType.AGENT_EVENT, null, "full text"))
-                    put("preview", sealedField(MsgType.AGENT_EVENT, null, "preview"))
-                    put("detail", sealedField(MsgType.AGENT_EVENT, null, "detail"))
-                },
-            )
-        assertEquals("full text", opened["text"]!!.jsonPrimitive.content)
-        assertEquals("preview", opened["preview"]!!.jsonPrimitive.content)
-        assertEquals("detail", opened["detail"]!!.jsonPrimitive.content)
-        assertEquals(9, opened["seq"]!!.jsonPrimitive.content.toInt())
+        val eventBody =
+            buildJsonObject {
+                put("agentId", JsonPrimitive("machine-1:s"))
+                put("seq", JsonPrimitive(9))
+                put("e", buildJsonObject { put("type", JsonPrimitive("message_end")) })
+            }
+        assertEquals(eventBody, E2eContentHub.resolve(MsgType.AGENT_EVENT, eventBody))
+        assertEquals(0, E2eContentHub.unsealFailures)
     }
 
     @Test

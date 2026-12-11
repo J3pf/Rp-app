@@ -89,8 +89,20 @@ object E2eContentHub {
         }
     }
 
-    /** Capacidades que la app puede anunciar en `app.hello` cuando el directorio permite sellar. */
+    /** Capacidades que la app puede anunciar en `app.hello` siempre que exista una identidad E2E válida. */
     fun advertisedCaps(): List<String>? = if (current()?.canSeal() == true) listOf(CAP_ENC) else null
+
+    /** Records an external unseal or fail-closed inbound E2E failure (e.g., from PushRouter) into [unsealFailuresFlow]. */
+    fun recordUnsealFailure() {
+        lock.withLock {
+            val active = codec
+            if (active != null) {
+                mutableUnsealFailures.value = active.recordUnsealFailure()
+            } else {
+                mutableUnsealFailures.value = mutableUnsealFailures.value + 1
+            }
+        }
+    }
 
     /** Capacidad que habilita el contenido sellado (PROTOCOLO-V2 §6). */
     const val CAP_ENC = "enc1"
@@ -134,6 +146,7 @@ object E2eContentHub {
         type: String,
         id: String? = null,
         requiresEncryption: Boolean = false,
+        machineId: String? = null,
     ): SealResult {
         val active = current()
         if (active == null) {
@@ -143,7 +156,7 @@ object E2eContentHub {
                 SealResult.Clear(TextOrSealed.Clear(plain))
             }
         }
-        return active.sealForAgentChecked(agentId, plain, type, id, requiresEncryption)
+        return active.sealForAgentChecked(agentId, plain, type, id, requiresEncryption, machineId)
     }
 
     /**
@@ -167,7 +180,7 @@ object E2eContentHub {
         active.observe(type, body)
         val shouldNotify =
             lock.withLock {
-                if (codec === active && !announced && active.canSeal()) {
+                if (codec === active && !announced && active.hasUsableDirectory()) {
                     announced = true
                     true
                 } else {

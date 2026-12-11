@@ -471,12 +471,16 @@ class NotificationFactoryTest {
 
             factory.showPrompt(body(category = PromptCategory.QUESTION, danger = Danger.LOW))
             val lowQuestionNotif = posted()
-            assertNull(lowQuestionNotif.publicVersion)
+            val lowQuestionPublic = assertNotNull(lowQuestionNotif.publicVersion)
+            assertEquals(
+                ctx.getString(R.string.channel_questions),
+                lowQuestionPublic.extras.getString(Notification.EXTRA_TEXT),
+            )
         }
     }
 
     @Test
-    fun `showPrompt marks actions authenticationRequired and extra based on requireUnlockToApprove`() {
+    fun `showPrompt marks actions authenticationRequired based on requireUnlockToApprove including free-text replies`() {
         runBlocking {
             settings.setRequireUnlock(true)
             factory.showPrompt(body(category = PromptCategory.PERMISSION, danger = Danger.HIGH))
@@ -484,8 +488,6 @@ class NotificationFactoryTest {
             assertTrue(gated.actions.isNotEmpty())
             gated.actions.forEach { action ->
                 assertTrue(action.isAuthenticationRequired)
-                val savedIntent = shadowOf(action.actionIntent).savedIntent
-                assertTrue(savedIntent.getBooleanExtra(PromptActionReceiver.EXTRA_AUTH_REQUIRED, false))
             }
 
             settings.setRequireUnlock(false)
@@ -494,8 +496,6 @@ class NotificationFactoryTest {
             assertTrue(ungated.actions.isNotEmpty())
             ungated.actions.forEach { action ->
                 assertFalse(action.isAuthenticationRequired)
-                val savedIntent = shadowOf(action.actionIntent).savedIntent
-                assertFalse(savedIntent.getBooleanExtra(PromptActionReceiver.EXTRA_AUTH_REQUIRED, true))
             }
 
             settings.setRequireUnlock(true)
@@ -504,9 +504,14 @@ class NotificationFactoryTest {
             assertTrue(lowQuestion.actions.isNotEmpty())
             lowQuestion.actions.forEach { action ->
                 assertFalse(action.isAuthenticationRequired)
-                val savedIntent = shadowOf(action.actionIntent).savedIntent
-                assertFalse(savedIntent.getBooleanExtra(PromptActionReceiver.EXTRA_AUTH_REQUIRED, true))
             }
+
+            // W-01: Free-text RemoteInput reply on a LOW/QUESTION prompt must still require unlock when setting is enabled.
+            factory.showPrompt(body(category = PromptCategory.QUESTION, danger = Danger.LOW, allowFreeText = true))
+            val replyableQuestion = posted()
+            val replyAction = replyableQuestion.actions.firstOrNull { it.remoteInputs?.isNotEmpty() == true }
+            assertNotNull(replyAction)
+            assertTrue(replyAction.isAuthenticationRequired)
         }
     }
 

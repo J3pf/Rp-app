@@ -450,14 +450,14 @@ class AndroidHardeningTest {
         val km = ctx.getSystemService(KeyguardManager::class.java)
         shadowOf(km).setIsDeviceLocked(true)
 
-        // Tampered intent claims EXTRA_AUTH_REQUIRED = false, but device is locked & prompt is PERMISSION/HIGH
+        // Tampered intent claims authRequired = false, but device is locked & prompt is PERMISSION/HIGH
         val tampered = Intent(PromptActionReceiver.ACTION_ANSWER).apply {
             putExtra(PromptActionReceiver.EXTRA_PROMPT_ID, "01LOCKED")
             putExtra(PromptActionReceiver.EXTRA_ANSWER_KIND, PromptActionReceiver.ANSWER_CONFIRM_YES)
-            putExtra(PromptActionReceiver.EXTRA_AUTH_REQUIRED, false)
+            putExtra("authRequired", false)
         }
         handler.handle(ctx, tampered)
-        assertEquals(0, srv.requestCount, "Tampered EXTRA_AUTH_REQUIRED=false must NOT bypass lockscreen auth")
+        assertEquals(0, srv.requestCount, "Tampered authRequired=false must NOT bypass lockscreen auth")
 
         // Unlock device; now test AnswerOutcome.Failed (400) dismisses notification WITHOUT calling deduper.markAnswered
         shadowOf(km).setIsDeviceLocked(false)

@@ -6,14 +6,16 @@ import android.content.Intent
 import android.util.Log
 import androidx.core.app.RemoteInput
 import dagger.hilt.android.AndroidEntryPoint
+import dev.j3pf.rp.data.crypto.E2eContentHub
+import dev.j3pf.rp.data.crypto.SealResult
+import dev.j3pf.rp.data.crypto.userMessage
+import dev.j3pf.rp.data.db.AgentDao
 import dev.j3pf.rp.data.db.OutboxDao
 import dev.j3pf.rp.data.db.OutboxEntity
 import dev.j3pf.rp.data.db.PromptDao
 import dev.j3pf.rp.data.net.AnswerOutcome
 import dev.j3pf.rp.data.net.ApiResult
 import dev.j3pf.rp.data.net.RelayApi
-import dev.j3pf.rp.data.crypto.E2eContentHub
-import dev.j3pf.rp.data.crypto.SealResult
 import dev.j3pf.rp.data.repo.ChatRepository
 import dev.j3pf.rp.data.repo.PromptsRepository
 import dev.j3pf.rp.data.secure.SecretStore
@@ -30,6 +32,7 @@ import dev.j3pf.rp.protocol.UserMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
 /**
@@ -51,7 +54,14 @@ class PromptActionReceiver : BroadcastReceiver() {
         val app = context.applicationContext
         scope.launch {
             try {
-                handler.handle(app, intent)
+                val completed =
+                    withTimeoutOrNull(BROADCAST_TIMEOUT_MS) {
+                        handler.handle(app, intent)
+                        true
+                    }
+                if (completed == null) {
+                    Log.w("PromptActionReceiver", "Timed out handling notification action=${intent.action}")
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -63,17 +73,20 @@ class PromptActionReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        private const val BROADCAST_TIMEOUT_MS = 8_500L
         const val ACTION_ANSWER = "dev.j3pf.rp.action.ANSWER"
         const val ACTION_REPLY_AGENT = "dev.j3pf.rp.action.REPLY_AGENT"
         const val ACTION_MARK_READ = "dev.j3pf.rp.action.MARK_AS_READ"
         const val EXTRA_PROMPT_ID = "promptId"
         const val EXTRA_AGENT_ID = "agentId"
         const val EXTRA_AGENT_LABEL = "agentLabel"
+        const val EXTRA_MACHINE_ID = "machineId"
+        const val EXTRA_PROMPT_CATEGORY = "promptCategory"
+        const val EXTRA_PROMPT_DANGER = "promptDanger"
         const val EXTRA_NOTIF_ID = "notifId"
         const val EXTRA_NOTIF_TAG = "notifTag"
         const val EXTRA_ANSWER_KIND = "answerKind"
         const val EXTRA_OPTION_ID = "optionId"
-        const val EXTRA_AUTH_REQUIRED = "authRequired"
         const val KEY_TEXT = "rp_reply_text"
         const val ANSWER_CONFIRM_YES = "confirm_yes"
         const val ANSWER_CONFIRM_NO = "confirm_no"
@@ -98,7 +111,15 @@ class PromptActionHandler
         private val promptDao: PromptDao,
         private val outboxDao: OutboxDao,
         private val secrets: SecretStore,
+        private val agentDao: AgentDao? = null,
     ) {
+        internal constructor(
+            api: RelayApi,
+            factory: NotificationFactory,
+            promptDao: PromptDao,
+            outboxDao: OutboxDao,
+            secrets: SecretStore,
+        ) : this(api, factory, promptDao, outboxDao, secrets, agentDao = null)
         suspend fun handle(
             context: Context,
             intent: Intent,
@@ -123,11 +144,24 @@ class PromptActionHandler
             intent: Intent,
         ) {
             val promptId = intent.getStringExtra(PromptActionReceiver.EXTRA_PROMPT_ID) ?: return
-            if (isLockedAndAuthRequired(context, promptId = promptId)) return
+            val answerKind = intent.getStringExtra(PromptActionReceiver.EXTRA_ANSWER_KIND)
+            val fallbackCategory = intent.getStringExtra(PromptActionReceiver.EXTRA_PROMPT_CATEGORY)
+            val fallbackDanger = intent.getStringExtra(PromptActionReceiver.EXTRA_PROMPT_DANGER)
+            if (
+                isLockedAndAuthRequired(
+                    context = context,
+                    promptId = promptId,
+                    alwaysRequireWhenSettingEnabled = (answerKind == PromptActionReceiver.ANSWER_TEXT),
+                    fallbackCategory = fallbackCategory,
+                    fallbackDanger = fallbackDanger,
+                )
+            ) {
+                return
+            }
             val notifId = intent.getIntExtra(PromptActionReceiver.EXTRA_NOTIF_ID, NotificationFactory.notificationId(promptId))
             val label = intent.getStringExtra(PromptActionReceiver.EXTRA_AGENT_LABEL).orEmpty()
             val answer =
-                when (intent.getStringExtra(PromptActionReceiver.EXTRA_ANSWER_KIND)) {
+                when (answerKind) {
                     PromptActionReceiver.ANSWER_CONFIRM_YES -> {
                         Answer.confirm(true)
                     }
@@ -182,6 +216,7 @@ class PromptActionHandler
             val agentId = intent.getStringExtra(PromptActionReceiver.EXTRA_AGENT_ID) ?: return
             if (isLockedAndAuthRequired(context, alwaysRequireWhenSettingEnabled = true)) return
             val notifId = intent.getIntExtra(PromptActionReceiver.EXTRA_NOTIF_ID, 0)
+            val label = intent.getStringExtra(PromptActionReceiver.EXTRA_AGENT_LABEL).orEmpty()
             val text =
                 RemoteInput
                     .getResultsFromIntent(intent)
@@ -193,6 +228,9 @@ class PromptActionHandler
             // Fail closed on pinned or enc1 peers: never downgrade to plaintext or enqueue unsealed text.
             val clientMsgId = Ulid.new()
             val requiresEncryption = s.isDirect || !s.fingerprint.isNullOrBlank()
+            val machineId =
+                intent.getStringExtra(PromptActionReceiver.EXTRA_MACHINE_ID)?.takeIf { it.isNotBlank() }
+                    ?: agentDao?.get(s.relayId, agentId)?.machineId
             val sealedText =
                 when (
                     val res =
@@ -202,15 +240,24 @@ class PromptActionHandler
                             type = MsgType.USER_MESSAGE,
                             id = clientMsgId,
                             requiresEncryption = requiresEncryption,
+                            machineId = machineId,
                         )
                 ) {
                     is SealResult.Sealed -> res.value
                     is SealResult.Clear -> res.value
                     is SealResult.Refused -> {
                         Log.w("PromptActionHandler", "Refusing plaintext reply to agent=$agentId: ${res.reason}")
+                        factory.showStatus(
+                            tag = NotificationFactory.SETTLED_TAG,
+                            notifId = notifId,
+                            agentLabel = label,
+                            text = res.reason.userMessage(),
+                            ongoing = false,
+                        )
                         return
                     }
                 }
+            factory.showSending(notifId, label, tag = NotificationFactory.SETTLED_TAG)
             val msg =
                 UserMessage(
                     agentId = agentId,
@@ -239,11 +286,13 @@ class PromptActionHandler
                         outboxDao.delete(msg.clientMsgId)
                         factory.cancelNotification(NotificationFactory.SETTLED_TAG, notifId)
                     } else {
+                        factory.showRetrying(notifId, label, tag = NotificationFactory.SETTLED_TAG)
                         ChatRepository.enqueueSend(context)
                     }
                 }
 
                 is ApiResult.Network -> {
+                    factory.showRetrying(notifId, label, tag = NotificationFactory.SETTLED_TAG)
                     ChatRepository.enqueueSend(context)
                 }
             }
@@ -253,6 +302,8 @@ class PromptActionHandler
             context: Context,
             promptId: String? = null,
             alwaysRequireWhenSettingEnabled: Boolean = false,
+            fallbackCategory: String? = null,
+            fallbackDanger: String? = null,
         ): Boolean {
             val km = runCatching { context.getSystemService(android.app.KeyguardManager::class.java) }.getOrNull()
             if (km?.isDeviceLocked != true) return false
@@ -260,7 +311,11 @@ class PromptActionHandler
             if (alwaysRequireWhenSettingEnabled) return true
             if (promptId == null) return true
             val relayId = secrets.current()?.relayId ?: return true
-            val prompt = promptDao.get(relayId, promptId)?.toModel() ?: return true
-            return prompt.category == PromptCategory.PERMISSION || prompt.danger == Danger.HIGH
+            val prompt = promptDao.get(relayId, promptId)?.toModel()
+            if (prompt != null) {
+                return prompt.category == PromptCategory.PERMISSION || prompt.danger == Danger.HIGH
+            }
+            if (fallbackCategory == null && fallbackDanger == null) return true
+            return fallbackCategory == PromptCategory.PERMISSION || fallbackDanger == Danger.HIGH
         }
     }

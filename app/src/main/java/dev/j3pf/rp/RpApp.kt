@@ -1,6 +1,7 @@
 package dev.j3pf.rp
 
 import android.app.Application
+import android.util.Log
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import dagger.hilt.android.HiltAndroidApp
@@ -60,8 +61,13 @@ class RpApp :
         super.onCreate()
         channels.ensureServiceChannel()
         // Direct Mode & E2E: preload cached machine pubkeys so cold-start FCM wake-ups can derive
-        // content keys immediately before any WebSocket app.welcome frame arrives.
-        E2eContentHub.install(secrets, machineKeyCache = secrets) { secrets.current()?.fingerprint }
+        // content keys immediately before any WebSocket app.welcome frame arrives. Guard against
+        // transient Android Keystore errors so Application.onCreate() never crash-loops.
+        runCatching {
+            E2eContentHub.install(secrets, machineKeyCache = secrets) { secrets.current()?.fingerprint }
+        }.onFailure { err ->
+            Log.w("RpApp", "Deferred E2E install after transient Keystore error", err)
+        }
         // Un solo punto de enganche: `Envelope.parse` pasa cada cuerpo por aquí antes de que lo vea
         // ningún consumidor, así que esto alimenta el directorio de claves (`app.welcome`,
         // `machines.update`, `agents.update`) y descifra el contenido en la misma pasada.
