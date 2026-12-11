@@ -107,4 +107,32 @@ class PromptContentTest {
         val denied = Answer.confirm(false)
         assertFalse(denied.confirmed == true)
     }
+
+    @Test
+    fun testRedactedPromptSuppressesInteractiveApprovalModes() {
+        val redactedPermission =
+            Prompt(
+                promptId = "P-redacted-1",
+                agentId = "agent-1",
+                kind = PromptKind.CONFIRM,
+                category = PromptCategory.PERMISSION,
+                title = "Allow harmless git status?",
+                danger = Danger.HIGH,
+                redacted = true,
+            )
+        val redactedInput =
+            Prompt(
+                promptId = "P-redacted-2",
+                agentId = "agent-1",
+                kind = PromptKind.INPUT,
+                category = PromptCategory.QUESTION,
+                title = "Spoofed input",
+                redacted = true,
+            )
+        val normalPermission = redactedPermission.copy(redacted = false)
+
+        assertEquals(PromptRenderMode.REDACTED, promptRenderMode(redactedPermission))
+        assertEquals(PromptRenderMode.REDACTED, promptRenderMode(redactedInput))
+        assertEquals(PromptRenderMode.PERMISSION, promptRenderMode(normalPermission))
+    }
 }

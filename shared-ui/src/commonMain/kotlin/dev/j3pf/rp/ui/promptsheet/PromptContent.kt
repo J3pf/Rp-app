@@ -58,6 +58,27 @@ import dev.j3pf.rp.ui.theme.RpColors
  *  - questionnaire: 1–4 preguntas en páginas con progreso, opción única/múltiple y `preview` en markdown
  *  - dialog: confirm (Sí/No), select (lista), input (texto)
  */
+internal enum class PromptRenderMode {
+    REDACTED,
+    REVIEW_CONSENT,
+    QUESTIONNAIRE,
+    PERMISSION,
+    CONFIRM,
+    INPUT,
+    SELECT,
+}
+
+internal fun promptRenderMode(prompt: Prompt): PromptRenderMode =
+    when {
+        prompt.redacted -> PromptRenderMode.REDACTED
+        isReviewConsent(prompt) -> PromptRenderMode.REVIEW_CONSENT
+        prompt.kind == PromptKind.QUESTIONNAIRE && !prompt.questions.isNullOrEmpty() -> PromptRenderMode.QUESTIONNAIRE
+        prompt.category == PromptCategory.PERMISSION -> PromptRenderMode.PERMISSION
+        prompt.kind == PromptKind.CONFIRM && prompt.options.isEmpty() -> PromptRenderMode.CONFIRM
+        prompt.kind == PromptKind.INPUT -> PromptRenderMode.INPUT
+        else -> PromptRenderMode.SELECT
+    }
+
 @Composable
 fun PromptContent(
     prompt: Prompt,
@@ -66,20 +87,51 @@ fun PromptContent(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (isReviewConsent(prompt)) {
-            // Superficie propia: no comparte header ni botones con la hoja de permisos de herramientas.
-            ReviewConsentBody(prompt, busy, onAnswer)
-            return@Column
-        }
-        PromptHeader(prompt)
-        when {
-            prompt.kind == PromptKind.QUESTIONNAIRE && !prompt.questions.isNullOrEmpty() ->
+        when (promptRenderMode(prompt)) {
+            PromptRenderMode.REDACTED -> {
+                RedactedPromptBody()
+                return@Column
+            }
+            PromptRenderMode.REVIEW_CONSENT -> {
+                // Superficie propia: no comparte header ni botones con la hoja de permisos de herramientas.
+                ReviewConsentBody(prompt, busy, onAnswer)
+                return@Column
+            }
+            PromptRenderMode.QUESTIONNAIRE -> {
+                PromptHeader(prompt)
                 QuestionnaireBody(prompt.promptId, prompt.questions!!, busy, onAnswer)
-            prompt.category == PromptCategory.PERMISSION -> PermissionBody(prompt, busy, onAnswer)
-            prompt.kind == PromptKind.CONFIRM && prompt.options.isEmpty() -> ConfirmBody(busy, onAnswer)
-            prompt.kind == PromptKind.INPUT -> InputBody(prompt.placeholder, busy, onAnswer)
-            else -> SelectBody(prompt, busy, onAnswer)
+            }
+            PromptRenderMode.PERMISSION -> {
+                PromptHeader(prompt)
+                PermissionBody(prompt, busy, onAnswer)
+            }
+            PromptRenderMode.CONFIRM -> {
+                PromptHeader(prompt)
+                ConfirmBody(busy, onAnswer)
+            }
+            PromptRenderMode.INPUT -> {
+                PromptHeader(prompt)
+                InputBody(prompt.placeholder, busy, onAnswer)
+            }
+            PromptRenderMode.SELECT -> {
+                PromptHeader(prompt)
+                SelectBody(prompt, busy, onAnswer)
+            }
         }
+    }
+}
+
+@Composable
+private fun RedactedPromptBody() {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        TagChip("Contenido protegido", color = RpColors.warning)
+    }
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.medium) {
+        Text(
+            text = "El contenido de esta solicitud está oculto o sin cifrar. Revísala directamente en tu equipo.",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(12.dp),
+        )
     }
 }
 
