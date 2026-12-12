@@ -3,6 +3,17 @@
 All notable changes to **Rp-app** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.2] - 2026-12-11
+
+### Security & Fixed
+- **Bidirectional E2E (`enc1`) sealing & fail-closed hardening**:
+  - Cold-start `caps: ["enc1"]` negotiation and strict E2E sealing of free-text `prompt.answer` (`Answer.text` / `QuestionAnswer.text`) with canonical AAD `("prompt.answer", promptId)` across WebSocket, HTTP, RemoteInput notifications, `AnswerWorker`, and iOS `SharedAppController`.
+  - `RelayHttpClient.openPrompts()` now resolves sealed envelopes via `ContentCodec.resolve(...)` instead of raw decoding.
+  - Spoof protection against `redacted: true` prompts carrying active payload fields, and interactive approval controls suppressed in `PromptContent` when `prompt.redacted == true`.
+- **Preview URL & resilience hardening**:
+  - `resolvePreviewUrl()` validates `rawUrl`'s own path before opening local dev-server previews.
+  - Hardened `DirectPushService` lifecycle, iOS/KMP parity, and 4R/Judgment Day audit remediation across `:protocol`, `:data-core`, `:relay-client`, `:shared-ui`, and `:app`.
+
 ## [0.12.1] - 2026-12-10
 
 ### Improved

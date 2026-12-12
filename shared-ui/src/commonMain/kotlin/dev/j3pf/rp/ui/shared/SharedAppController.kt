@@ -3189,7 +3189,7 @@ class SharedAppController(
     }
 
     companion object {
-        const val APP_VERSION = "0.12.1"
+        const val APP_VERSION = "0.12.2"
         private const val MAX_PENDING_PROMPT_ANSWERS = 32
         const val SOLO_GROUP_ID = "solo"
         internal const val MAX_CACHED_CHAT_HISTORIES = 8

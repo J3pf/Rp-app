@@ -1,6 +1,6 @@
 # AGENTS.md — Rp-app
 
-Android and Kotlin Multiplatform (KMP) client for RemotePi (`v0.12.1`). Provides real-time streaming chat, Direct Mode (`/rp serve`) with fail-closed `enc1` E2E content sealing, agent inbox and 2×2 gallery, Agent Mesh topology, pending prompts/authorizations, Android Auto `MessagingStyle` notifications, file browser, live terminal, Git diff review, and background push notifications.
+Android and Kotlin Multiplatform (KMP) client for RemotePi (`v0.12.2`). Provides real-time streaming chat, Direct Mode (`/rp serve`) with fail-closed `enc1` E2E content sealing, agent inbox and 2×2 gallery, Agent Mesh topology, pending prompts/authorizations, Android Auto `MessagingStyle` notifications, file browser, live terminal, Git diff review, and background push notifications.
 
 ## Tech Stack & Architecture
 

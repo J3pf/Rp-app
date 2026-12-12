@@ -159,7 +159,7 @@ fun SettingsContent(
     onSelectFontScale: (Float) -> Unit = {},
     onSelectMessageSpacing: (String) -> Unit = {},
     onSelectMultitaskGrouping: (String) -> Unit = {},
-    versionName: String = "0.12.1",
+    versionName: String = "0.12.2",
     onRepair: (() -> Unit)? = null,
     showBatterySettings: Boolean = true,
 ) {
