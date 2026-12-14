@@ -74,6 +74,7 @@ import dev.j3pf.rp.ui.chat.ChatTopBarActions
 import dev.j3pf.rp.ui.chat.ChatTopBarState
 import dev.j3pf.rp.ui.chat.DeliveryChoice
 import dev.j3pf.rp.ui.chat.FileBrowserSheet
+import dev.j3pf.rp.ui.chat.FileViewerSheet
 import dev.j3pf.rp.ui.chat.GentleControlSheet
 import dev.j3pf.rp.ui.chat.HandsFreeControlBar
 import dev.j3pf.rp.ui.chat.HandsFreeVoiceEffect
@@ -95,6 +96,8 @@ import dev.j3pf.rp.ui.chat.rememberPlatformTtsSpeaker
 import dev.j3pf.rp.ui.chat.resolveLiveTerminalTarget
 import dev.j3pf.rp.ui.chat.supportsGentleControl
 import dev.j3pf.rp.ui.components.ConnectionBanner
+import dev.j3pf.rp.ui.components.LocalFileLinkHandler
+import dev.j3pf.rp.ui.components.ParsedFileLink
 import dev.j3pf.rp.ui.components.QuotaDynamicIsland
 import dev.j3pf.rp.ui.components.SyncingBanner
 import dev.j3pf.rp.ui.diff.DiffSheet
@@ -1051,6 +1054,7 @@ private fun SharedChatScreen(
     var hideToolCalls by rememberSaveable(agentId) { mutableStateOf(false) }
     var showQuickShortcuts by remember(agentId) { mutableStateOf(false) }
     var showFileBrowser by remember(agentId) { mutableStateOf(false) }
+    var openedFileLink by remember(agentId) { mutableStateOf<ParsedFileLink?>(null) }
     var showMemoryBrowser by remember(agentId) { mutableStateOf(false) }
     var showGentleControl by remember(agentId) { mutableStateOf(false) }
     var showPromptSnippets by remember(agentId) { mutableStateOf(false) }
@@ -1453,8 +1457,15 @@ private fun SharedChatScreen(
                     } else {
                         null
                     }
+                val fileLinkHandler: ((ParsedFileLink) -> Unit)? =
+                    if (agent != null) {
+                        { link -> openedFileLink = link }
+                    } else {
+                        null
+                    }
                 androidx.compose.runtime.CompositionLocalProvider(
                     LocalGentleUiActionHandler provides gentleUiActionHandler,
+                    LocalFileLinkHandler provides fileLinkHandler,
                 ) {
                     MessageList(
                         displayItems = chatState.items,
@@ -1584,6 +1595,26 @@ private fun SharedChatScreen(
             },
             onDownloadFile = { path -> appController.exportFile(agent, path) },
             onDismiss = { showFileBrowser = false },
+        )
+    }
+
+    val activeFileLink = openedFileLink
+    if (activeFileLink != null && agent != null) {
+        FileViewerSheet(
+            initialLink = activeFileLink,
+            onReadFile = { path -> appController.readAgentFile(agent, path) },
+            onMentionFile =
+                if (!effectiveReadOnly) {
+                    { path ->
+                        val next = applyAtMention(text, path)
+                        text = next
+                        appController.setDraft(agentId, next)
+                    }
+                } else {
+                    null
+                },
+            onDownloadFile = { path -> appController.exportFile(agent, path) },
+            onDismiss = { openedFileLink = null },
         )
     }
 

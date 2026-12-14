@@ -72,7 +72,7 @@ interface HostGateway {
         machineId: String,
         cwd: String,
         path: String,
-        maxBytes: Int = 65_536,
+        maxBytes: Int = 131_072,
     ): HostResult<HostFileReadResult> = HostResult.Failed("Lectura de archivos no soportada")
 
     suspend fun termSnapshot(

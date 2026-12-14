@@ -1,6 +1,8 @@
 package dev.j3pf.rp.ui.chat
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,19 +14,29 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AlternateEmail
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -36,15 +48,21 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,10 +70,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.j3pf.rp.protocol.HostFileEntry
 import dev.j3pf.rp.protocol.HostFileReadResult
+import dev.j3pf.rp.ui.components.LocalFileLinkHandler
+import dev.j3pf.rp.ui.components.LocalHighlightDispatcher
+import dev.j3pf.rp.ui.components.MAX_HIGHLIGHT_CODE_LENGTH
+import dev.j3pf.rp.ui.components.ParsedFileLink
+import dev.j3pf.rp.ui.components.RpMarkdown
 import dev.j3pf.rp.ui.components.RpModalBottomSheet
+import dev.j3pf.rp.ui.components.buildHighlightedAnnotatedString
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Extracts the trailing `@query` token at the end of [text] when the user is typing a file mention.
@@ -93,6 +118,471 @@ private fun formatFileSize(bytes: Long?): String {
         bytes < 1024L -> "$bytes B"
         bytes < 1024L * 1024L -> "${(bytes * 10 / 1024L) / 10.0} KB"
         else -> "${(bytes * 10 / (1024L * 1024L)) / 10.0} MB"
+    }
+}
+
+/** Returns true when [path] points to a Markdown document that should default to rendered preview. */
+fun isMarkdownFilePath(path: String): Boolean {
+    val lower = path.trim().lowercase()
+    return lower.endsWith(".md") || lower.endsWith(".mdx") || lower.endsWith(".markdown")
+}
+
+/** Infers a syntax-highlighter language hint from a file path extension. */
+fun inferCodeLanguageFromPath(path: String): String? {
+    val ext = path.substringAfterLast('.', "").lowercase()
+    return when (ext) {
+        "kt", "kts" -> "kotlin"
+        "java" -> "java"
+        "ts", "tsx", "mts", "cts" -> "ts"
+        "js", "jsx", "mjs", "cjs" -> "js"
+        "py" -> "python"
+        "go" -> "go"
+        "rs" -> "rust"
+        "json" -> "json"
+        "yaml", "yml" -> "yaml"
+        "toml" -> "toml"
+        "sql" -> "sql"
+        "sh", "bash", "zsh" -> "bash"
+        "xml", "html", "htm", "svg" -> "xml"
+        "css", "scss" -> "css"
+        "c", "h", "cpp", "cc", "hpp" -> "cpp"
+        "swift" -> "swift"
+        "md", "mdx", "markdown" -> "markdown"
+        else -> null
+    }
+}
+
+/** Normalizes CRLF/CR line endings into LF for clean cross-platform code rendering. */
+internal fun normalizeFileLines(content: String): List<String> = content.replace("\r\n", "\n").replace("\r", "\n").split('\n')
+
+/** Extracts the requested 1-based line range when in bounds, or returns the full [content] otherwise. */
+fun extractCopyableContent(
+    content: String,
+    startLine: Int?,
+    endLine: Int?,
+): String {
+    if (startLine == null || startLine <= 0) return content
+    val lines = normalizeFileLines(content)
+    val startIdx = startLine - 1
+    if (startIdx >= lines.size) return content
+    val endIdx = ((endLine ?: startLine) - 1).coerceIn(startIdx, lines.lastIndex)
+    return lines.subList(startIdx, endIdx + 1).joinToString("\n")
+}
+
+@Composable
+private fun FileReaderBody(
+    displayPath: String,
+    loading: Boolean,
+    error: String?,
+    fileResult: HostFileReadResult?,
+    startLine: Int? = null,
+    endLine: Int? = null,
+    renderMarkdown: Boolean,
+    onOpenNestedFileLink: ((ParsedFileLink) -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier = modifier) {
+        when {
+            loading -> {
+                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+            }
+
+            error != null -> {
+                Text(
+                    text = error,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.align(Alignment.Center).padding(16.dp),
+                )
+            }
+
+            fileResult?.binary == true -> {
+                Text(
+                    text = "Archivo binario (${formatFileSize(fileResult.size)}). Usa Descargar para abrirlo.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.Center).padding(16.dp),
+                )
+            }
+
+            fileResult != null -> {
+                val lines = remember(fileResult.content) { normalizeFileLines(fileResult.content) }
+                val targetOutsideTruncated = fileResult.truncated && startLine != null && startLine > lines.size
+                Column(Modifier.fillMaxSize()) {
+                    if (targetOutsideTruncated) {
+                        Text(
+                            text =
+                                "La línea L$startLine quedó fuera de la vista previa " +
+                                    "(${formatFileSize(fileResult.size)} totales) — usa Descargar",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        )
+                    } else if (fileResult.truncated) {
+                        Text(
+                            text = "Vista previa truncada (${formatFileSize(fileResult.size)} totales)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline,
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        )
+                    }
+                    if (renderMarkdown && isMarkdownFilePath(displayPath)) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                        ) {
+                            CompositionLocalProvider(LocalFileLinkHandler provides onOpenNestedFileLink) {
+                                SelectionContainer {
+                                    Box(
+                                        modifier =
+                                            Modifier
+                                                .fillMaxSize()
+                                                .verticalScroll(rememberScrollState())
+                                                .padding(14.dp),
+                                    ) {
+                                        RpMarkdown(
+                                            text = fileResult.content,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+                        val language = remember(displayPath) { inferCodeLanguageFromPath(displayPath) }
+                        val highlightCode = fileResult.content.length <= MAX_HIGHLIGHT_CODE_LENGTH
+                        val highlightDispatcher = LocalHighlightDispatcher.current
+                        val highlightedLines by
+                            produceState<List<AnnotatedString>?>(
+                                initialValue = null,
+                                key1 = lines,
+                                key2 = language,
+                                key3 = isDark to highlightCode,
+                            ) {
+                                value =
+                                    if (highlightCode && language != null) {
+                                        withContext(highlightDispatcher) {
+                                            lines.map { line -> buildHighlightedAnnotatedString(line, language, isDark) }
+                                        }
+                                    } else {
+                                        null
+                                    }
+                            }
+                        val listState = rememberLazyListState()
+                        val codeHorizontalScroll = rememberScrollState()
+                        LaunchedEffect(fileResult.content) {
+                            codeHorizontalScroll.scrollTo(0)
+                        }
+                        LaunchedEffect(fileResult.content, startLine) {
+                            if (startLine != null && startLine > 0 && lines.isNotEmpty() && !targetOutsideTruncated) {
+                                val target = (startLine - 3).coerceIn(0, lines.lastIndex)
+                                listState.scrollToItem(target)
+                            }
+                        }
+                        val highlightBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                        val lineNumColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                        val gutterDigits =
+                            lines.size
+                                .toString()
+                                .length
+                                .coerceAtLeast(2)
+
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                        ) {
+                            SelectionContainer {
+                                LazyColumn(
+                                    state = listState,
+                                    modifier =
+                                        Modifier
+                                            .fillMaxSize()
+                                            .padding(vertical = 8.dp),
+                                ) {
+                                    itemsIndexed(lines) { idx, rawLine ->
+                                        val lineNo = idx + 1
+                                        val inRange =
+                                            startLine != null &&
+                                                lineNo >= startLine &&
+                                                lineNo <= (endLine ?: startLine)
+                                        Row(
+                                            modifier =
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .background(if (inRange) highlightBg else Color.Transparent)
+                                                    .padding(horizontal = 10.dp, vertical = 1.dp),
+                                        ) {
+                                            Text(
+                                                text = lineNo.toString().padStart(gutterDigits, ' '),
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 11.sp,
+                                                lineHeight = 17.sp,
+                                                color = if (inRange) MaterialTheme.colorScheme.primary else lineNumColor,
+                                                fontWeight = if (inRange) FontWeight.Bold else FontWeight.Normal,
+                                                modifier = Modifier.widthIn(min = 28.dp).padding(end = 10.dp),
+                                            )
+                                            Box(
+                                                modifier =
+                                                    Modifier
+                                                        .weight(1f)
+                                                        .horizontalScroll(codeHorizontalScroll),
+                                            ) {
+                                                val styled = highlightedLines?.getOrNull(idx)
+                                                if (styled != null) {
+                                                    Text(
+                                                        text = styled,
+                                                        fontFamily = FontFamily.Monospace,
+                                                        fontSize = 12.sp,
+                                                        lineHeight = 17.sp,
+                                                        softWrap = false,
+                                                    )
+                                                } else {
+                                                    Text(
+                                                        text = rawLine,
+                                                        fontFamily = FontFamily.Monospace,
+                                                        fontSize = 12.sp,
+                                                        lineHeight = 17.sp,
+                                                        softWrap = false,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * In-app modal reader triggered when tapping a `file://` link inside chat Markdown.
+ * Supports rendered Markdown preview (with Raw toggle), syntax-highlighted code with `#L` line
+ * range highlighting + auto-scroll, clipboard copy, nested `file://` navigation, and download.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FileViewerSheet(
+    initialLink: ParsedFileLink,
+    onReadFile: suspend (path: String) -> Result<HostFileReadResult>,
+    onMentionFile: ((String) -> Unit)? = null,
+    onDownloadFile: ((String) -> Unit)? = null,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val clipboard = LocalClipboardManager.current
+    var linkStack by remember(initialLink) { mutableStateOf(listOf(initialLink)) }
+    val activeLink = linkStack.last()
+
+    var loading by remember(activeLink) { mutableStateOf(true) }
+    var fileResult by remember(activeLink) { mutableStateOf<HostFileReadResult?>(null) }
+    var fileError by remember(activeLink) { mutableStateOf<String?>(null) }
+    val isMd = remember(activeLink.path) { isMarkdownFilePath(activeLink.path) }
+    var renderMarkdown by remember(activeLink) { mutableStateOf(isMd && activeLink.startLine == null) }
+    var copied by remember(activeLink) { mutableStateOf(false) }
+
+    LaunchedEffect(activeLink) {
+        loading = true
+        fileResult = null
+        fileError = null
+        onReadFile(activeLink.path)
+            .onSuccess {
+                fileResult = it
+                loading = false
+            }.onFailure {
+                fileError = it.message ?: "No se pudo abrir el archivo"
+                loading = false
+            }
+    }
+
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1_500)
+            copied = false
+        }
+    }
+
+    RpModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.88f)
+                    .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (linkStack.size > 1) {
+                    IconButton(onClick = { linkStack = linkStack.dropLast(1) }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = activeLink.fileName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (activeLink.startLine != null) {
+                            val rangeLabel =
+                                if (activeLink.endLine != null && activeLink.endLine != activeLink.startLine) {
+                                    "L${activeLink.startLine}–${activeLink.endLine}"
+                                } else {
+                                    "L${activeLink.startLine}"
+                                }
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = RoundedCornerShape(6.dp),
+                            ) {
+                                Text(
+                                    text = rangeLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                    val subtitle =
+                        listOfNotNull(
+                            fileResult?.path?.takeIf { it.isNotBlank() } ?: activeLink.path,
+                            fileResult?.size?.let(::formatFileSize)?.takeIf { it.isNotEmpty() },
+                        ).joinToString(" · ")
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Filled.Close, contentDescription = "Cerrar")
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (isMd) {
+                    FilterChip(
+                        selected = renderMarkdown,
+                        onClick = { renderMarkdown = true },
+                        label = { Text("Vista previa") },
+                        leadingIcon = {
+                            Icon(Icons.Filled.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                    )
+                    FilterChip(
+                        selected = !renderMarkdown,
+                        onClick = { renderMarkdown = false },
+                        label = { Text("Código") },
+                        leadingIcon = {
+                            Icon(Icons.Filled.Code, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                    )
+                }
+                if (fileResult != null && !fileResult!!.binary) {
+                    val copyLabel =
+                        when {
+                            copied -> "Copiado"
+                            activeLink.startLine != null &&
+                                activeLink.endLine != null &&
+                                activeLink.endLine != activeLink.startLine ->
+                                "Copiar L${activeLink.startLine}–${activeLink.endLine}"
+                            activeLink.startLine != null -> "Copiar L${activeLink.startLine}"
+                            else -> "Copiar"
+                        }
+                    OutlinedButton(
+                        onClick = {
+                            val toCopy =
+                                extractCopyableContent(
+                                    content = fileResult!!.content,
+                                    startLine = activeLink.startLine,
+                                    endLine = activeLink.endLine,
+                                )
+                            clipboard.setText(AnnotatedString(toCopy))
+                            copied = true
+                        },
+                    ) {
+                        Icon(
+                            if (copied) Icons.Filled.Check else Icons.Filled.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.size(6.dp))
+                        Text(copyLabel)
+                    }
+                }
+                if (onMentionFile != null && fileResult != null) {
+                    OutlinedButton(
+                        onClick = {
+                            onMentionFile(fileResult!!.path.ifBlank { activeLink.path })
+                            onDismiss()
+                        },
+                    ) {
+                        Icon(Icons.Filled.AlternateEmail, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("Mencionar")
+                    }
+                }
+                if (onDownloadFile != null && !activeLink.path.replace('\\', '/').contains("/.gemini/antigravity-cli/brain/")) {
+                    OutlinedButton(
+                        onClick = {
+                            onDownloadFile(activeLink.path)
+                            onDismiss()
+                        },
+                    ) {
+                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("Descargar")
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            FileReaderBody(
+                displayPath = fileResult?.path?.takeIf { it.isNotBlank() } ?: activeLink.path,
+                loading = loading,
+                error = fileError,
+                fileResult = fileResult,
+                startLine = activeLink.startLine,
+                endLine = activeLink.endLine,
+                renderMarkdown = renderMarkdown,
+                onOpenNestedFileLink = { nested ->
+                    if (linkStack.lastOrNull() != nested) {
+                        linkStack = linkStack + nested
+                    }
+                },
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
+            Spacer(Modifier.height(12.dp))
+        }
     }
 }
 
@@ -180,16 +670,36 @@ fun FileBrowserSheet(
                         modifier = Modifier.weight(1f),
                     )
                 }
+                val isMd = remember(activePath) { isMarkdownFilePath(activePath) }
+                var renderMarkdown by remember(activePath) { mutableStateOf(isMd) }
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (isMd) {
+                        FilterChip(
+                            selected = renderMarkdown,
+                            onClick = { renderMarkdown = true },
+                            label = { Text("Vista previa") },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                        )
+                        FilterChip(
+                            selected = !renderMarkdown,
+                            onClick = { renderMarkdown = false },
+                            label = { Text("Código") },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Code, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                        )
+                    }
                     OutlinedButton(
                         onClick = {
                             onMentionFile(activePath)
                             onDismiss()
                         },
-                        modifier = Modifier.weight(1f),
                     ) {
                         Icon(Icons.Filled.AlternateEmail, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.size(6.dp))
@@ -201,7 +711,6 @@ fun FileBrowserSheet(
                                 onDownloadFile(activePath)
                                 onDismiss()
                             },
-                            modifier = Modifier.weight(1f),
                         ) {
                             Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.size(6.dp))
@@ -210,62 +719,14 @@ fun FileBrowserSheet(
                     }
                 }
                 HorizontalDivider()
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    when {
-                        loadingFile -> {
-                            CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-                        }
-
-                        fileError != null -> {
-                            Text(
-                                text = fileError!!,
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.align(Alignment.Center),
-                            )
-                        }
-
-                        fileResult?.binary == true -> {
-                            Text(
-                                text = "Archivo binario (${formatFileSize(fileResult?.size)}). Usá Descargar para abrirlo.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.align(Alignment.Center),
-                            )
-                        }
-
-                        fileResult != null -> {
-                            val res = fileResult!!
-                            Column(Modifier.fillMaxSize()) {
-                                if (res.truncated) {
-                                    Text(
-                                        text = "Vista previa truncada (${formatFileSize(res.size)} totales)",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.outline,
-                                        modifier = Modifier.padding(bottom = 6.dp),
-                                    )
-                                }
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                                ) {
-                                    Text(
-                                        text = res.content,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 12.sp,
-                                        lineHeight = 17.sp,
-                                        modifier =
-                                            Modifier
-                                                .fillMaxSize()
-                                                .verticalScroll(rememberScrollState())
-                                                .padding(10.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                FileReaderBody(
+                    displayPath = activePath,
+                    loading = loadingFile,
+                    error = fileError,
+                    fileResult = fileResult,
+                    renderMarkdown = renderMarkdown,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                )
             } else {
                 Text(
                     text = "Archivos del proyecto",

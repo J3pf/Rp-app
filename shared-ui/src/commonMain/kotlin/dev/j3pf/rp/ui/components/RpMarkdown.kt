@@ -79,15 +79,128 @@ import kotlinx.coroutines.withContext
 
 val LocalHighlightDispatcher = compositionLocalOf<CoroutineDispatcher> { Dispatchers.Default }
 
+/** Parsed target from a `file://` Markdown link (including optional `#L10` / `#L10-L20` range). */
+data class ParsedFileLink(
+    val path: String,
+    val startLine: Int? = null,
+    val endLine: Int? = null,
+) {
+    val fileName: String
+        get() = path.substringAfterLast('/').substringAfterLast('\\').ifBlank { path }
+}
+
+/** Optional handler invoked when the user taps a `file://` link inside [RpMarkdown]. */
+val LocalFileLinkHandler = compositionLocalOf<((ParsedFileLink) -> Unit)?> { null }
+
 internal const val MAX_HIGHLIGHT_CODE_LENGTH = 32 * 1024
 internal const val MAX_IMMEDIATE_MARKDOWN_LENGTH = 2_000
 internal const val STREAMING_MARKDOWN_DEBOUNCE_MS = 150L
+
+private val FILE_LINE_FRAGMENT_REGEX = Regex("^L?(\\d+)(?:-L?(\\d+))?$", RegexOption.IGNORE_CASE)
+private val WINDOWS_DRIVE_PREFIX_REGEX = Regex("^/[A-Za-z]:/.*")
 
 internal fun isAllowedMarkdownUri(uri: String): Boolean {
     val trimmed = uri.trim()
     return trimmed.startsWith("https://", ignoreCase = true) ||
         trimmed.startsWith("http://", ignoreCase = true)
 }
+
+/**
+ * Parses a local `file://` URI (with empty or `localhost` authority) into a [ParsedFileLink].
+ * Rejects remote authorities, non-`file://` schemes, NUL bytes, and blank paths.
+ */
+fun parseMarkdownFileUri(uri: String): ParsedFileLink? {
+    val trimmed = uri.trim()
+    if (!trimmed.startsWith("file://", ignoreCase = true)) return null
+    val afterScheme = trimmed.substring("file://".length)
+    val withoutAuthority =
+        when {
+            afterScheme.startsWith("/") -> afterScheme
+            afterScheme.startsWith("localhost/", ignoreCase = true) -> afterScheme.substring("localhost".length)
+            else -> return null
+        }
+
+    val hashIdx = withoutAuthority.indexOf('#')
+    val beforeHash = if (hashIdx >= 0) withoutAuthority.substring(0, hashIdx) else withoutAuthority
+    val fragment = if (hashIdx >= 0) withoutAuthority.substring(hashIdx + 1).trim() else ""
+    val rawPath = beforeHash.substringBefore('?')
+    if (rawPath.startsWith("//") || rawPath.startsWith("/\\")) return null
+
+    val decoded = decodePercentUtf8(rawPath) ?: return null
+    if (decoded.isBlank() || '\u0000' in decoded) return null
+    if (decoded.startsWith("//") || decoded.startsWith("/\\") || decoded.startsWith("\\\\")) return null
+
+    val normalizedPath =
+        if (WINDOWS_DRIVE_PREFIX_REGEX.matches(decoded)) {
+            decoded.substring(1)
+        } else {
+            decoded
+        }
+    if (normalizedPath.isBlank() || normalizedPath.all { it == '/' || it == '\\' }) return null
+
+    var startLine: Int? = null
+    var endLine: Int? = null
+    if (fragment.isNotEmpty()) {
+        val match = FILE_LINE_FRAGMENT_REGEX.matchEntire(fragment)
+        if (match != null) {
+            val s = match.groupValues[1].toIntOrNull()?.takeIf { it > 0 }
+            val e = match.groupValues[2].toIntOrNull()?.takeIf { it > 0 }
+            if (s != null) {
+                startLine = s
+                endLine = if (e != null && e >= s) e else s
+            }
+        }
+    }
+    return ParsedFileLink(path = normalizedPath, startLine = startLine, endLine = endLine)
+}
+
+private fun decodePercentUtf8(input: String): String? {
+    if ('%' !in input) return input
+    val bytes = ByteArray(input.length)
+    var byteLen = 0
+    val out = StringBuilder(input.length)
+
+    fun flushBytes(): Boolean {
+        if (byteLen > 0) {
+            val decoded =
+                try {
+                    bytes.decodeToString(0, byteLen, throwOnInvalidSequence = true)
+                } catch (_: CharacterCodingException) {
+                    return false
+                }
+            out.append(decoded)
+            byteLen = 0
+        }
+        return true
+    }
+
+    var i = 0
+    while (i < input.length) {
+        val ch = input[i]
+        if (ch == '%') {
+            if (i + 2 >= input.length) return null
+            val hi = hexDigit(input[i + 1])
+            val lo = hexDigit(input[i + 2])
+            if (hi < 0 || lo < 0) return null
+            bytes[byteLen++] = ((hi shl 4) or lo).toByte()
+            i += 3
+            continue
+        }
+        if (!flushBytes()) return null
+        out.append(ch)
+        i++
+    }
+    if (!flushBytes()) return null
+    return out.toString()
+}
+
+private fun hexDigit(c: Char): Int =
+    when (c) {
+        in '0'..'9' -> c - '0'
+        in 'a'..'f' -> c - 'a' + 10
+        in 'A'..'F' -> c - 'A' + 10
+        else -> -1
+    }
 
 internal fun buildHighlightedAnnotatedString(
     code: String,
@@ -564,10 +677,16 @@ fun RpMarkdown(
     }
 
     val delegateUriHandler = LocalUriHandler.current
+    val currentFileLinkHandler by rememberUpdatedState(LocalFileLinkHandler.current)
     val safeUriHandler =
         remember(delegateUriHandler) {
             object : UriHandler {
                 override fun openUri(uri: String) {
+                    val fileLink = parseMarkdownFileUri(uri)
+                    if (fileLink != null) {
+                        currentFileLinkHandler?.invoke(fileLink)
+                        return
+                    }
                     if (isAllowedMarkdownUri(uri)) {
                         delegateUriHandler.openUri(uri.trim())
                     }

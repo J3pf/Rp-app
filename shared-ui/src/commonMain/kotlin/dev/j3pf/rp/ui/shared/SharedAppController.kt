@@ -2038,7 +2038,7 @@ class SharedAppController(
                 wsClient.request(
                     Envelope.of(
                         MsgType.HOST_FILE_READ,
-                        HostFileRead(target.machineId, cwd, path, 65_536),
+                        HostFileRead(target.machineId, cwd, path, 131_072),
                         id = newId(),
                     ),
                     timeoutMs = 12_000L,

@@ -70,6 +70,8 @@ import dev.j3pf.rp.protocol.HostTermSnapshotResult
 import dev.j3pf.rp.protocol.Prompt
 import dev.j3pf.rp.ui.agents.AgentCloseConfirmationDialog
 import dev.j3pf.rp.ui.components.ConnectionBanner
+import dev.j3pf.rp.ui.components.LocalFileLinkHandler
+import dev.j3pf.rp.ui.components.ParsedFileLink
 import dev.j3pf.rp.ui.components.SyncingBanner
 import dev.j3pf.rp.ui.components.rememberActivity
 import dev.j3pf.rp.ui.promptsheet.AnswerUi
@@ -161,6 +163,7 @@ fun ChatContent(
     var hideToolCalls by rememberSaveable { mutableStateOf(false) }
     var showQuickShortcuts by rememberSaveable { mutableStateOf(false) }
     var showFileBrowser by remember { mutableStateOf(false) }
+    var openedFileLink by remember(agent?.agentId) { mutableStateOf<ParsedFileLink?>(null) }
     var showMemoryBrowser by remember(agent?.agentId) { mutableStateOf(false) }
     var showGentleControl by remember(agent?.agentId) { mutableStateOf(false) }
     var showPromptSnippets by remember(agent?.agentId) { mutableStateOf(false) }
@@ -473,8 +476,15 @@ fun ChatContent(
                     } else {
                         null
                     }
+                val fileLinkHandler: ((ParsedFileLink) -> Unit)? =
+                    if (onReadFile != null) {
+                        { link -> openedFileLink = link }
+                    } else {
+                        null
+                    }
                 androidx.compose.runtime.CompositionLocalProvider(
                     LocalGentleUiActionHandler provides gentleUiActionHandler,
+                    LocalFileLinkHandler provides fileLinkHandler,
                 ) {
                     MessageList(
                         ui = ui,
@@ -624,6 +634,17 @@ fun ChatContent(
             onMentionFile = { path -> onText(applyAtMention(text, path)) },
             onDownloadFile = onDownloadFile,
             onDismiss = { showFileBrowser = false },
+        )
+    }
+
+    val activeFileLink = openedFileLink
+    if (activeFileLink != null && onReadFile != null) {
+        FileViewerSheet(
+            initialLink = activeFileLink,
+            onReadFile = onReadFile,
+            onMentionFile = if (!ui.readOnly) ({ path -> onText(applyAtMention(text, path)) }) else null,
+            onDownloadFile = onDownloadFile,
+            onDismiss = { openedFileLink = null },
         )
     }
 
