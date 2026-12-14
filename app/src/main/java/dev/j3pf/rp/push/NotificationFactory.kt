@@ -65,6 +65,8 @@ class NotificationFactory internal constructor(
     private val deduper: NotificationDeduper,
     private val nowMs: () -> Long = { System.currentTimeMillis() },
     private val workingThrottleMs: Long = WORKING_THROTTLE_MS,
+    private val settledAlertCooldownMs: Long = SETTLED_ALERT_COOLDOWN_MS,
+    private val globalSettledAlertCooldownMs: Long = GLOBAL_SETTLED_ALERT_COOLDOWN_MS,
 ) {
     @Inject
     constructor(
@@ -79,15 +81,23 @@ class NotificationFactory internal constructor(
         deduper = deduper,
         nowMs = { System.currentTimeMillis() },
         workingThrottleMs = WORKING_THROTTLE_MS,
+        settledAlertCooldownMs = SETTLED_ALERT_COOLDOWN_MS,
+        globalSettledAlertCooldownMs = GLOBAL_SETTLED_ALERT_COOLDOWN_MS,
     )
 
     private val nm get() = NotificationManagerCompat.from(context)
     private val avatarIconCache = LruCache<String, IconCompat>(32)
+    private val workingLock = Any()
+    private val settledLock = Any()
     private val activeWorkingAgents = ConcurrentHashMap<String, AgentSummary>()
     private val activeSettledAgents = ConcurrentHashMap.newKeySet<String>()
     private val activeWorkingNotifIds = ConcurrentHashMap.newKeySet<Int>()
     private val workingOrder = CopyOnWriteArrayList<String>()
     private val workingStartTimes = ConcurrentHashMap<String, Long>()
+    private val lastSettledAlertByAgentMs = ConcurrentHashMap<String, Long>()
+
+    private var lastGlobalSettledAlertMs: Long = Long.MIN_VALUE
+    private var lastSettledSummarySignature: String? = null
 
     @Volatile
     private var currentWorkingNotifId: Int? = null
@@ -110,18 +120,50 @@ class NotificationFactory internal constructor(
     @Volatile
     private var onForegroundSlotIdle: (() -> Unit)? = null
 
+    private var lastPostedForegroundIdleKey: Any? = null
+
         fun bindForegroundSlot(
             notifId: Int,
             onIdle: () -> Unit,
         ) {
-            foregroundSlotId = notifId
-            onForegroundSlotIdle = onIdle
+            synchronized(workingLock) {
+                foregroundSlotId = notifId
+                onForegroundSlotIdle = onIdle
+                lastPostedForegroundIdleKey = null
+            }
         }
 
         fun unbindForegroundSlot() {
-            foregroundSlotId = null
-            onForegroundSlotIdle = null
+            synchronized(workingLock) {
+                foregroundSlotId = null
+                onForegroundSlotIdle = null
+                lastPostedForegroundIdleKey = null
+            }
         }
+
+        /**
+         * Posts the idle foreground service notification into [notifId] under [workingLock],
+         * ensuring idle restores are serialized with working live-activity updates, skipped while
+         * any working agent is active, and deduplicated when [stateKey] is unchanged.
+         */
+        @SuppressLint("MissingPermission") // Foreground service notification channel; caller handles SecurityException via runCatching
+        fun postForegroundIdleIfNeeded(
+            notifId: Int,
+            stateKey: Any,
+            buildNotification: () -> Notification,
+        ): Boolean =
+            synchronized(workingLock) {
+                if (activeWorkingAgents.isNotEmpty()) return false
+                if (lastPostedForegroundIdleKey == stateKey) return false
+                val n = buildNotification()
+                lastPostedForegroundIdleKey = stateKey
+                runCatching {
+                    context
+                        .getSystemService(android.app.NotificationManager::class.java)
+                        .notify(notifId, n)
+                }
+                true
+            }
 
         fun hasWorkingAgents(): Boolean = activeWorkingAgents.isNotEmpty()
 
@@ -472,39 +514,58 @@ class NotificationFactory internal constructor(
                     .setContentText(context.getString(R.string.channel_finished))
                     .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                     .build()
-            val n =
-                NotificationCompat
-                    .Builder(context, channel)
-                    .setSmallIcon(R.drawable.ic_stat_rp)
-                    .setContentTitle(contentTitle)
-                    .setContentText(bodyText)
-                    .also { b -> if (s.machineName.isNotBlank()) b.setSubText(s.machineName) }
-                    .setStyle(
-                        buildAgentMessagingStyle(
-                            agentId = s.agentId,
-                            senderLabel = s.agentLabel.ifBlank { contentTitle },
-                            messageText = spokenBody,
-                            timestampMs = nowMs(),
-                        ),
-                    ).setContentIntent(openIntent(null, s.agentId, id))
-                    .setAutoCancel(true)
-                    .setGroup(SETTLED_GROUP_KEY)
-                    .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-                    .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-                    .setPublicVersion(publicVersion)
-                    .addAction(
-                        NotificationCompat.Action
-                            .Builder(0, context.getString(R.string.action_reply), replyPi)
-                            .addRemoteInput(remote)
-                            .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
-                            .setShowsUserInterface(false)
-                            .setAllowGeneratedReplies(false)
-                            .also { if (auth) it.setAuthenticationRequired(true) }
-                            .build(),
-                    ).addInvisibleAction(markAsReadAction(SETTLED_TAG, id, salt = 13))
-                    .build()
-            nm.notify(SETTLED_TAG, id, n)
-            postSettledSummaryIfNeeded(channel)
+            synchronized(settledLock) {
+                val now = nowMs()
+                val lastAgentMs = lastSettledAlertByAgentMs[s.agentId]
+                val withinAgentCooldown =
+                    settledAlertCooldownMs > 0L &&
+                        lastAgentMs != null &&
+                        (now - lastAgentMs) in 0L until settledAlertCooldownMs
+                val withinGlobalCooldown =
+                    globalSettledAlertCooldownMs > 0L &&
+                        lastGlobalSettledAlertMs != Long.MIN_VALUE &&
+                        (now - lastGlobalSettledAlertMs) in 0L until globalSettledAlertCooldownMs
+                val suppressAlert = withinAgentCooldown || withinGlobalCooldown
+                if (!suppressAlert) {
+                    lastSettledAlertByAgentMs[s.agentId] = now
+                    lastGlobalSettledAlertMs = now
+                }
+                val builder =
+                    NotificationCompat
+                        .Builder(context, channel)
+                        .setSmallIcon(R.drawable.ic_stat_rp)
+                        .setContentTitle(contentTitle)
+                        .setContentText(bodyText)
+                        .also { b -> if (s.machineName.isNotBlank()) b.setSubText(s.machineName) }
+                        .setStyle(
+                            buildAgentMessagingStyle(
+                                agentId = s.agentId,
+                                senderLabel = s.agentLabel.ifBlank { contentTitle },
+                                messageText = spokenBody,
+                                timestampMs = now,
+                            ),
+                        ).setContentIntent(openIntent(null, s.agentId, id))
+                        .setAutoCancel(true)
+                        .setGroup(SETTLED_GROUP_KEY)
+                        .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                        .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                        .setPublicVersion(publicVersion)
+                        .addAction(
+                            NotificationCompat.Action
+                                .Builder(0, context.getString(R.string.action_reply), replyPi)
+                                .addRemoteInput(remote)
+                                .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+                                .setShowsUserInterface(false)
+                                .setAllowGeneratedReplies(false)
+                                .also { if (auth) it.setAuthenticationRequired(true) }
+                                .build(),
+                        ).addInvisibleAction(markAsReadAction(SETTLED_TAG, id, salt = 13))
+                if (suppressAlert) {
+                    builder.setSilent(true).setOnlyAlertOnce(true)
+                }
+                nm.notify(SETTLED_TAG, id, builder.build())
+                postSettledSummaryIfNeededLocked(channel)
+            }
         }
 
         /** `k=error` y `k=terminal_wait`: aviso simple que abre el chat del agente. */
@@ -589,14 +650,57 @@ class NotificationFactory internal constructor(
         }
 
         suspend fun reconcileWorkingAgents(working: List<AgentSummary>) {
-            val workingIds = working.map { it.agentId }.toSet()
-            val stopped = activeWorkingAgents.keys.toSet() - workingIds
-            for (id in stopped) {
-                cancelWorking(id)
+            val muted = settings.current().mutedAgents
+            val eligible = working.filter { it.agentId !in muted }
+            val eligibleIds = eligible.map { it.agentId }.toSet()
+
+            val staleSettledToCancel = mutableListOf<String>()
+            var idleCallback: (() -> Unit)? = null
+
+            synchronized(workingLock) {
+                val hadTracked = activeWorkingNotifIds.isNotEmpty() || currentWorkingNotifId != null
+                val stopped = activeWorkingAgents.keys.toSet() - eligibleIds
+                var removedAny = false
+                for (id in stopped) {
+                    if (removeWorkingEntryLocked(id)) {
+                        removedAny = true
+                    }
+                }
+                if (eligible.isEmpty()) {
+                    if (activeWorkingAgents.isEmpty()) {
+                        idleCallback = clearWorkingStateLocked(removed = removedAny, hadTracked = hadTracked, removedAgentId = null)
+                    }
+                } else if (!canNotify()) {
+                    val clearedAny = activeWorkingAgents.isNotEmpty()
+                    activeWorkingAgents.clear()
+                    workingOrder.clear()
+                    workingStartTimes.clear()
+                    if (clearedAny || removedAny || hadTracked) {
+                        clearWorkingStateLocked(removed = clearedAny || removedAny, hadTracked = hadTracked, removedAgentId = null)
+                    }
+                } else {
+                    for (agent in eligible) {
+                        val isNew = upsertWorkingEntryLocked(agent)
+                        if (isNew) {
+                            staleSettledToCancel.add(agent.agentId)
+                        }
+                    }
+                    val primary =
+                        workingOrder.firstNotNullOfOrNull { activeWorkingAgents[it] }
+                            ?: activeWorkingAgents.values.firstOrNull()
+                    if (primary != null) {
+                        channels.ensureMachine(
+                            primary.machineId.ifEmpty { "default" },
+                            primary.machineName.ifEmpty { "RP" },
+                            primary.machineContext,
+                        )
+                    }
+                    renderWorkingNotificationLocked(forceImmediate = removedAny)
+                }
             }
-            for (a in working) {
-                showWorking(a)
-            }
+
+            cancelStaleSettledNotifications(staleSettledToCancel)
+            idleCallback?.invoke()
         }
 
         /**
@@ -611,14 +715,22 @@ class NotificationFactory internal constructor(
             }
             if (!canNotify()) return
 
-            val prev = activeWorkingAgents[agent.agentId]
-            if (prev == null) {
-                // Si el agente volvió a trabajar, cualquier notificación previa de "Terminó" es obsoleta.
-                nm.cancel(SETTLED_TAG, stableId("settled:${agent.agentId}"))
-                if (activeSettledAgents.remove(agent.agentId)) {
-                    pruneOrphanSummaries()
-                }
+            var cancelStaleSettled = false
+            synchronized(workingLock) {
+                cancelStaleSettled = upsertWorkingEntryLocked(agent)
+                val merged = activeWorkingAgents[agent.agentId] ?: agent
+                val machineId = merged.machineId.ifEmpty { "default" }
+                val machineName = merged.machineName.ifEmpty { "RP" }
+                channels.ensureMachine(machineId, machineName, merged.machineContext)
+                renderWorkingNotificationLocked()
             }
+            if (cancelStaleSettled) {
+                cancelStaleSettledNotifications(listOf(agent.agentId))
+            }
+        }
+
+        private fun upsertWorkingEntryLocked(agent: AgentSummary): Boolean {
+            val prev = activeWorkingAgents[agent.agentId]
             val merged =
                 if (prev == null) {
                     agent
@@ -646,56 +758,83 @@ class NotificationFactory internal constructor(
                 workingOrder.remove(agent.agentId)
                 workingOrder.add(0, agent.agentId)
             }
-
-            val machineId = merged.machineId.ifEmpty { "default" }
-            val machineName = merged.machineName.ifEmpty { "RP" }
-            channels.ensureMachine(machineId, machineName, merged.machineContext)
-            renderWorkingNotification()
+            return prev == null
         }
 
-        fun cancelWorking(agentId: String) {
+        private fun removeWorkingEntryLocked(agentId: String): Boolean {
             val id = stableId("working:$agentId")
             val removed = activeWorkingAgents.remove(agentId) != null
             workingOrder.remove(agentId)
             workingStartTimes.remove(agentId)
-            val slotId = foregroundSlotId
+            if (id != currentWorkingNotifId && (removed || activeWorkingNotifIds.contains(id))) {
+                nm.cancel(WORKING_TAG, id)
+                activeWorkingNotifIds.remove(id)
+            }
+            return removed
+        }
 
-            if (activeWorkingAgents.isEmpty()) {
-                val activeId = currentWorkingNotifId
-                val hadTracked = activeWorkingNotifIds.isNotEmpty() || activeId != null
-                currentWorkingNotifId = null
-                currentWorkingNotifTag = null
-                currentWorkingSignature = null
-                lastRenderedStructuralKey = null
-                lastWorkingRenderMs = Long.MIN_VALUE
-                if (activeId != null && activeId != slotId) {
-                    nm.cancel(WORKING_TAG, activeId)
-                    activeWorkingNotifIds.remove(activeId)
-                }
+        private fun clearWorkingStateLocked(
+            removed: Boolean,
+            hadTracked: Boolean,
+            removedAgentId: String?,
+        ): (() -> Unit)? {
+            val slotId = foregroundSlotId
+            val activeId = currentWorkingNotifId
+            currentWorkingNotifId = null
+            currentWorkingNotifTag = null
+            currentWorkingSignature = null
+            lastRenderedStructuralKey = null
+            lastWorkingRenderMs = Long.MIN_VALUE
+            if (activeId != null && activeId != slotId) {
+                nm.cancel(WORKING_TAG, activeId)
+                activeWorkingNotifIds.remove(activeId)
+            }
+            if (removedAgentId != null) {
+                val id = stableId("working:$removedAgentId")
                 if (removed || activeWorkingNotifIds.remove(id)) {
                     nm.cancel(WORKING_TAG, id)
                     activeWorkingNotifIds.remove(id)
                 }
-                cancelTrackedOtherWorkingNotifications(keepId = -1)
-                if (!removed && !hadTracked) {
-                    cancelOtherWorkingNotificationsFromSystem(keepId = -1)
+            }
+            cancelTrackedOtherWorkingNotifications(keepId = -1)
+            if (!removed && !hadTracked) {
+                cancelOtherWorkingNotificationsFromSystem(keepId = -1)
+            }
+            return if (slotId != null && (removed || hadTracked)) onForegroundSlotIdle else null
+        }
+
+        private fun cancelStaleSettledNotifications(agentIds: List<String>) {
+            if (agentIds.isEmpty()) return
+            synchronized(settledLock) {
+                var removedAny = false
+                for (agentId in agentIds) {
+                    nm.cancel(SETTLED_TAG, stableId("settled:$agentId"))
+                    if (activeSettledAgents.remove(agentId)) {
+                        removedAny = true
+                    }
                 }
-                if (slotId != null) {
-                    onForegroundSlotIdle?.invoke()
-                }
-            } else {
-                if (id != currentWorkingNotifId && (removed || activeWorkingNotifIds.contains(id))) {
-                    nm.cancel(WORKING_TAG, id)
-                    activeWorkingNotifIds.remove(id)
-                }
-                if (canNotify()) {
-                    renderWorkingNotification(forceImmediate = true)
+                if (removedAny) {
+                    pruneOrphanSummariesLocked()
                 }
             }
         }
 
+        fun cancelWorking(agentId: String) {
+            var idleCallback: (() -> Unit)? = null
+            synchronized(workingLock) {
+                val hadTracked = activeWorkingNotifIds.isNotEmpty() || currentWorkingNotifId != null
+                val removed = removeWorkingEntryLocked(agentId)
+                if (activeWorkingAgents.isEmpty()) {
+                    idleCallback = clearWorkingStateLocked(removed = removed, hadTracked = hadTracked, removedAgentId = agentId)
+                } else if (canNotify()) {
+                    renderWorkingNotificationLocked(forceImmediate = true)
+                }
+            }
+            idleCallback?.invoke()
+        }
+
         @SuppressLint("MissingPermission") // Guarded by canNotify() which checks POST_NOTIFICATIONS on API 33+
-        private fun renderWorkingNotification(forceImmediate: Boolean = false) {
+        private fun renderWorkingNotificationLocked(forceImmediate: Boolean = false) {
             val allWorking =
                 workingOrder.mapNotNull { activeWorkingAgents[it] }.ifEmpty {
                     activeWorkingAgents.values.toList()
@@ -846,7 +985,7 @@ class NotificationFactory internal constructor(
                     isTrackedActive &&
                     lastRenderedStructuralKey == structuralKey &&
                     lastWorkingRenderMs != Long.MIN_VALUE
-            if (isCosmeticUpdate && workingThrottleMs > 0L && (now - lastWorkingRenderMs) < workingThrottleMs) {
+            if (isCosmeticUpdate && workingThrottleMs > 0L && (now - lastWorkingRenderMs) in 0L until workingThrottleMs) {
                 return
             }
 
@@ -935,6 +1074,8 @@ class NotificationFactory internal constructor(
             lastWorkingRenderMs = now
             if (targetTag == WORKING_TAG) {
                 activeWorkingNotifIds.add(id)
+            } else if (slotId != null && targetTag == null) {
+                lastPostedForegroundIdleKey = null
             }
             nm.notify(targetTag, id, notif)
         }
@@ -1131,11 +1272,23 @@ class NotificationFactory internal constructor(
          * otro dispositivo, prompt cancelado por el relay o un proceso que murió a medias.
          */
         private fun pruneOrphanSummaries() {
+            synchronized(settledLock) {
+                pruneOrphanSummariesLocked()
+            }
+        }
+
+        private fun pruneOrphanSummariesLocked() {
             val active = runCatching { nm.activeNotifications.toList() }.getOrNull() ?: return
             val childGroups = active.filter { it.tag != SUMMARY_TAG }.mapNotNull { it.notification.group }.toSet()
+            val settledSummaryId = stableId("summary:settled")
             active
                 .filter { it.tag == SUMMARY_TAG && it.notification.group !in childGroups }
-                .forEach { nm.cancel(SUMMARY_TAG, it.id) }
+                .forEach {
+                    nm.cancel(SUMMARY_TAG, it.id)
+                    if (it.id == settledSummaryId) {
+                        lastSettledSummarySignature = null
+                    }
+                }
         }
 
         fun cancelNotification(
@@ -1174,16 +1327,21 @@ class NotificationFactory internal constructor(
         }
 
         @SuppressLint("MissingPermission") // Guarded by canNotify() which checks POST_NOTIFICATIONS on API 33+
-        private fun postSettledSummaryIfNeeded(channel: String) {
+        private fun postSettledSummaryIfNeededLocked(channel: String) {
             if (!canNotify()) return
-            val activeSettledCount =
+            val active =
                 runCatching {
                     context
                         .getSystemService(android.app.NotificationManager::class.java)
                         .activeNotifications
-                        .count { it.tag == SETTLED_TAG }
-                }.getOrDefault(0)
+                        .toList()
+                }.getOrElse { return }
+            val activeSettledCount = active.count { it.tag == SETTLED_TAG }
             if (activeSettledCount < 2) return
+            val summaryId = stableId("summary:settled")
+            val signature = "$channel|$activeSettledCount"
+            val summaryAlreadyVisible = active.any { it.tag == SUMMARY_TAG && it.id == summaryId }
+            if (summaryAlreadyVisible && lastSettledSummarySignature == signature) return
             val summary =
                 NotificationCompat
                     .Builder(context, channel)
@@ -1192,10 +1350,12 @@ class NotificationFactory internal constructor(
                     .setSubText("$activeSettledCount finalizados")
                     .setGroup(SETTLED_GROUP_KEY)
                     .setGroupSummary(true)
+                    .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
                     .setAutoCancel(true)
                     .setOnlyAlertOnce(true)
                     .build()
-            nm.notify(SUMMARY_TAG, stableId("summary:settled"), summary)
+            lastSettledSummarySignature = signature
+            nm.notify(SUMMARY_TAG, summaryId, summary)
         }
 
         private data class AgentLabelParts(
@@ -1322,6 +1482,12 @@ class NotificationFactory internal constructor(
 
             /** Minimum interval between cosmetic working notification redraws for the same active agent(s). */
             internal const val WORKING_THROTTLE_MS = 3_000L
+
+            /** Minimum interval between audible/vibrating settled alerts for the same agent. */
+            internal const val SETTLED_ALERT_COOLDOWN_MS = 10_000L
+
+            /** Minimum interval between audible/vibrating settled alerts across any agents to prevent Android noisy-mute. */
+            internal const val GLOBAL_SETTLED_ALERT_COOLDOWN_MS = 3_000L
 
             /** "Enviando…" nunca debe sobrevivir al flujo que lo publicó. */
             private const val SENDING_TIMEOUT_MS = 30_000L

@@ -29,6 +29,7 @@ import dev.j3pf.rp.data.repo.MachinesRepository
 import dev.j3pf.rp.data.secure.SecretStore
 import dev.j3pf.rp.data.secure.Session
 import dev.j3pf.rp.protocol.AgentStatus
+import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.AgentsUpdate
 import dev.j3pf.rp.protocol.AppHello
 import dev.j3pf.rp.protocol.AppInfo
@@ -110,23 +111,18 @@ class DirectPushService : LifecycleService() {
         channels.ensureServiceChannel()
         goForeground(buildNotification(0, false, false))
         factory.bindForegroundSlot(NOTIF_ID) {
-            val st = lastTrayState
-            val n =
-                if (st != null) {
-                    buildNotification(
-                        pcs = st.pcs,
-                        connected = st.connected,
-                        sleeping = st.sleeping,
-                        workingCount = 0,
-                        totalAgents = st.totalAgents,
-                        waitingCount = st.waitingCount,
-                        projectNames = st.projectNames,
-                        expiredQuickTunnel = st.expiredQuickTunnel,
-                    )
-                } else {
-                    buildNotification(0, true, false)
-                }
-            runCatching { notify(n) }
+            val st =
+                lastTrayState ?: ServiceTrayState(
+                    pcs = 0,
+                    connected = true,
+                    sleeping = false,
+                    workingCount = 0,
+                    totalAgents = 0,
+                    waitingCount = 0,
+                    projectNames = emptyList(),
+                    expiredQuickTunnel = false,
+                )
+            postIdleTrayIfNeeded(st)
         }
 
         val powerManager = getSystemService(PowerManager::class.java)
@@ -359,18 +355,7 @@ class DirectPushService : LifecycleService() {
                 .collect { st ->
                     lastTrayState = st
                     if (st.workingCount == 0 && !factory.hasWorkingAgents()) {
-                        val n =
-                            buildNotification(
-                                pcs = st.pcs,
-                                connected = st.connected,
-                                sleeping = st.sleeping,
-                                workingCount = st.workingCount,
-                                totalAgents = st.totalAgents,
-                                waitingCount = st.waitingCount,
-                                projectNames = st.projectNames,
-                                expiredQuickTunnel = st.expiredQuickTunnel,
-                            )
-                        runCatching { notify(n) }
+                        postIdleTrayIfNeeded(st)
                     }
                 }
         }
@@ -382,11 +367,27 @@ class DirectPushService : LifecycleService() {
         lifecycleScope.launch {
             agents.agents
                 .map { list -> list.filter { it.status == AgentStatus.WORKING || it.status == AgentStatus.COMPACTING } }
-                .distinctUntilChanged()
+                .distinctUntilChanged { old, new -> workingRenderKeysEqual(old, new) }
                 .collect { working ->
                     factory.reconcileWorkingAgents(working)
                 }
         }
+
+    internal fun postIdleTrayIfNeeded(st: ServiceTrayState): Boolean {
+        val idle = st.copy(workingCount = 0)
+        return factory.postForegroundIdleIfNeeded(notifId = NOTIF_ID, stateKey = idle) {
+            buildNotification(
+                pcs = idle.pcs,
+                connected = idle.connected,
+                sleeping = idle.sleeping,
+                workingCount = 0,
+                totalAgents = idle.totalAgents,
+                waitingCount = idle.waitingCount,
+                projectNames = idle.projectNames,
+                expiredQuickTunnel = idle.expiredQuickTunnel,
+            )
+        }
+    }
 
     internal fun announceDirectHelloIfConnected(): Boolean {
         if (!::socket.isInitialized || !socket.isConnected) return false
@@ -566,10 +567,6 @@ class DirectPushService : LifecycleService() {
         }
     }
 
-    private fun notify(n: Notification) {
-        getSystemService(android.app.NotificationManager::class.java).notify(NOTIF_ID, n)
-    }
-
     private data class AgentTrayStats(
         val workingCount: Int,
         val totalAgents: Int,
@@ -584,7 +581,7 @@ class DirectPushService : LifecycleService() {
         val expiredQuickTunnel: Boolean,
     )
 
-    private data class ServiceTrayState(
+    internal data class ServiceTrayState(
         val pcs: Int,
         val connected: Boolean,
         val sleeping: Boolean,
@@ -654,6 +651,36 @@ class DirectPushService : LifecycleService() {
 
         internal fun encodeAppState(screenOn: Boolean): String =
             Envelope.of(MsgType.APP_STATE, AppState(screenOn = screenOn)).encode()
+
+        internal fun workingRenderKeysEqual(
+            old: List<AgentSummary>,
+            new: List<AgentSummary>,
+        ): Boolean {
+            if (old.size != new.size) return false
+            for (i in old.indices) {
+                val a = old[i]
+                val b = new[i]
+                if (
+                    a.agentId != b.agentId ||
+                    a.machineId != b.machineId ||
+                    a.machineName != b.machineName ||
+                    a.machineContext != b.machineContext ||
+                    a.status != b.status ||
+                    a.redacted != b.redacted ||
+                    a.sessionName != b.sessionName ||
+                    a.cwd != b.cwd ||
+                    a.gitBranch != b.gitBranch ||
+                    a.activeTask != b.activeTask ||
+                    a.lastMessagePreview != b.lastMessagePreview ||
+                    a.todoTotal != b.todoTotal ||
+                    a.todoCompleted != b.todoCompleted ||
+                    a.progress != b.progress
+                ) {
+                    return false
+                }
+            }
+            return true
+        }
 
         internal fun resolveServiceNotificationText(
             pcs: Int,

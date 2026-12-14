@@ -25,6 +25,7 @@ import dev.j3pf.rp.protocol.AgentsUpdate
 import dev.j3pf.rp.protocol.AppState
 import dev.j3pf.rp.protocol.Envelope
 import dev.j3pf.rp.protocol.MsgType
+import dev.j3pf.rp.protocol.PushSettledBody
 import dev.j3pf.rp.testClient
 import dev.j3pf.rp.testSession
 import dev.j3pf.rp.util.stableId
@@ -295,5 +296,230 @@ class DirectPushPerfTest {
             } finally {
                 observerJob.cancel()
             }
+        }
+
+    @Test
+    fun cancelWorkingAndReconcileDoNotFireSpuriousForegroundSlotIdleCallbacks() =
+        runBlocking {
+            val nowMs = 100_000L
+            val factory =
+                NotificationFactory(
+                    context = context,
+                    channels = NotificationChannels(context),
+                    settings = settings,
+                    deduper = NotificationDeduper(db.dedup()),
+                    nowMs = { nowMs },
+                    workingThrottleMs = 3_000L,
+                )
+            var idleCallbacks = 0
+            factory.bindForegroundSlot(4200) { idleCallbacks++ }
+
+            // Cancelling or reconciling empty when nothing was working must NOT fire onIdle.
+            factory.cancelWorking("m:never-worked")
+            factory.reconcileWorkingAgents(emptyList())
+            assertEquals(0, idleCallbacks)
+
+            val a1 =
+                AgentSummary(
+                    agentId = "m:a1",
+                    machineId = "M1",
+                    machineName = "PC",
+                    sessionName = "Alpha",
+                    status = AgentStatus.WORKING,
+                    activeTask = "Task A",
+                )
+            val a2 =
+                AgentSummary(
+                    agentId = "m:a2",
+                    machineId = "M1",
+                    machineName = "PC",
+                    sessionName = "Beta",
+                    status = AgentStatus.WORKING,
+                    activeTask = "Task B",
+                )
+            factory.reconcileWorkingAgents(listOf(a1))
+            assertEquals(0, idleCallbacks)
+
+            // Swapping a1 -> a2 in one reconcile snapshot must NOT flicker through onIdle.
+            factory.reconcileWorkingAgents(listOf(a2))
+            assertEquals(0, idleCallbacks)
+
+            // Settling the last active agent fires onIdle ONCE; a redundant second cancelWorking fires 0 more times.
+            factory.cancelWorking("m:a2")
+            assertEquals(1, idleCallbacks)
+            factory.cancelWorking("m:a2")
+            assertEquals(1, idleCallbacks)
+            factory.reconcileWorkingAgents(emptyList())
+            assertEquals(1, idleCallbacks)
+        }
+
+    @Test
+    fun showSettledSuppressesRapidBurstAlertsAndSkipsRedundantSummaryPosts() =
+        runBlocking {
+            var nowMs = 200_000L
+            val factory =
+                NotificationFactory(
+                    context = context,
+                    channels = NotificationChannels(context),
+                    settings = settings,
+                    deduper = NotificationDeduper(db.dedup()),
+                    nowMs = { nowMs },
+                    workingThrottleMs = 3_000L,
+                )
+
+            fun settled(
+                agentId: String,
+                preview: String,
+            ) = PushSettledBody(
+                agentId = agentId,
+                agentLabel = "CliniFlow · $agentId",
+                machineId = "M1",
+                machineName = "PC",
+                preview = preview,
+            )
+
+            // 1. First settled alerts normally (not silent, not onlyAlertOnce).
+            factory.showSettled(settled("m:a1", "First done"))
+            val firstNotif = shadowOf(notificationManager).getNotification(NotificationFactory.SETTLED_TAG, stableId("settled:m:a1"))
+            assertNotNull(firstNotif)
+            assertEquals(0, firstNotif.flags and Notification.FLAG_ONLY_ALERT_ONCE)
+
+            // 2. Rapid update for the SAME agent 2s later still updates content, but silences alert.
+            nowMs += 2_000L
+            factory.showSettled(settled("m:a1", "Second done quickly"))
+            val rapidSame = shadowOf(notificationManager).getNotification(NotificationFactory.SETTLED_TAG, stableId("settled:m:a1"))
+            assertNotNull(rapidSame)
+            assertTrue((rapidSame.flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0)
+            assertTrue(rapidSame.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("Second done quickly"))
+
+            // 3. Another agent settling 3ms after the first alert is also silenced to avoid Android noisy-mute,
+            //    and posts the settled summary ONCE.
+            nowMs = 200_003L
+            factory.showSettled(settled("m:a2", "Other agent done"))
+            val rapidOther = shadowOf(notificationManager).getNotification(NotificationFactory.SETTLED_TAG, stableId("settled:m:a2"))
+            assertNotNull(rapidOther)
+            assertTrue((rapidOther.flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0)
+            val summaryAfterTwo =
+                shadowOf(notificationManager).getNotification(NotificationFactory.SUMMARY_TAG, stableId("summary:settled"))
+            assertNotNull(summaryAfterTwo)
+
+            // 4. Updating a1 while count is still 2 must NOT re-post summary:settled with a new instance.
+            nowMs += 1_000L
+            factory.showSettled(settled("m:a1", "Third done while 2 active"))
+            val summaryStillSame =
+                shadowOf(notificationManager).getNotification(NotificationFactory.SUMMARY_TAG, stableId("summary:settled"))
+            assertSame(summaryAfterTwo, summaryStillSame)
+
+            // 5. After per-agent & global cooldowns pass (15s later), a1 alerts normally again.
+            nowMs = 220_000L
+            factory.showSettled(settled("m:a1", "Fresh alert after cooldown"))
+            val freshAlert = shadowOf(notificationManager).getNotification(NotificationFactory.SETTLED_TAG, stableId("settled:m:a1"))
+            assertNotNull(freshAlert)
+            assertEquals(0, freshAlert.flags and Notification.FLAG_ONLY_ALERT_ONCE)
+
+            // 6. Wall-clock stepping backward must NOT permanently mute settled alerts.
+            nowMs = 150_000L
+            factory.showSettled(settled("m:a1", "After backward clock jump"))
+            val afterBackwardClock =
+                shadowOf(notificationManager).getNotification(NotificationFactory.SETTLED_TAG, stableId("settled:m:a1"))
+            assertNotNull(afterBackwardClock)
+            assertEquals(0, afterBackwardClock.flags and Notification.FLAG_ONLY_ALERT_ONCE)
+
+            // 7. Cancelling one settled notification prunes summary:settled; posting a second again re-creates summary.
+            factory.cancelNotification(NotificationFactory.SETTLED_TAG, stableId("settled:m:a1"))
+            factory.cancelNotification(NotificationFactory.SETTLED_TAG, stableId("settled:m:a2"))
+            assertNull(shadowOf(notificationManager).getNotification(NotificationFactory.SUMMARY_TAG, stableId("summary:settled")))
+            nowMs = 300_000L
+            factory.showSettled(settled("m:a1", "Back 1"))
+            nowMs = 305_000L
+            factory.showSettled(settled("m:a2", "Back 2"))
+            val recreatedSummary =
+                shadowOf(notificationManager).getNotification(NotificationFactory.SUMMARY_TAG, stableId("summary:settled"))
+            assertNotNull(recreatedSummary)
+            Unit
+        }
+
+    @Test
+    fun workingRenderKeysIgnoreNonRenderedMetadataChurn() {
+        val base =
+            AgentSummary(
+                agentId = "m:a1",
+                machineId = "M1",
+                machineName = "PC",
+                sessionName = "CliniFlow",
+                status = AgentStatus.WORKING,
+                activeTask = "Building",
+                lastSeenAt = 1_000L,
+                contextTokens = 12_000,
+                progress = 40,
+            )
+        val sameRendered = base.copy(lastSeenAt = 9_999L, contextTokens = 18_500, contextPercent = 32)
+        val changedProgress = base.copy(progress = 45)
+        assertTrue(DirectPushService.workingRenderKeysEqual(listOf(base), listOf(sameRendered)))
+        assertFalse(DirectPushService.workingRenderKeysEqual(listOf(base), listOf(changedProgress)))
+    }
+
+    @Test
+    fun postIdleTrayIfNeededDeduplicatesConsecutiveIdenticalIdleStatesAndRestoresAfterWorking() =
+        runBlocking {
+            val factory =
+                NotificationFactory(
+                    context = context,
+                    channels = NotificationChannels(context),
+                    settings = settings,
+                    deduper = NotificationDeduper(db.dedup()),
+                )
+            val service = Robolectric.buildService(DirectPushService::class.java).get()
+            service.javaClass.getDeclaredField("factory").apply {
+                isAccessible = true
+                set(service, factory)
+            }
+
+            val idle1 =
+                DirectPushService.ServiceTrayState(
+                    pcs = 1,
+                    connected = true,
+                    sleeping = false,
+                    workingCount = 0,
+                    totalAgents = 3,
+                    waitingCount = 0,
+                    projectNames = listOf("CliniFlow"),
+                )
+            val idle2 = idle1.copy(waitingCount = 1)
+            var restoredOnIdle = 0
+            factory.bindForegroundSlot(4200) {
+                if (service.postIdleTrayIfNeeded(idle2)) {
+                    restoredOnIdle++
+                }
+            }
+
+            // First idle state posts, second identical idle state is deduplicated.
+            assertTrue(service.postIdleTrayIfNeeded(idle1))
+            assertFalse(service.postIdleTrayIfNeeded(idle1))
+
+            // Different idle state updates the notification.
+            assertTrue(service.postIdleTrayIfNeeded(idle2))
+            assertFalse(service.postIdleTrayIfNeeded(idle2))
+
+            // While an agent is working in slot 4200, idle tray restoration is suppressed
+            // and the cached idle key (idle2) is cleared atomically under workingLock.
+            factory.showWorking(
+                AgentSummary(
+                    agentId = "m:work-1",
+                    machineId = "M1",
+                    machineName = "PC",
+                    sessionName = "CliniFlow",
+                    status = AgentStatus.WORKING,
+                    activeTask = "Compiling",
+                ),
+            )
+            assertFalse(service.postIdleTrayIfNeeded(idle1))
+            assertFalse(service.postIdleTrayIfNeeded(idle2))
+
+            // Returning to idle MUST restore slot 4200 even when restoring the exact same idle2
+            // that was posted right before showWorking, and a subsequent duplicate call is deduplicated.
+            factory.cancelWorking("m:work-1")
+            assertEquals(1, restoredOnIdle)
+            assertFalse(service.postIdleTrayIfNeeded(idle2))
         }
 }
