@@ -115,10 +115,12 @@ class ChatViewModelCharacterizationTest {
     fun resetDefaults() {
         ackReply = null
         agentCloseError = null
+        ChatViewModel.clearDrafts()
     }
 
     @After
     fun tearDown() {
+        ChatViewModel.clearDrafts()
         if (::vm.isInitialized) {
             vm.viewModelScope.cancel()
             runBlocking { withTimeout(10_000) { vm.viewModelScope.coroutineContext[Job]?.join() } }
@@ -550,6 +552,156 @@ class ChatViewModelCharacterizationTest {
         assertEquals("texto pendiente", vm.getDraft())
         assertEquals(1, vm.state.value.attachments.size)
         assertEquals(dev.j3pf.rp.data.repo.UploadState.ERROR, vm.state.value.attachments.first().state)
+        Unit
+    }
+
+    private fun clearViewModel(target: ChatViewModel) {
+        val store = androidx.lifecycle.ViewModelStore()
+        val provider =
+            androidx.lifecycle.ViewModelProvider(
+                store,
+                object : androidx.lifecycle.ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T = target as T
+                },
+            )
+        provider[ChatViewModel::class.java]
+        store.clear()
+    }
+
+    @Test
+    fun `send clears draft and composer optimistically and survives ViewModel clear before ack`() = runBlocking {
+        vm = connectHarness()
+        val ackGate = java.util.concurrent.CountDownLatch(1)
+        ackReply = { env ->
+            ackGate.await(5, TimeUnit.SECONDS)
+            acceptedAck(env)
+        }
+        server.enqueue(MockResponse().setBody("""{"blobId":"b-fast-back","sha256":"00","size":64,"mime":"image/jpeg"}"""))
+        vm.addAttachments(listOf(tempImageUri()))
+        withTimeout(15_000) {
+            vm.state.first { st -> st.attachments.any { it.state == dev.j3pf.rp.data.repo.UploadState.DONE } }
+        }
+        requests.clear()
+        vm.setDraft("mensaje rapido al salir")
+        var onSentCount = 0
+
+        // Two rapid synchronous taps must claim sending atomically and only dispatch ONE message.
+        vm.send("mensaje rapido al salir") { onSentCount++ }
+        vm.send("mensaje rapido al salir") { onSentCount++ }
+
+        assertEquals(1, onSentCount, "onSent debe limpiar el compositor exactamente una vez al instante del tap")
+        assertEquals("", vm.getDraft(), "El borrador debe limpiarse de forma optimista antes del ACK")
+
+        // Simula volver atras rapido antes de recibir el ACK del relay.
+        clearViewModel(vm)
+
+        val wire = awaitRequest(MsgType.USER_MESSAGE).body<UserMessage>()
+        assertEquals("mensaje rapido al salir", wire.text.clearText)
+        assertEquals(listOf("b-fast-back"), wire.attachments.map { it.blobId })
+        ackGate.countDown()
+
+        // Wait until delivery completes (outbox cleared) and confirm draft stays empty and no duplicate was sent.
+        withTimeout(15_000) {
+            while (db.outbox().all("r1").isNotEmpty()) {
+                kotlinx.coroutines.delay(25)
+            }
+        }
+        assertEquals("", vm.getDraft(), "El borrador debe permanecer vacio tras completar el ACK post-clear")
+        assertTrue(requests.none { it.t == MsgType.USER_MESSAGE }, "El doble tap rapido nunca debe enviar duplicados")
+        Unit
+    }
+
+    @Test
+    fun `send restores persisted draft when delivery fails after ViewModel clear without overwriting newer draft`() = runBlocking {
+        vm = connectHarness()
+        val failGate = java.util.concurrent.CountDownLatch(1)
+        ackReply = { env ->
+            failGate.await(5, TimeUnit.SECONDS)
+            Envelope.of(
+                MsgType.ERROR,
+                dev.j3pf.rp.protocol.ErrorBody(code = dev.j3pf.rp.protocol.ErrorCodes.AGENT_OFFLINE, message = "offline"),
+                re = env.id,
+            )
+        }
+        vm.setDraft("falla tras salir")
+
+        vm.send("falla tras salir") {}
+        assertEquals("", vm.getDraft(), "El borrador se limpia al instante al iniciar el envio")
+
+        clearViewModel(vm)
+
+        awaitRequest(MsgType.USER_MESSAGE)
+        failGate.countDown()
+
+        withTimeout(15_000) {
+            while (vm.getDraft() != "falla tras salir") {
+                kotlinx.coroutines.delay(25)
+            }
+        }
+        assertEquals("falla tras salir", vm.getDraft())
+        Unit
+    }
+
+    @Test
+    fun `send failure does not overwrite a newer draft typed mid-flight`() = runBlocking {
+        vm = connectHarness()
+        val failGate = java.util.concurrent.CountDownLatch(1)
+        ackReply = { env ->
+            failGate.await(5, TimeUnit.SECONDS)
+            Envelope.of(
+                MsgType.ERROR,
+                dev.j3pf.rp.protocol.ErrorBody(code = dev.j3pf.rp.protocol.ErrorCodes.AGENT_OFFLINE, message = "offline"),
+                re = env.id,
+            )
+        }
+        vm.setDraft("primer intento")
+        vm.send("primer intento") {}
+        assertEquals("", vm.getDraft())
+        vm.setDraft("borrador nuevo del usuario")
+
+        awaitRequest(MsgType.USER_MESSAGE)
+        failGate.countDown()
+
+        withTimeout(15_000) { vm.state.first { !it.sending && it.message != null } }
+        assertEquals("borrador nuevo del usuario", vm.getDraft())
+        Unit
+    }
+
+    @Test
+    fun `send restores draft and attachments via onRestoreDraft when delivery fails while active`() = runBlocking {
+        vm = connectHarness()
+        ackReply = { env ->
+            Envelope.of(
+                MsgType.ERROR,
+                dev.j3pf.rp.protocol.ErrorBody(code = dev.j3pf.rp.protocol.ErrorCodes.AGENT_OFFLINE, message = "offline"),
+                re = env.id,
+            )
+        }
+        server.enqueue(MockResponse().setBody("""{"blobId":"b-retry","sha256":"00","size":64,"mime":"image/jpeg"}"""))
+        vm.addAttachments(listOf(tempImageUri()))
+        withTimeout(15_000) {
+            vm.state.first { st -> st.attachments.any { it.state == dev.j3pf.rp.data.repo.UploadState.DONE } }
+        }
+        vm.setDraft("mensaje con adjunto")
+        var clearedCount = 0
+        var restoredText: String? = null
+
+        vm.send(
+            text = "mensaje con adjunto",
+            onSent = { clearedCount++ },
+            onRestoreDraft = { restoredText = it },
+        )
+
+        assertEquals(1, clearedCount)
+        assertEquals("", vm.getDraft())
+        assertTrue(vm.state.value.attachments.isEmpty())
+
+        withTimeout(15_000) { vm.state.first { !it.sending && it.message != null } }
+        assertEquals("mensaje con adjunto", restoredText)
+        assertEquals("mensaje con adjunto", vm.getDraft())
+        assertEquals(1, vm.state.value.attachments.size)
+        assertEquals("b-retry", vm.state.value.attachments.first().blobId)
         Unit
     }
 }

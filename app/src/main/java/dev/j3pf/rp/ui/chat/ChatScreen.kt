@@ -738,6 +738,7 @@ fun ChatScreen(
         }
     var text by rememberSaveable(vm.agentId) { mutableStateOf(vm.getDraft()) }
     var busyPrompt by remember { mutableStateOf<String?>(null) }
+    var authenticatingSend by remember { mutableStateOf(false) }
 
     LaunchedEffect(ui.message) {
         ui.message?.let {
@@ -806,26 +807,42 @@ fun ChatScreen(
         },
         onBack = onBack,
         onSend = {
-            scope.launch {
-                if (vm.needsAuth()) {
-                    if (activity == null) return@launch
-                    when (vm.gate.authenticate("Enviar como tecleado", "Este mensaje autoriza acciones en modo Auto")) {
-                        AuthResult.OK -> {}
-
-                        AuthResult.UNAVAILABLE -> {
-                            snackbar.showSnackbar("Configura un bloqueo de pantalla para enviar como tecleado")
-                            return@launch
+            fun dispatchSend(bodyText: String) {
+                vm.send(
+                    text = bodyText,
+                    onSent = {
+                        if (text == bodyText) {
+                            text = ""
                         }
-
-                        AuthResult.FAILED -> {
-                            snackbar.showSnackbar("Desbloqueo cancelado")
-                            return@launch
+                    },
+                    onRestoreDraft = { restored ->
+                        if (text.isBlank()) {
+                            text = restored
                         }
+                    },
+                )
+            }
+            if (!vm.needsAuth()) {
+                dispatchSend(text)
+            } else if (!authenticatingSend && !ui.sending) {
+                authenticatingSend = true
+                scope.launch {
+                    try {
+                        if (activity == null) return@launch
+                        when (vm.gate.authenticate("Enviar como tecleado", "Este mensaje autoriza acciones en modo Auto")) {
+                            AuthResult.OK -> dispatchSend(text)
+
+                            AuthResult.UNAVAILABLE -> {
+                                snackbar.showSnackbar("Configura un bloqueo de pantalla para enviar como tecleado")
+                            }
+
+                            AuthResult.FAILED -> {
+                                snackbar.showSnackbar("Desbloqueo cancelado")
+                            }
+                        }
+                    } finally {
+                        authenticatingSend = false
                     }
-                }
-                vm.send(text) {
-                    text = ""
-                    vm.setDraft("")
                 }
             }
         },

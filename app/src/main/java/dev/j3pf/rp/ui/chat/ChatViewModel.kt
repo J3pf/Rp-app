@@ -162,6 +162,8 @@ class ChatViewModel
         val agentId: String = route.agentId
         private val session = chats.open(agentId)
 
+        private val lifecycleLock = Any()
+        private var cleared = false
         private val local = java.util.concurrent.ConcurrentHashMap<String, LocalAttachment>()
         private val attachmentJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
         private val removedAttachments =
@@ -613,7 +615,7 @@ class ChatViewModel
                                 if (oldLocal != null) {
                                     oldLocalHandled = true
                                     if (slotId !in removedAttachments && attachmentJobs[slotId] === self) {
-                                        local[slotId] = oldLocal
+                                        putLocalIfActive(slotId, oldLocal)
                                     } else {
                                         attachmentsRepo.discard(oldLocal)
                                     }
@@ -635,7 +637,13 @@ class ChatViewModel
                         }
                         currentId = la.id
                         attachmentJobs[la.id] = self
-                        local[la.id] = la
+                        if (!putLocalIfActive(la.id, la)) {
+                            if (oldLocal != null && !oldLocalHandled) {
+                                attachmentsRepo.discard(oldLocal)
+                                oldLocalHandled = true
+                            }
+                            return@launch
+                        }
                         if (oldLocal != null && !oldLocalHandled) {
                             attachmentsRepo.discard(oldLocal)
                             oldLocalHandled = true
@@ -930,6 +938,25 @@ class ChatViewModel
             }
         }
 
+        private fun putLocalIfActive(
+            id: String,
+            att: LocalAttachment,
+        ): Boolean {
+            val stored =
+                synchronized(lifecycleLock) {
+                    if (cleared) {
+                        false
+                    } else {
+                        local[id] = att
+                        true
+                    }
+                }
+            if (!stored) {
+                attachmentsRepo.discard(att)
+            }
+            return stored
+        }
+
         private fun replace(
             id: String,
             f: (AttachmentUi) -> AttachmentUi,
@@ -958,44 +985,110 @@ class ChatViewModel
         fun send(
             text: String,
             onSent: () -> Unit,
+        ) = send(text = text, onSent = onSent, onRestoreDraft = {})
+
+        private data class ClaimedSend(
+            val sentAttachments: List<Pair<String, dev.j3pf.rp.protocol.AttachmentRef>>,
+            val sentUiAttachments: List<AttachmentUi>,
+            val refs: List<dev.j3pf.rp.protocol.AttachmentRef>,
+            val takenLocals: Map<String, LocalAttachment>,
+            val choice: DeliveryChoice,
+            val workingDelivery: String,
+        )
+
+        fun send(
+            text: String,
+            onSent: () -> Unit,
+            onRestoreDraft: (String) -> Unit,
         ) {
-            val s = state.value
             val body = text.trim()
-            if (body.isEmpty() && s.attachments.isEmpty()) return
-            if (!s.canSend) return
-            val sentAttachments = s.attachments.mapNotNull { a -> a.toRef()?.let { a.id to it } }
-            val sentIds = sentAttachments.map { it.first }.toSet()
-            val refs = sentAttachments.map { it.second }
-            val failed = s.attachments.count { it.state == UploadState.ERROR }
-            if (failed > 0) {
-                extra.update { it.copy(message = "Quita los adjuntos con error antes de enviar") }
-                return
-            }
+            val s = state.value
+            val claimed =
+                synchronized(lifecycleLock) {
+                    if (cleared) return
+                    val e = extra.value
+                    if (body.isEmpty() && e.attachments.isEmpty()) return
+                    val canSendNow =
+                        !e.sending && e.attachments.none { it.state != UploadState.DONE && it.state != UploadState.ERROR }
+                    if (!canSendNow) return
+                    if (e.attachments.any { it.state == UploadState.ERROR }) {
+                        extra.update { it.copy(message = "Quita los adjuntos con error antes de enviar") }
+                        return
+                    }
+                    val sentAttachments = e.attachments.mapNotNull { a -> a.toRef()?.let { a.id to it } }
+                    val sentIds = sentAttachments.map { it.first }.toSet()
+                    val sentUiAttachments = e.attachments.filter { it.id in sentIds }
+                    val refs = sentAttachments.map { it.second }
+                    val takenLocals = sentIds.mapNotNull { id -> local.remove(id)?.let { id to it } }.toMap()
+                    extra.update {
+                        it.copy(
+                            sending = true,
+                            interactiveUnavailable = false,
+                            attachments = it.attachments.filterNot { a -> a.id in sentIds },
+                        )
+                    }
+                    ClaimedSend(
+                        sentAttachments = sentAttachments,
+                        sentUiAttachments = sentUiAttachments,
+                        refs = refs,
+                        takenLocals = takenLocals,
+                        choice = e.choice,
+                        workingDelivery = e.workingDelivery,
+                    )
+                }
+
+            val sentAttachments = claimed.sentAttachments
+            val sentUiAttachments = claimed.sentUiAttachments
+            val refs = claimed.refs
+            val takenLocals = claimed.takenLocals
+            val choice = claimed.choice
+            val workingDelivery = claimed.workingDelivery
+
             val working = s.agent?.status == "working"
-            val delivery = if (working) s.workingDelivery else Delivery.AUTO
+            val delivery = if (working) workingDelivery else Delivery.AUTO
             val method =
-                when (s.choice) {
+                when (choice) {
                     DeliveryChoice.TYPED -> DeliveryMethod.INTERACTIVE
                     DeliveryChoice.EXTENSION -> DeliveryMethod.API
                     else -> DeliveryMethod.AUTO
                 }
             val isSlash = body.startsWith("/")
-            val asCommand = isSlash && (s.choice == DeliveryChoice.COMMAND || s.choice == DeliveryChoice.AUTO)
+            val asCommand = isSlash && (choice == DeliveryChoice.COMMAND || choice == DeliveryChoice.AUTO)
             val imageFilesToCache =
                 sentAttachments.mapNotNull { (id, ref) ->
                     if (ref.mime.startsWith("image/")) {
-                        local[id]?.file?.let { file -> ref.blobId to file }
+                        takenLocals[id]?.file?.let { file -> ref.blobId to file }
                     } else {
                         null
                     }
                 }
-            extra.update { it.copy(sending = true, interactiveUnavailable = false) }
+            setDraft("")
+            onSent()
             val sendDeferred =
                 chats.runInRepositoryScope {
-                    for ((blobId, file) in imageFilesToCache) {
-                        attachmentsRepo.cacheSentImage(blobId, file)
+                    var handedBackToViewModel = false
+                    try {
+                        for ((blobId, file) in imageFilesToCache) {
+                            attachmentsRepo.cacheSentImage(blobId, file)
+                        }
+                        val res = session.send(body, refs, delivery, method, asCommand)
+                        if (res is SendResult.Failed) {
+                            if (body.isNotEmpty()) {
+                                drafts.putIfAbsent(agentId, text)
+                            }
+                            synchronized(lifecycleLock) {
+                                if (!cleared) {
+                                    takenLocals.forEach { (id, att) -> local[id] = att }
+                                    handedBackToViewModel = true
+                                }
+                            }
+                        }
+                        res
+                    } finally {
+                        if (!handedBackToViewModel) {
+                            takenLocals.values.forEach(attachmentsRepo::discard)
+                        }
                     }
-                    session.send(body, refs, delivery, method, asCommand)
                 }
             viewModelScope.launch {
                 val res =
@@ -1010,7 +1103,6 @@ class ChatViewModel
                         val unavailable = err == "interactive_unavailable" || err == "herdr_unavailable"
                         extra.update {
                             it.copy(
-                                attachments = it.attachments.filterNot { a -> a.id in sentIds },
                                 interactiveUnavailable = unavailable,
                                 message =
                                     mapDeliveryErrorMessage(err)
@@ -1021,30 +1113,33 @@ class ChatViewModel
                                         },
                             )
                         }
-                        sentIds.forEach { id -> local.remove(id)?.let(attachmentsRepo::discard) }
-                        setDraft("")
-                        if (isActive) onSent()
                     }
 
                     SendResult.Queued -> {
                         extra.update {
                             it.copy(
-                                attachments = it.attachments.filterNot { a -> a.id in sentIds },
                                 message = "Sin conexión: se enviará al volver la red",
                             )
                         }
-                        sentIds.forEach { id -> local.remove(id)?.let(attachmentsRepo::discard) }
-                        setDraft("")
-                        if (isActive) onSent()
                     }
 
                     is SendResult.Failed -> {
                         val unavailable = res.reason == "interactive_unavailable" || res.reason == "herdr_unavailable"
                         extra.update {
                             it.copy(
+                                attachments =
+                                    if (sentUiAttachments.isEmpty()) {
+                                        it.attachments
+                                    } else {
+                                        val existingIds = it.attachments.mapTo(HashSet()) { a -> a.id }
+                                        sentUiAttachments.filterNot { a -> a.id in existingIds } + it.attachments
+                                    },
                                 interactiveUnavailable = unavailable,
                                 message = mapDeliveryErrorMessage(res.reason) ?: res.reason,
                             )
+                        }
+                        if (body.isNotEmpty() && isActive) {
+                            onRestoreDraft(text)
                         }
                     }
                 }
@@ -1144,7 +1239,14 @@ class ChatViewModel
             attachmentJobs.values.forEach { it.cancel() }
             attachmentJobs.clear()
             removedAttachments.clear()
-            local.values.forEach(attachmentsRepo::discard)
+            val toDiscard =
+                synchronized(lifecycleLock) {
+                    cleared = true
+                    val pending = local.values.toList()
+                    local.clear()
+                    pending
+                }
+            toDiscard.forEach(attachmentsRepo::discard)
             chats.release(agentId)
         }
 
