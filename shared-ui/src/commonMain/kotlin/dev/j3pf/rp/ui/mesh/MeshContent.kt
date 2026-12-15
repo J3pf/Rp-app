@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +54,8 @@ import dev.j3pf.rp.protocol.MeshComm
 import dev.j3pf.rp.protocol.MeshNode
 import dev.j3pf.rp.ui.components.horizontalEdgeFade
 import dev.j3pf.rp.ui.components.rememberShimmerBrush
+import dev.j3pf.rp.ui.theme.RpShapes
+import dev.j3pf.rp.ui.theme.rpSurfaces
 
 /** Stateless body shared with Compose tests; screen state and actions remain owned by the ViewModel. */
 @Composable
@@ -78,6 +81,20 @@ fun MeshScreenContent(
     BoxWithConstraints(modifier.fillMaxSize()) {
         val compactFilters = maxHeight < 500.dp
         var recenterTrigger by remember { mutableIntStateOf(0) }
+        val visibleNodes =
+            remember(uiState.snapshot, uiState.selectedMachineId) {
+                val all = uiState.snapshot?.nodes.orEmpty()
+                val machineId = uiState.selectedMachineId
+                if (machineId == null) all else all.filter { it.machineId == machineId }
+            }
+        val soloProjectsMode =
+            remember(uiState.snapshot, visibleNodes) {
+                isSoloProjectsMode(uiState.snapshot, visibleNodes)
+            }
+        val hasMultipleMachines =
+            remember(uiState.machineChips) {
+                uiState.machineChips.count { it.machineId != null } > 1
+            }
 
         val primaryGlow = MaterialTheme.colorScheme.primary
         Column(Modifier.fillMaxSize()) {
@@ -117,7 +134,7 @@ fun MeshScreenContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    if (!uiState.isListView && !uiState.isEmpty && uiState.snapshot != null) {
+                    if (!uiState.isListView && !soloProjectsMode && !uiState.isEmpty && uiState.snapshot != null) {
                         IconButton(
                             onClick = { recenterTrigger++ },
                             modifier =
@@ -161,24 +178,37 @@ fun MeshScreenContent(
                 }
             }
 
+            val showMachineFilters = uiState.machineChips.isNotEmpty() && (!soloProjectsMode || hasMultipleMachines)
+            val showGroupFilters = uiState.groupChips.isNotEmpty() && !soloProjectsMode
+
             if (compactFilters) {
-                CompactSelectorRow {
-                    if (uiState.machineChips.isNotEmpty()) {
-                        Text("Máquinas", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        MachineFilterChips(uiState, onSelectMachine)
-                    }
-                    if (uiState.groupChips.isNotEmpty()) {
-                        Text("Grupos", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        GroupFilterChips(uiState, onSelectGroup)
+                if (showMachineFilters || showGroupFilters) {
+                    CompactSelectorRow {
+                        if (showMachineFilters) {
+                            Text(
+                                "Máquinas",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            MachineFilterChips(uiState, onSelectMachine)
+                        }
+                        if (showGroupFilters) {
+                            Text(
+                                "Grupos",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            GroupFilterChips(uiState, onSelectGroup)
+                        }
                     }
                 }
             } else {
-                if (uiState.machineChips.isNotEmpty()) {
+                if (showMachineFilters) {
                     SelectorRow(label = "Máquinas") {
                         MachineFilterChips(uiState, onSelectMachine)
                     }
                 }
-                if (uiState.groupChips.isNotEmpty()) {
+                if (showGroupFilters) {
                     SelectorRow(label = "Grupos") {
                         GroupFilterChips(uiState, onSelectGroup)
                     }
@@ -212,6 +242,15 @@ fun MeshScreenContent(
                     )
                 }
 
+                soloProjectsMode -> {
+                    MeshProjectMapView(
+                        nodes = visibleNodes,
+                        allNodes = uiState.snapshot.nodes,
+                        onNodeClick = onNodeClick,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    )
+                }
+
                 else -> {
                     MeshCanvas(
                         layout = uiState.layoutResult,
@@ -226,7 +265,9 @@ fun MeshScreenContent(
                 }
             }
 
-            LiveStrip(comms = uiState.liveComms, nodes = uiState.snapshot?.nodes.orEmpty())
+            if (!soloProjectsMode || uiState.liveComms.isNotEmpty()) {
+                LiveStrip(comms = uiState.liveComms, nodes = uiState.snapshot?.nodes.orEmpty())
+            }
         }
     }
 
@@ -252,10 +293,27 @@ fun MachineFilterChips(
     uiState: MeshUiState,
     onSelectMachine: (String?) -> Unit,
 ) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
     uiState.machineChips.forEach { machine ->
+        val selected = uiState.selectedMachineId == machine.machineId
         FilterChip(
-            selected = uiState.selectedMachineId == machine.machineId,
+            selected = selected,
             onClick = { onSelectMachine(machine.machineId) },
+            shape = RpShapes.pill,
+            colors =
+                FilterChipDefaults.filterChipColors(
+                    containerColor = surfaces.idleCard,
+                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ),
+            border =
+                FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = selected,
+                    borderColor = surfaces.hairline,
+                    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                ),
             label = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (machine.machineId != null && machine.color.isNotBlank()) {
@@ -294,7 +352,9 @@ fun GroupFilterChips(
             }
         }
 
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
     uiState.groupChips.forEach { group ->
+        val selected = uiState.selectedGroupId == group.groupId
         val groupLabel =
             if (group.isSolo) {
                 "Sin grupo"
@@ -307,8 +367,23 @@ fun GroupFilterChips(
                     }
             }
         FilterChip(
-            selected = uiState.selectedGroupId == group.groupId,
+            selected = selected,
             onClick = { onSelectGroup(group.groupId) },
+            shape = RpShapes.pill,
+            colors =
+                FilterChipDefaults.filterChipColors(
+                    containerColor = surfaces.idleCard,
+                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ),
+            border =
+                FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = selected,
+                    borderColor = surfaces.hairline,
+                    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                ),
             label = { Text("$groupLabel · ${group.memberCount}") },
             modifier = Modifier.heightIn(min = 48.dp),
         )
