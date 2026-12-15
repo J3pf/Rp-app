@@ -34,7 +34,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -106,18 +109,36 @@ fun AppBottomBar(
 ) {
     val surfaces = MaterialTheme.colorScheme.rpSurfaces
     val strokeColor = surfaces.hairline
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val selectedIndex = AppTab.entries.indexOf(selectedTab).coerceAtLeast(0)
+    val tabCount = AppTab.entries.size
+
     Surface(
         modifier =
-            modifier.drawBehind {
+            modifier.drawWithContent {
+                drawContent()
+                if (size.minDimension <= 0f) return@drawWithContent
                 drawLine(
                     color = strokeColor,
                     start = Offset(0f, 0f),
                     end = Offset(size.width, 0f),
                     strokeWidth = 1.dp.toPx(),
                 )
+                if (tabCount > 0) {
+                    val slotWidth = size.width / tabCount
+                    val barWidth = (slotWidth * 0.42f).coerceAtMost(44.dp.toPx())
+                    val left = selectedIndex * slotWidth + (slotWidth - barWidth) / 2f
+                    val barHeight = 2.dp.toPx()
+                    drawRoundRect(
+                        color = primaryColor,
+                        topLeft = Offset(left, 0f),
+                        size = Size(barWidth, barHeight),
+                        cornerRadius = CornerRadius(barHeight, barHeight),
+                    )
+                }
             },
-        color = surfaces.elevatedDeck,
-        tonalElevation = 2.dp,
+        color = MaterialTheme.colorScheme.background,
+        tonalElevation = 0.dp,
     ) {
         NavigationBar(
             containerColor = Color.Transparent,
@@ -134,16 +155,16 @@ fun AppBottomBar(
                         Text(
                             text = tab.label,
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                         )
                     },
                     colors =
                         NavigationBarItemDefaults.colors(
-                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            selectedTextColor = MaterialTheme.colorScheme.primary,
-                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            selectedIconColor = MaterialTheme.colorScheme.onSurface,
+                            selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                            indicatorColor = Color.Transparent,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                         ),
                 )
             }

@@ -6,15 +6,26 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.j3pf.rp.ui.shared.resources.Res
+import dev.j3pf.rp.ui.shared.resources.jetbrains_mono_medium
+import dev.j3pf.rp.ui.shared.resources.jetbrains_mono_regular
+import dev.j3pf.rp.ui.shared.resources.jetbrains_mono_semibold
+import dev.j3pf.rp.ui.shared.resources.plus_jakarta_sans_bold
+import dev.j3pf.rp.ui.shared.resources.plus_jakarta_sans_medium
+import dev.j3pf.rp.ui.shared.resources.plus_jakarta_sans_regular
+import dev.j3pf.rp.ui.shared.resources.plus_jakarta_sans_semibold
+import org.jetbrains.compose.resources.Font
 
 /** Escala de espaciado coherente y armoniosa para todo RP. */
 object RpSpacing {
@@ -59,42 +70,92 @@ val RpMaterialShapes: Shapes =
 
 private val BaseTypography = Typography()
 
-/** Tipografía del sistema con tracking refinado y cifras tabulares en métricas. */
-val RpTypography: Typography =
+/** Tipografía refinada con tracking ajustado, interlineado limpio y cifras tabulares en métricas. */
+fun buildRpTypography(sansFamily: FontFamily = FontFamily.SansSerif): Typography =
     BaseTypography.copy(
+        displayLarge = BaseTypography.displayLarge.copy(fontFamily = sansFamily),
+        displayMedium = BaseTypography.displayMedium.copy(fontFamily = sansFamily),
+        displaySmall = BaseTypography.displaySmall.copy(fontFamily = sansFamily),
+        headlineLarge = BaseTypography.headlineLarge.copy(fontFamily = sansFamily, fontWeight = FontWeight.Bold),
         headlineMedium =
             BaseTypography.headlineMedium.copy(
+                fontFamily = sansFamily,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.4).sp,
+                letterSpacing = (-0.5).sp,
+                lineHeight = 32.sp,
             ),
         headlineSmall =
             BaseTypography.headlineSmall.copy(
+                fontFamily = sansFamily,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.3).sp,
+                letterSpacing = (-0.4).sp,
+                lineHeight = 28.sp,
             ),
+        titleLarge = BaseTypography.titleLarge.copy(fontFamily = sansFamily, fontWeight = FontWeight.Bold),
         titleMedium =
             BaseTypography.titleMedium.copy(
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.1).sp,
+                fontFamily = sansFamily,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-0.2).sp,
+                lineHeight = 22.sp,
             ),
         titleSmall =
             BaseTypography.titleSmall.copy(
+                fontFamily = sansFamily,
                 fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-0.1).sp,
+            ),
+        bodyLarge = BaseTypography.bodyLarge.copy(fontFamily = sansFamily),
+        bodyMedium =
+            BaseTypography.bodyMedium.copy(
+                fontFamily = sansFamily,
+                lineHeight = 20.sp,
+                letterSpacing = 0.sp,
+            ),
+        bodySmall =
+            BaseTypography.bodySmall.copy(
+                fontFamily = sansFamily,
+                lineHeight = 18.sp,
+                letterSpacing = 0.05.sp,
             ),
         labelLarge =
             BaseTypography.labelLarge.copy(
+                fontFamily = sansFamily,
                 fontFeatureSettings = "tnum",
+                letterSpacing = 0.sp,
             ),
         labelMedium =
             BaseTypography.labelMedium.copy(
+                fontFamily = sansFamily,
                 fontFeatureSettings = "tnum",
+                letterSpacing = 0.1.sp,
             ),
         labelSmall =
             BaseTypography.labelSmall.copy(
+                fontFamily = sansFamily,
                 fontFeatureSettings = "tnum",
                 letterSpacing = 0.2.sp,
             ),
     )
+
+val RpTypography: Typography = buildRpTypography()
+
+val LocalRpMonoFontFamily = staticCompositionLocalOf<FontFamily> { FontFamily.Monospace }
+
+@Composable
+fun rememberRpFontFamilies(): Pair<FontFamily, FontFamily> {
+    val sansRegular = Font(Res.font.plus_jakarta_sans_regular, FontWeight.Normal)
+    val sansMedium = Font(Res.font.plus_jakarta_sans_medium, FontWeight.Medium)
+    val sansSemiBold = Font(Res.font.plus_jakarta_sans_semibold, FontWeight.SemiBold)
+    val sansBold = Font(Res.font.plus_jakarta_sans_bold, FontWeight.Bold)
+    val monoRegular = Font(Res.font.jetbrains_mono_regular, FontWeight.Normal)
+    val monoMedium = Font(Res.font.jetbrains_mono_medium, FontWeight.Medium)
+    val monoSemiBold = Font(Res.font.jetbrains_mono_semibold, FontWeight.SemiBold)
+    return remember(sansRegular, sansMedium, sansSemiBold, sansBold, monoRegular, monoMedium, monoSemiBold) {
+        FontFamily(sansRegular, sansMedium, sansSemiBold, sansBold) to
+            FontFamily(monoRegular, monoMedium, monoSemiBold)
+    }
+}
 
 /** Colores semánticos adaptados al contraste del fondo (claro u oscuro). */
 data class RpSemanticColors(
@@ -126,11 +187,14 @@ private val LightSemanticColors =
 val ColorScheme.rpSemantic: RpSemanticColors
     get() = if (background.luminance() < 0.5f) DarkSemanticColors else LightSemanticColors
 
-/** Superficies y separadores derivados del tema para jerarquía visual sin ruido. */
+/** Superficies y separadores derivados del tema para jerarquía visual Dark Precision sin ruido. */
 data class RpSurfaceTokens(
     val elevatedDeck: Color,
     val insetBlock: Color,
     val hairline: Color,
+    val activeCard: Color = elevatedDeck,
+    val idleCard: Color = insetBlock,
+    val topHighlight: Color = hairline,
 )
 
 internal fun computeRpSurfaceTokens(
@@ -138,9 +202,12 @@ internal fun computeRpSurfaceTokens(
     isDark: Boolean = scheme.background.luminance() < 0.5f,
 ): RpSurfaceTokens =
     RpSurfaceTokens(
-        elevatedDeck = lerp(scheme.surface, scheme.surfaceVariant, if (isDark) 0.30f else 0.24f),
-        insetBlock = lerp(scheme.surface, scheme.background, if (isDark) 0.42f else 0.35f),
-        hairline = scheme.outlineVariant.copy(alpha = if (isDark) 0.45f else 0.38f),
+        elevatedDeck = lerp(scheme.surface, scheme.surfaceVariant, if (isDark) 0.24f else 0.20f),
+        insetBlock = lerp(scheme.surface, scheme.background, if (isDark) 0.46f else 0.35f),
+        hairline = scheme.outlineVariant.copy(alpha = if (isDark) 0.58f else 0.38f),
+        activeCard = lerp(scheme.surface, scheme.surfaceVariant, if (isDark) 0.34f else 0.14f),
+        idleCard = lerp(scheme.surface, scheme.background, if (isDark) 0.36f else 0.08f),
+        topHighlight = if (isDark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.65f),
     )
 
 val LocalRpSurfaces = staticCompositionLocalOf<RpSurfaceTokens?> { null }

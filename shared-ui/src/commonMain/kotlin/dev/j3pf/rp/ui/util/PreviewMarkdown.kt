@@ -72,6 +72,7 @@ fun formatInlinePreviewMarkdown(
     codeBgColor: Color = Color.Unspecified,
 ): AnnotatedString =
     buildAnnotatedString {
+        val endsWithEllipsis = raw.endsWith("...") || raw.endsWith("…")
         var i = 0
         val n = raw.length
         while (i < n) {
@@ -84,6 +85,12 @@ fun formatInlinePreviewMarkdown(
                         append(content)
                         pop()
                         i = end + 2
+                    } else if (endsWithEllipsis && i + 2 < n && !raw[i + 2].isWhitespace()) {
+                        val content = raw.substring(i + 2)
+                        pushStyle(SpanStyle(fontWeight = FontWeight.Bold, color = boldColor))
+                        append(content)
+                        pop()
+                        i = n
                     } else {
                         append(raw[i])
                         i++
@@ -104,6 +111,18 @@ fun formatInlinePreviewMarkdown(
                         append(content)
                         pop()
                         i = end + 1
+                    } else if (endsWithEllipsis && i + 1 < n && !raw[i + 1].isWhitespace()) {
+                        val content = raw.substring(i + 1)
+                        pushStyle(
+                            SpanStyle(
+                                fontFamily = FontFamily.Monospace,
+                                color = codeColor,
+                                background = codeBgColor,
+                            ),
+                        )
+                        append(content)
+                        pop()
+                        i = n
                     } else {
                         append(raw[i])
                         i++

@@ -11,6 +11,8 @@ enum class SessionQuickFilter(
 ) {
     ALL("Todas"),
     ACTIVE("En línea"),
+    WORKING("En ejecución"),
+    WAITING("Pendientes"),
     AGY("✦ agy"),
     PI("π pi"),
     CLAUDE("✳ claude"),
@@ -157,6 +159,8 @@ fun filterAgentGroups(
                     when (quickFilter) {
                         SessionQuickFilter.ALL -> true
                         SessionQuickFilter.ACTIVE -> a.online
+                        SessionQuickFilter.WORKING -> a.online && (a.status == "working" || a.status == "compacting")
+                        SessionQuickFilter.WAITING -> a.online && (a.openPromptCount > 0 || a.status == "waiting_input")
                         SessionQuickFilter.AGY -> a.launcher?.lowercase()?.trim() == "agy"
                         SessionQuickFilter.PI -> a.isNativePiSession()
                         SessionQuickFilter.CLAUDE -> a.isClaudeSession()

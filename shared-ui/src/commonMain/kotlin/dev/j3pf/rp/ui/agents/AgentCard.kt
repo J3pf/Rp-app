@@ -7,15 +7,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PlayArrow
@@ -24,15 +26,22 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,15 +50,18 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,11 +71,9 @@ import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.Prompt
 import dev.j3pf.rp.protocol.formatCompactTokens
 import dev.j3pf.rp.protocol.parseHerdrTabMeta
-import dev.j3pf.rp.ui.components.MetaTag
-import dev.j3pf.rp.ui.components.StatusChip
 import dev.j3pf.rp.ui.components.SurfaceCard
-import dev.j3pf.rp.ui.components.TagChip
 import dev.j3pf.rp.ui.theme.LocalReducedMotion
+import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
 import dev.j3pf.rp.ui.theme.RpShapes
 import dev.j3pf.rp.ui.theme.rpSemantic
 import dev.j3pf.rp.ui.theme.rpSurfaces
@@ -73,9 +83,9 @@ import dev.j3pf.rp.ui.util.formatInlinePreviewMarkdown
 import dev.j3pf.rp.ui.util.highlightSearchQuery
 import dev.j3pf.rp.ui.util.lastSegment
 import dev.j3pf.rp.ui.util.relativeTime
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.sin
 
 internal const val ACTIVE_CARD_FRAME_MS = 33L
 internal const val DONE_CARD_FRAME_MS = 66L
@@ -142,6 +152,12 @@ fun AgentsHeroStats(
 internal fun AgentsHeroStatsRow(
     agents: List<AgentSummary>,
     modifier: Modifier = Modifier,
+    onClickWorking: (() -> Unit)? = null,
+    onClickWaiting: (() -> Unit)? = null,
+    onClickOnline: (() -> Unit)? = null,
+    selectedWorking: Boolean = false,
+    selectedWaiting: Boolean = false,
+    selectedOnline: Boolean = false,
 ) {
     val semantic = MaterialTheme.colorScheme.rpSemantic
     val working = agents.count { (it.status == "working" || it.status == "compacting") && it.online }
@@ -157,16 +173,22 @@ internal fun AgentsHeroStatsRow(
             count = working,
             label = "en ejecución",
             dotColor = if (working > 0) semantic.working else MaterialTheme.colorScheme.outline,
+            selected = selectedWorking,
+            onClick = onClickWorking,
         )
         HeroStatCounter(
             count = waiting,
             label = "por responder",
             dotColor = if (waiting > 0) semantic.warning else MaterialTheme.colorScheme.outline,
+            selected = selectedWaiting,
+            onClick = onClickWaiting,
         )
         HeroStatCounter(
             count = onlineAgents,
             label = "en línea",
             dotColor = if (onlineAgents > 0) semantic.success else MaterialTheme.colorScheme.outline,
+            selected = selectedOnline,
+            onClick = onClickOnline,
         )
     }
 }
@@ -176,8 +198,29 @@ private fun HeroStatCounter(
     count: Int,
     label: String,
     dotColor: Color,
+    selected: Boolean = false,
+    onClick: (() -> Unit)? = null,
 ) {
+    val haptics = LocalHapticFeedback.current
+    val baseModifier =
+        if (onClick != null) {
+            Modifier
+                .clip(RpShapes.extraSmall)
+                .background(
+                    if (selected) {
+                        dotColor.copy(alpha = 0.14f)
+                    } else {
+                        Color.Transparent
+                    },
+                ).clickable {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                }.padding(horizontal = 6.dp, vertical = 3.dp)
+        } else {
+            Modifier
+        }
     Row(
+        modifier = baseModifier,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -185,8 +228,13 @@ private fun HeroStatCounter(
         Text(
             text = "$count $label",
             style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color =
+                if (selected) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f)
+                },
         )
     }
 }
@@ -217,7 +265,7 @@ internal fun resolveAgentCardDisplayMetadata(a: AgentSummary): AgentCardDisplayM
         }
     val projectContext =
         listOfNotNull(
-            folder?.let { "📁 $it" },
+            folder,
             a.gitBranch?.takeIf { it.isNotBlank() }?.let { "⎇ $it" },
         ).joinToString(" · ")
     return AgentCardDisplayMetadata(
@@ -228,6 +276,27 @@ internal fun resolveAgentCardDisplayMetadata(a: AgentSummary): AgentCardDisplayM
     )
 }
 
+private val ProjectAccentPalette =
+    listOf(
+        Color(0xFF60A5FA), // sapphire
+        Color(0xFF34D399), // emerald
+        Color(0xFFA78BFA), // violet
+        Color(0xFFFBBF24), // amber
+        Color(0xFFFB7185), // rose
+        Color(0xFF22D3EE), // cyan
+        Color(0xFF818CF8), // indigo
+    )
+
+internal fun projectAccentColor(
+    folder: String?,
+    fallback: Color,
+): Color {
+    val key = folder?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return fallback
+    val index = key.hashCode().mod(ProjectAccentPalette.size)
+    return ProjectAccentPalette[index]
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AgentCard(
     a: AgentSummary,
@@ -265,103 +334,90 @@ fun AgentCard(
 
     val reducedMotion = LocalReducedMotion.current
     val cardClockState = LocalCardAnimationClockMs.current
-    val needsAnim = (isWorking || isWaiting || isDone) && !reducedMotion
+    val monoFont = LocalRpMonoFontFamily.current
+    val haptics = LocalHapticFeedback.current
+    val isActiveState = isWorking || isWaiting || isDone
+    val needsAnim = isActiveState && !reducedMotion
+
+    val hairlineColor = surfaces.hairline
+    val projectTint =
+        remember(displayMetadata.folder, statusColor) {
+            projectAccentColor(displayMetadata.folder, statusColor)
+        }
 
     val staticBorder =
         when {
             needsAnim -> null
-            selected -> BorderStroke(width = 2.dp, color = MaterialTheme.colorScheme.primary)
-            isWorking -> BorderStroke(width = 1.6.dp, color = semantic.working.copy(alpha = 0.80f))
-            isWaiting -> BorderStroke(width = 1.5.dp, color = semantic.warning.copy(alpha = 0.78f))
-            isDone -> BorderStroke(width = 1.dp, color = semantic.success.copy(alpha = 0.55f))
-            else -> BorderStroke(width = 1.dp, color = surfaces.hairline)
+            selected -> BorderStroke(width = 1.5.dp, color = MaterialTheme.colorScheme.primary)
+            isWorking ->
+                BorderStroke(
+                    width = 1.dp,
+                    brush =
+                        Brush.verticalGradient(
+                            listOf(semantic.working.copy(alpha = 0.65f), hairlineColor),
+                        ),
+                )
+
+            isWaiting ->
+                BorderStroke(
+                    width = 1.dp,
+                    brush =
+                        Brush.verticalGradient(
+                            listOf(semantic.warning.copy(alpha = 0.70f), hairlineColor),
+                        ),
+                )
+
+            isDone ->
+                BorderStroke(
+                    width = 1.dp,
+                    brush =
+                        Brush.verticalGradient(
+                            listOf(semantic.success.copy(alpha = 0.48f), hairlineColor),
+                        ),
+                )
+
+            else -> BorderStroke(width = 1.dp, color = hairlineColor)
         }
 
-    val doneBaseColor = semantic.success.copy(alpha = 0.35f)
+    val workingAccent = semantic.working
+    val waitingAccent = semantic.warning
+    val doneAccent = semantic.success
     val animatedBorderModifier =
         when {
             !needsAnim -> Modifier
-            isWorking -> {
-                Modifier
-                    .preferredFrameRate(ACTIVE_CARD_PREFERRED_FPS)
-                    .drawWithCache {
-                        val radius = maxOf(size.width, size.height) * 0.58f
-                        val cornerRadius = CornerRadius(RpShapes.cardCornerRadius.toPx(), RpShapes.cardCornerRadius.toPx())
-                        val glowStroke = Stroke(width = 5.dp.toPx())
-                        val coreStroke = Stroke(width = 2.2.dp.toPx())
-                        val glowBrush =
-                            Brush.radialGradient(
-                                colors =
-                                    listOf(
-                                        Color(0xFF00E5FF).copy(alpha = 0.45f),
-                                        Color(0xFF7C4DFF).copy(alpha = 0.24f),
-                                        Color.Transparent,
-                                    ),
-                                center = Offset.Zero,
-                                radius = radius * 1.15f,
-                            )
-                        val coreBrush =
-                            Brush.radialGradient(
-                                colors =
-                                    listOf(
-                                        Color(0xFFFFFFFF),
-                                        Color(0xFF00E5FF),
-                                        Color(0xFF818CF8),
-                                        Color(0xFF00B0FF).copy(alpha = 0.20f),
-                                    ),
-                                center = Offset.Zero,
-                                radius = radius,
-                            )
-                        onDrawWithContent {
-                            drawContent()
-                            val clockMs = cardClockState.value
-                            val orbit = cardOrbitPhase(clockMs, WORKING_ORBIT_PERIOD_MS)
-                            val pulse = cardBreathPhase(clockMs, WORKING_PULSE_PERIOD_MS)
-                            val angle = orbit * 2.0 * PI
-                            val hx = size.width / 2f + cos(angle).toFloat() * (size.width / 2f)
-                            val hy = size.height / 2f + sin(angle).toFloat() * (size.height / 2f)
-                            val rectTopLeft = Offset(-hx, -hy)
-                            translate(left = hx, top = hy) {
-                                drawRoundRect(
-                                    brush = glowBrush,
-                                    topLeft = rectTopLeft,
-                                    size = size,
-                                    cornerRadius = cornerRadius,
-                                    alpha = 0.55f + 0.45f * pulse,
-                                    style = glowStroke,
-                                )
-                                drawRoundRect(
-                                    brush = coreBrush,
-                                    topLeft = rectTopLeft,
-                                    size = size,
-                                    cornerRadius = cornerRadius,
-                                    style = coreStroke,
-                                )
-                            }
-                        }
-                    }
-            }
+            isWorking ->
+                Modifier.perimeterOrbitBorder(
+                    clockState = cardClockState,
+                    accent = workingAccent,
+                    tipColor = Color.White.copy(alpha = 0.95f),
+                    baseStrokeColor = workingAccent.copy(alpha = 0.24f),
+                    periodMs = 3_600L,
+                    preferredFps = ACTIVE_CARD_PREFERRED_FPS,
+                    coreWidthDp = 1.7f,
+                    haloWidthDp = 3.6f,
+                    haloAlpha = 0.34f,
+                    beamFraction = 0.26f,
+                )
 
             isWaiting -> {
                 Modifier
                     .preferredFrameRate(ACTIVE_CARD_PREFERRED_FPS)
                     .drawWithCache {
-                        val cornerRadius = CornerRadius(RpShapes.cardCornerRadius.toPx(), RpShapes.cardCornerRadius.toPx())
-                        val haloStroke = Stroke(width = 4.5.dp.toPx())
-                        val borderStroke = Stroke(width = 1.8.dp.toPx())
-                        val startColor = Color(0xFFFF8F00).copy(alpha = 0.50f)
-                        val peakColor = Color(0xFFFFD54F)
-                        val haloBase = Color(0xFFFFB300)
+                        val cornerPx = RpShapes.cardCornerRadius.toPx()
+                        val cornerRadius = CornerRadius(cornerPx, cornerPx)
+                        val haloStroke = Stroke(width = 3.5.dp.toPx())
+                        val borderStroke = Stroke(width = 1.5.dp.toPx())
                         onDrawWithContent {
                             drawContent()
+                            if (size.minDimension <= 0f) return@onDrawWithContent
                             val pulse = cardBreathPhase(cardClockState.value, WAITING_PULSE_PERIOD_MS)
                             drawRoundRect(
-                                color = haloBase.copy(alpha = 0.08f + 0.24f * pulse),
+                                color = waitingAccent.copy(alpha = 0.14f + 0.22f * pulse),
                                 cornerRadius = cornerRadius,
                                 style = haloStroke,
                             )
                             drawRoundRect(
-                                color = lerp(startColor, peakColor, pulse),
+                                color = waitingAccent.copy(alpha = 0.50f + 0.42f * pulse),
                                 cornerRadius = cornerRadius,
                                 style = borderStroke,
                             )
@@ -369,495 +425,865 @@ fun AgentCard(
                     }
             }
 
-            isDone -> {
-                Modifier
-                    .preferredFrameRate(DONE_CARD_PREFERRED_FPS)
-                    .drawWithCache {
-                        val cornerRadius = CornerRadius(RpShapes.cardCornerRadius.toPx(), RpShapes.cardCornerRadius.toPx())
-                        val haloStroke = Stroke(width = 3.5.dp.toPx())
-                        val borderStroke = Stroke(width = 1.4.dp.toPx())
-                        val peakColor = Color(0xFF4ADE80).copy(alpha = 0.88f)
-                        val haloBase = Color(0xFF00E676)
-                        onDrawWithContent {
-                            drawContent()
-                            val breath = cardBreathPhase(cardClockState.value, DONE_BREATH_PERIOD_MS)
-                            drawRoundRect(
-                                color = haloBase.copy(alpha = 0.05f + 0.16f * breath),
-                                cornerRadius = cornerRadius,
-                                style = haloStroke,
-                            )
-                            drawRoundRect(
-                                color = lerp(doneBaseColor, peakColor, breath),
-                                cornerRadius = cornerRadius,
-                                style = borderStroke,
-                            )
-                        }
-                    }
-            }
+            isDone ->
+                Modifier.perimeterOrbitBorder(
+                    clockState = cardClockState,
+                    accent = doneAccent,
+                    tipColor = Color(0xFFECFDF5),
+                    baseStrokeColor = doneAccent.copy(alpha = 0.30f),
+                    periodMs = 10_000L,
+                    preferredFps = DONE_CARD_PREFERRED_FPS,
+                    coreWidthDp = 1.4f,
+                    haloWidthDp = 2.8f,
+                    haloAlpha = 0.22f,
+                    beamFraction = 0.26f,
+                )
 
             else -> Modifier
         }
 
-    SurfaceCard(
-        onClick = onClick,
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .then(animatedBorderModifier),
-        shape = RpShapes.card,
-        color =
-            if (selected) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f)
-            } else {
-                MaterialTheme.colorScheme.surface
-            },
-        tonalElevation = if (selected || isWorking || isWaiting) 2.dp else 1.dp,
-        border = staticBorder,
-    ) {
-        Column(
-            modifier = Modifier.padding(start = 14.dp, end = 12.dp, top = 7.dp, bottom = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
+    // Inner ambient glow painted AFTER SurfaceCard's opaque fill and BEHIND card content
+    val innerGlowModifier =
+        when {
+            isWorking ->
+                Modifier.drawBehind {
+                    if (size.minDimension <= 0f) return@drawBehind
+                    drawRect(
+                        brush =
+                            Brush.radialGradient(
+                                colors =
+                                    listOf(
+                                        workingAccent.copy(alpha = 0.20f),
+                                        workingAccent.copy(alpha = 0.05f),
+                                        Color.Transparent,
+                                    ),
+                                center = Offset(size.width * 0.20f, 0f),
+                                radius = (size.width * 0.72f).coerceAtLeast(1f),
+                            ),
+                    )
+                }
+
+            isWaiting ->
+                Modifier.drawBehind {
+                    if (size.minDimension <= 0f) return@drawBehind
+                    drawRect(
+                        brush =
+                            Brush.radialGradient(
+                                colors =
+                                    listOf(
+                                        waitingAccent.copy(alpha = 0.22f),
+                                        waitingAccent.copy(alpha = 0.05f),
+                                        Color.Transparent,
+                                    ),
+                                center = Offset(size.width * 0.20f, 0f),
+                                radius = (size.width * 0.68f).coerceAtLeast(1f),
+                            ),
+                    )
+                }
+
+            isDone ->
+                Modifier.drawBehind {
+                    if (size.minDimension <= 0f) return@drawBehind
+                    drawRect(
+                        brush =
+                            Brush.radialGradient(
+                                colors =
+                                    listOf(
+                                        doneAccent.copy(alpha = 0.14f),
+                                        Color.Transparent,
+                                    ),
+                                center = Offset(size.width * 0.20f, 0f),
+                                radius = (size.width * 0.55f).coerceAtLeast(1f),
+                            ),
+                    )
+                }
+
+            else -> Modifier
+        }
+
+    val cardContainerColor =
+        when {
+            selected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f)
+            isActiveState -> surfaces.activeCard
+            else -> surfaces.idleCard
+        }
+
+    val canSwipePin = onTogglePin != null
+    val canSwipeForget = !a.online || !a.herdr?.paneId.isNullOrBlank()
+    val latestCanSwipePin by rememberUpdatedState(canSwipePin)
+    val latestCanSwipeForget by rememberUpdatedState(canSwipeForget)
+    val latestOnTogglePin by rememberUpdatedState(onTogglePin)
+    val latestOnForget by rememberUpdatedState(onForget)
+    val cardContent: @Composable (Modifier) -> Unit = { cardMod ->
+        SurfaceCard(
+            onClick = onClick,
+            modifier =
+                cardMod
+                    .fillMaxWidth()
+                    .then(animatedBorderModifier),
+            shape = RpShapes.card,
+            color = cardContainerColor,
+            tonalElevation = if (selected || isActiveState) 1.dp else 0.dp,
+            border = staticBorder,
         ) {
-            // Fila 1: Badge de agente + Carpeta / Rama Git a la izquierda (sin repetir modelo), estado y acciones a la derecha
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .then(innerGlowModifier)
+                        .padding(start = 15.dp, end = 12.dp, top = 11.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
             ) {
-                val isAgy = a.launcher == "agy"
-                Surface(
-                    shape = RpShapes.extraSmall,
-                    color = statusColor.copy(alpha = 0.14f),
-                    modifier = Modifier.size(22.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = if (isAgy) "✦" else "π",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = statusColor,
-                        )
-                    }
-                }
-
-                val searchQuery = LocalSearchHighlight.current.query
-                val projectContext = displayMetadata.projectContext
-                val projectContextText = projectContext.ifEmpty { "Sesión" }
-
-                if (pinned) {
-                    Icon(
-                        imageVector = Icons.Filled.Star,
-                        contentDescription = "Agente fijado",
-                        tint = semantic.warning,
-                        modifier = Modifier.size(14.dp),
-                    )
-                }
-
-                Text(
-                    text = remember(projectContextText, searchQuery) { highlightSearchQuery(projectContextText, searchQuery) },
-                    modifier = Modifier.weight(1f),
-                    style =
-                        MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                        ),
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-
-                // Slot dedicado y siempre visible para tiempo relativo de actividad / estado
-                if (isWorking) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Box(
-                            modifier =
-                                Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(statusColor),
-                        )
-                        Text(
-                            text = if (a.status == AgentStatus.COMPACTING) "compactando" else "activo ahora",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = statusColor,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                        )
-                    }
-                } else if (isWaiting) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Box(
-                            modifier =
-                                Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(semantic.warning),
-                        )
-                        Text(
-                            text = "⚠ esperando",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = semantic.warning,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                        )
-                    }
-                } else if (isDone) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Box(
-                            modifier =
-                                Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(semantic.success),
-                        )
-                        Text(
-                            text = "✓ completado",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = semantic.success,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                        )
-                    }
-                } else {
-                    val timeText = relativeTime(a.lastSeenAt)
-                    if (timeText.isNotBlank()) {
-                        Text(
-                            text = timeText,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                        )
-                    }
-                }
-
-                if (a.openPromptCount > 0) {
-                    BadgedBox(
-                        modifier = Modifier.padding(top = 2.dp, end = 4.dp),
-                        badge = {
-                            Badge(containerColor = semantic.warning) {
-                                Text("${a.openPromptCount}", color = semantic.onWarning)
-                            }
-                        },
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Notifications,
-                            contentDescription = "Pendientes",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(17.dp),
-                        )
-                    }
-                }
-
-                if (onTogglePin != null || !a.online || !a.herdr?.paneId.isNullOrBlank()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (!a.online && canResume) {
-                            IconButton(onClick = onResume, modifier = Modifier.size(28.dp)) {
-                                Icon(
-                                    Icons.Filled.PlayArrow,
-                                    contentDescription = "Reanudar agente",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(17.dp),
-                                )
-                            }
-                        }
-                        Box {
-                            IconButton(onClick = { setMenu(true) }, modifier = Modifier.size(28.dp)) {
-                                Icon(
-                                    Icons.Filled.MoreVert,
-                                    contentDescription = "Opciones",
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                            DropdownMenu(expanded = menu, onDismissRequest = { setMenu(false) }) {
-                                if (onTogglePin != null) {
-                                    DropdownMenuItem(
-                                        text = { Text(if (pinned) "Quitar de fijados" else "Fijar arriba") },
-                                        onClick = {
-                                            setMenu(false)
-                                            onTogglePin()
-                                        },
-                                    )
-                                }
-                                if (!a.online && canResume) {
-                                    DropdownMenuItem(
-                                        text = { Text("Reanudar agente (/resume)") },
-                                        onClick = {
-                                            setMenu(false)
-                                            onResume()
-                                        },
-                                    )
-                                }
-                                if (!a.online || !a.herdr?.paneId.isNullOrBlank()) {
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                if (a.online) "Cerrar agente" else "Olvidar agente",
-                                                color = MaterialTheme.colorScheme.error,
-                                            )
-                                        },
-                                        onClick = {
-                                            setMenu(false)
-                                            onForget()
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Fila 2: Título / tema de la conversación
-            val titleSearchQuery = LocalSearchHighlight.current.query
-            Text(
-                text = remember(displayTopic, titleSearchQuery) { highlightSearchQuery(displayTopic, titleSearchQuery) },
-                modifier = Modifier.fillMaxWidth(),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-
-            // Fila 3: Señales primarias y metadata técnica compacta en la misma fila
-            val modelTag = a.model?.label?.takeIf { it.isNotBlank() && it != "default" && it != "antigravity" && it != a.launcher }
-            val launcherTag =
-                a.launcher
-                    ?.takeIf {
-                        it.isNotBlank() && !it.equals("agy", ignoreCase = true) && !it.equals("pi", ignoreCase = true)
-                    }?.let { raw ->
-                        when {
-                            raw.equals("gentle-shell-desktop", ignoreCase = true) -> "desktop"
-                            raw.equals("gentle-shell-server", ignoreCase = true) -> "server"
-                            else -> raw
-                        }
-                    }
-            val modeTag = a.gentleMode?.takeIf { it != "unknown" }?.uppercase()
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                StatusChip(a)
-                val tabMeta = parseHerdrTabMeta(a.herdr?.tabId)
-                val ctxTokens = a.contextTokens ?: tabMeta.contextTokens
-                val ctxPct = a.contextPercent ?: tabMeta.contextPercent
-                if (ctxPct != null || ctxTokens != null) {
-                    val pressureColor =
-                        when {
-                            (ctxPct ?: 0) >= 85 -> semantic.danger
-                            (ctxPct ?: 0) >= 60 -> semantic.warning
-                            else -> semantic.success
-                        }
-                    val ctxLabel =
-                        when {
-                            ctxPct != null && ctxTokens != null -> "$ctxPct% · ${formatCompactTokens(ctxTokens)}"
-                            ctxPct != null -> "$ctxPct%"
-                            else -> formatCompactTokens(ctxTokens!!)
-                        }
-                    TagChip(
-                        text = ctxLabel,
-                        color = pressureColor,
-                    )
-                }
-                if (a.todoTotal > 0) {
-                    val percent = a.todoCompleted * 100 / a.todoTotal
-                    TagChip(
-                        text = "Tareas: ${a.todoCompleted}/${a.todoTotal} ($percent%)",
-                        color = if (a.todoCompleted == a.todoTotal) semantic.success else MaterialTheme.colorScheme.primary,
-                    )
-                }
-                modelTag?.let { MetaTag(text = it) }
-                launcherTag?.let { MetaTag(text = it) }
-                if (!a.redacted &&
-                    dev.j3pf.rp.protocol
-                        .isManagedWorktreePath(a.cwd)
-                ) {
-                    MetaTag(
-                        text = "worktree",
-                        contentColor = MaterialTheme.colorScheme.tertiary,
-                    )
-                }
-                modeTag?.let {
-                    MetaTag(
-                        text = it,
-                        contentColor =
-                            if (a.gentleMode == "auto" || a.gentleMode == "yolo" || a.gentleMode == "super-yolo") {
-                                MaterialTheme.colorScheme.tertiary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                    )
-                }
-            }
-
-            val oscProgress = a.progress?.takeIf { a.online && it in 0..100 }
-            if (oscProgress != null) {
+                // Row 1: Deterministic project-tinted launcher badge + repo / git branch on left, live pulse & menu on right
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    androidx.compose.material3.LinearProgressIndicator(
-                        progress = { oscProgress / 100f },
+                    val isAgy = a.launcher == "agy"
+                    val badgeTint = if (isActiveState) statusColor else projectTint
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier =
                             Modifier
-                                .weight(1f)
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(999.dp)),
-                    )
+                                .size(22.dp)
+                                .clip(RpShapes.extraSmall)
+                                .background(badgeTint.copy(alpha = if (isActiveState) 0.18f else 0.13f))
+                                .drawBehind {
+                                    drawRoundRect(
+                                        color = badgeTint.copy(alpha = if (isActiveState) 0.40f else 0.24f),
+                                        cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                                        style = Stroke(width = 0.8.dp.toPx()),
+                                    )
+                                },
+                    ) {
+                        Text(
+                            text = if (isAgy) "✦" else "π",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = badgeTint,
+                        )
+                    }
+
+                    val searchQuery = LocalSearchHighlight.current.query
+                    val projectContext = displayMetadata.projectContext
+                    val projectContextText = projectContext.ifEmpty { "Sesión" }
+
+                    if (pinned) {
+                        Icon(
+                            imageVector = Icons.Filled.Star,
+                            contentDescription = "Agente fijado",
+                            tint = semantic.warning,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
+
                     Text(
-                        text = "$oscProgress%",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
+                        text = remember(projectContextText, searchQuery) { highlightSearchQuery(projectContextText, searchQuery) },
+                        modifier = Modifier.weight(1f),
+                        style =
+                            MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = monoFont,
+                                fontSize = 11.5.sp,
+                            ),
+                        fontWeight = FontWeight.Medium,
+                        color =
+                            if (isActiveState) {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f)
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+
+                    // Dedicated right slot for live pulsing status / relative time
+                    if (isWorking) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            LivingPulseDot(
+                                color = statusColor,
+                                clockState = cardClockState,
+                                animated = !reducedMotion,
+                            )
+                            Text(
+                                text = if (a.status == AgentStatus.COMPACTING) "compactando" else "activo ahora",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = statusColor,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                            )
+                        }
+                    } else if (isWaiting) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            LivingPulseDot(
+                                color = semantic.warning,
+                                clockState = cardClockState,
+                                animated = !reducedMotion,
+                            )
+                            Text(
+                                text = "⚠ esperando",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = semantic.warning,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                            )
+                        }
+                    } else if (isDone) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(semantic.success),
+                            )
+                            Text(
+                                text = "✓ completado",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = semantic.success,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                            )
+                        }
+                    } else {
+                        val timeText = relativeTime(a.lastSeenAt)
+                        if (timeText.isNotBlank()) {
+                            Text(
+                                text = timeText,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+
+                    if (a.openPromptCount > 0) {
+                        BadgedBox(
+                            modifier = Modifier.padding(top = 2.dp, end = 4.dp),
+                            badge = {
+                                Badge(containerColor = semantic.warning) {
+                                    Text("${a.openPromptCount}", color = semantic.onWarning)
+                                }
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Notifications,
+                                contentDescription = "Pendientes",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
+                    }
+
+                    if (onTogglePin != null || !a.online || !a.herdr?.paneId.isNullOrBlank()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (!a.online && canResume) {
+                                IconButton(onClick = onResume, modifier = Modifier.size(28.dp)) {
+                                    Icon(
+                                        Icons.Filled.PlayArrow,
+                                        contentDescription = "Reanudar agente",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                }
+                            }
+                            Box {
+                                IconButton(onClick = { setMenu(true) }, modifier = Modifier.size(28.dp)) {
+                                    Icon(
+                                        Icons.Filled.MoreVert,
+                                        contentDescription = "Opciones",
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                DropdownMenu(expanded = menu, onDismissRequest = { setMenu(false) }) {
+                                    if (onTogglePin != null) {
+                                        DropdownMenuItem(
+                                            text = { Text(if (pinned) "Quitar de fijados" else "Fijar arriba") },
+                                            onClick = {
+                                                setMenu(false)
+                                                onTogglePin()
+                                            },
+                                        )
+                                    }
+                                    if (!a.online && canResume) {
+                                        DropdownMenuItem(
+                                            text = { Text("Reanudar agente (/resume)") },
+                                            onClick = {
+                                                setMenu(false)
+                                                onResume()
+                                            },
+                                        )
+                                    }
+                                    if (!a.online || !a.herdr?.paneId.isNullOrBlank()) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    if (a.online) "Cerrar agente" else "Olvidar agente",
+                                                    color = MaterialTheme.colorScheme.error,
+                                                )
+                                            },
+                                            onClick = {
+                                                setMenu(false)
+                                                onForget()
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Row 2: Conversation title
+                val titleSearchQuery = LocalSearchHighlight.current.query
+                Text(
+                    text = remember(displayTopic, titleSearchQuery) { highlightSearchQuery(displayTopic, titleSearchQuery) },
+                    modifier = Modifier.fillMaxWidth(),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = if (isActiveState) FontWeight.Bold else FontWeight.SemiBold,
+                    color =
+                        if (isActiveState) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f)
+                        },
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+
+                // Row 3: Borderless preview text directly on the card surface (no nested black box)
+                val preview = if (a.redacted) "contenido oculto" else a.lastMessagePreview
+                if (!preview.isNullOrBlank()) {
+                    val onSurfaceColor = MaterialTheme.colorScheme.onSurface
+                    val onSurfaceVariantColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    val primaryColor = MaterialTheme.colorScheme.primary
+                    val codeBg = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    val previewSearchQuery = LocalSearchHighlight.current.query
+                    val formattedPreview =
+                        remember(preview, a.redacted, onSurfaceColor, primaryColor, codeBg, previewSearchQuery) {
+                            if (a.redacted) {
+                                AnnotatedString(preview)
+                            } else {
+                                highlightSearchQuery(
+                                    annotated =
+                                        formatInlinePreviewMarkdown(
+                                            raw = preview,
+                                            boldColor = onSurfaceColor.copy(alpha = 0.92f),
+                                            codeColor = primaryColor,
+                                            codeBgColor = codeBg,
+                                        ),
+                                    query = previewSearchQuery,
+                                )
+                            }
+                        }
+                    Text(
+                        text = formattedPreview,
+                        modifier = Modifier.fillMaxWidth(),
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        color =
+                            if (a.redacted) {
+                                MaterialTheme.colorScheme.outline
+                            } else if (isActiveState) {
+                                onSurfaceVariantColor.copy(alpha = 0.95f)
+                            } else {
+                                onSurfaceVariantColor.copy(alpha = 0.76f)
+                            },
                     )
                 }
-            }
 
-            // Alerta inline de permiso o pregunta pendiente (estilo Rex)
-            if (openPrompt != null) {
-                val promptText = inlinePromptBannerText(openPrompt, a.redacted)
-                val promptTint =
-                    if (openPrompt.danger.equals("high", ignoreCase = true)) {
-                        semantic.danger
-                    } else {
-                        semantic.warning
-                    }
-                Surface(
-                    shape = RpShapes.small,
-                    color = promptTint.copy(alpha = 0.14f),
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RpShapes.small)
-                            .clickable {
-                                val handler = onOpenPrompt
-                                if (handler != null) handler(openPrompt.promptId) else onClick()
-                            },
-                ) {
+                val oscProgress = a.progress?.takeIf { a.online && it in 0..100 }
+                if (oscProgress != null) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        androidx.compose.material3.LinearProgressIndicator(
+                            progress = { oscProgress / 100f },
+                            modifier =
+                                Modifier
+                                    .weight(1f)
+                                    .height(3.5.dp)
+                                    .clip(RoundedCornerShape(999.dp)),
+                        )
+                        Text(
+                            text = "$oscProgress%",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+
+                // Inline pending permission or question banner
+                if (openPrompt != null) {
+                    val promptText = inlinePromptBannerText(openPrompt, a.redacted)
+                    val promptTint =
+                        if (openPrompt.danger.equals("high", ignoreCase = true)) {
+                            semantic.danger
+                        } else {
+                            semantic.warning
+                        }
+                    Surface(
+                        shape = RpShapes.small,
+                        color = promptTint.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, promptTint.copy(alpha = 0.28f)),
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .drawBehind {
-                                    drawRect(
-                                        color = promptTint,
-                                        topLeft = Offset.Zero,
-                                        size = Size(width = 3.dp.toPx(), height = size.height),
-                                    )
-                                }.padding(start = 11.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
+                                .clip(RpShapes.small)
+                                .clickable {
+                                    val handler = onOpenPrompt
+                                    if (handler != null) handler(openPrompt.promptId) else onClick()
+                                },
+                    ) {
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .drawBehind {
+                                        drawRect(
+                                            color = promptTint,
+                                            topLeft = Offset.Zero,
+                                            size = Size(width = 3.dp.toPx(), height = size.height),
+                                        )
+                                    }.padding(start = 11.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "⚠",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = promptTint,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = promptText,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = promptTint,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+
+                // Active task in progress if present
+                val active = displayMetadata.activeTask
+                if (!active.isNullOrBlank()) {
+                    Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
-                            text = "⚠",
+                            "▶",
                             style = MaterialTheme.typography.labelSmall,
-                            color = promptTint,
+                            color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = promptText,
+                            active,
                             style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = promptTint,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
                         )
                     }
                 }
-            }
 
-            // Tarea activa en curso si existe
-            val active = displayMetadata.activeTask
-            if (!active.isNullOrBlank()) {
+                // Row 4: Clean Linear metadata rail (status + model/tags on left, slim context bar + tokens on right)
+                val statusLabel =
+                    when {
+                        !a.online -> "Desconectado ${relativeTime(a.lastSeenAt)}".trim()
+                        a.openPromptCount > 0 || a.status == AgentStatus.WAITING_INPUT -> "Esperando respuesta"
+                        a.status == AgentStatus.WORKING -> "Trabajando"
+                        a.status == AgentStatus.COMPACTING -> "Compactando"
+                        a.status == AgentStatus.ERROR -> "Error"
+                        a.status == AgentStatus.DONE -> "Completado"
+                        else -> "Inactivo"
+                    }
+                val modelTag = a.model?.label?.takeIf { it.isNotBlank() && it != "default" && it != "antigravity" && it != a.launcher }
+                val launcherTag =
+                    a.launcher
+                        ?.takeIf {
+                            it.isNotBlank() && !it.equals("agy", ignoreCase = true) && !it.equals("pi", ignoreCase = true)
+                        }?.let { raw ->
+                            when {
+                                raw.equals("gentle-shell-desktop", ignoreCase = true) -> "desktop"
+                                raw.equals("gentle-shell-server", ignoreCase = true) -> "server"
+                                else -> raw
+                            }
+                        }
+                val modeTag = a.gentleMode?.takeIf { it != "unknown" }?.uppercase()
+                val tabMeta = parseHerdrTabMeta(a.herdr?.tabId)
+                val ctxTokens = a.contextTokens ?: tabMeta.contextTokens
+                val ctxPct = a.contextPercent ?: tabMeta.contextPercent
+                val isManagedWorktree =
+                    !a.redacted &&
+                        dev.j3pf.rp.protocol
+                            .isManagedWorktreePath(a.cwd)
+
                 Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        "▶",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        active,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            // Vista previa del último mensaje con barra de acento lateral
-            val preview = if (a.redacted) "contenido oculto" else a.lastMessagePreview
-            if (!preview.isNullOrBlank()) {
-                val stripeColor = statusColor.copy(alpha = if (a.redacted) 0.30f else 0.70f)
-                Surface(
-                    shape = RpShapes.small,
-                    color = surfaces.insetBlock,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Box(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .drawBehind {
-                                    drawRect(
-                                        color = stripeColor,
-                                        topLeft = Offset.Zero,
-                                        size = Size(width = 3.dp.toPx(), height = size.height),
-                                    )
-                                },
+                    FlowRow(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val onSurfaceColor = MaterialTheme.colorScheme.onSurface
-                        val primaryColor = MaterialTheme.colorScheme.primary
-                        val codeBg = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                        val previewSearchQuery = LocalSearchHighlight.current.query
-                        val formattedPreview =
-                            remember(preview, a.redacted, onSurfaceColor, primaryColor, codeBg, previewSearchQuery) {
-                                if (a.redacted) {
-                                    AnnotatedString(preview)
-                                } else {
-                                    highlightSearchQuery(
-                                        annotated =
-                                            formatInlinePreviewMarkdown(
-                                                raw = preview,
-                                                boldColor = onSurfaceColor,
-                                                codeColor = primaryColor,
-                                                codeBgColor = codeBg,
-                                            ),
-                                        query = previewSearchQuery,
+                        Text(
+                            text = statusLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (isActiveState) FontWeight.SemiBold else FontWeight.Medium,
+                            color = statusColor,
+                            maxLines = 1,
+                        )
+                        modelTag?.let {
+                            MetadataDotSeparator()
+                            Text(
+                                text = it,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        launcherTag?.let {
+                            MetadataDotSeparator()
+                            Text(
+                                text = it,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                        if (isManagedWorktree) {
+                            MetadataDotSeparator()
+                            Text(
+                                text = "worktree",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.tertiary,
+                                maxLines = 1,
+                            )
+                        }
+                        modeTag?.let {
+                            MetadataDotSeparator()
+                            Text(
+                                text = it,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color =
+                                    if (a.gentleMode == "auto" || a.gentleMode == "yolo" || a.gentleMode == "super-yolo") {
+                                        MaterialTheme.colorScheme.tertiary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                maxLines = 1,
+                            )
+                        }
+                        if (a.todoTotal > 0) {
+                            val percent = a.todoCompleted * 100 / a.todoTotal
+                            MetadataDotSeparator()
+                            Text(
+                                text = "Tareas: ${a.todoCompleted}/${a.todoTotal} ($percent%)",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color =
+                                    if (a.todoCompleted == a.todoTotal) {
+                                        semantic.success
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    },
+                                maxLines = 1,
+                            )
+                        }
+                    }
+
+                    if (ctxPct != null || ctxTokens != null) {
+                        val pressureColor =
+                            when {
+                                (ctxPct ?: 0) >= 85 -> semantic.danger
+                                (ctxPct ?: 0) >= 60 -> semantic.warning
+                                isWorking -> semantic.working
+                                else -> semantic.success
+                            }
+                        val ctxLabel =
+                            when {
+                                ctxPct != null && ctxTokens != null -> "$ctxPct% · ${formatCompactTokens(ctxTokens)}"
+                                ctxPct != null -> "$ctxPct%"
+                                else -> formatCompactTokens(ctxTokens!!)
+                            }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (ctxPct != null) {
+                                val clamped = (ctxPct / 100f).coerceIn(0.04f, 1f)
+                                Box(
+                                    modifier =
+                                        Modifier
+                                            .width(36.dp)
+                                            .height(3.5.dp)
+                                            .clip(RpShapes.pill)
+                                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)),
+                                ) {
+                                    Box(
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth(clamped)
+                                                .height(3.5.dp)
+                                                .clip(RpShapes.pill)
+                                                .background(
+                                                    if (isActiveState) {
+                                                        pressureColor
+                                                    } else {
+                                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                                                    },
+                                                ),
                                     )
                                 }
                             }
-                        Text(
-                            text = formattedPreview,
-                            modifier = Modifier.padding(PaddingValues(start = 13.dp, end = 12.dp, top = 6.dp, bottom = 6.dp)),
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            color = if (a.redacted) MaterialTheme.colorScheme.outline else onSurfaceColor.copy(alpha = 0.90f),
-                        )
+                            Text(
+                                text = ctxLabel,
+                                style =
+                                    MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = monoFont,
+                                        fontSize = 11.sp,
+                                    ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
         }
     }
+
+    if (canSwipePin || canSwipeForget) {
+        val dismissState = rememberSwipeToDismissBoxState()
+        val swipeScope = rememberCoroutineScope()
+        SwipeToDismissBox(
+            state = dismissState,
+            modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            enableDismissFromStartToEnd = canSwipePin,
+            enableDismissFromEndToStart = canSwipeForget,
+            onDismiss = { direction ->
+                when (direction) {
+                    SwipeToDismissBoxValue.StartToEnd -> {
+                        if (latestCanSwipePin) {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            latestOnTogglePin?.invoke()
+                        }
+                    }
+
+                    SwipeToDismissBoxValue.EndToStart -> {
+                        if (latestCanSwipeForget) {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            latestOnForget()
+                        }
+                    }
+
+                    SwipeToDismissBoxValue.Settled -> Unit
+                }
+                swipeScope.launch { dismissState.reset() }
+            },
+            backgroundContent = {
+                val direction = dismissState.dismissDirection
+                val isPinSwipe = direction == SwipeToDismissBoxValue.StartToEnd
+                val bgTint =
+                    when {
+                        isPinSwipe -> semantic.warning.copy(alpha = 0.16f)
+                        direction == SwipeToDismissBoxValue.EndToStart -> semantic.danger.copy(alpha = 0.16f)
+                        else -> Color.Transparent
+                    }
+                val iconTint = if (isPinSwipe) semantic.warning else semantic.danger
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .clip(RpShapes.card)
+                            .background(bgTint)
+                            .padding(horizontal = 18.dp),
+                    contentAlignment = if (isPinSwipe) Alignment.CenterStart else Alignment.CenterEnd,
+                ) {
+                    if (direction != SwipeToDismissBoxValue.Settled) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (isPinSwipe) Icons.Filled.Star else Icons.Filled.Close,
+                                contentDescription = null,
+                                tint = iconTint,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text =
+                                    when {
+                                        isPinSwipe && pinned -> "Desfijar"
+                                        isPinSwipe -> "Fijar"
+                                        a.online -> "Cerrar"
+                                        else -> "Olvidar"
+                                    },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = iconTint,
+                            )
+                        }
+                    }
+                }
+            },
+            content = { cardContent(Modifier) },
+        )
+    } else {
+        cardContent(modifier.padding(horizontal = 16.dp))
+    }
+}
+
+/**
+ * Draws a constant-speed 360-degree light beam orbiting the full rounded card perimeter.
+ * Uses [PathMeasure] so corners and edges travel smoothly with zero seams or per-frame path allocations.
+ */
+private fun Modifier.perimeterOrbitBorder(
+    clockState: State<Long>,
+    accent: Color,
+    tipColor: Color,
+    baseStrokeColor: Color,
+    periodMs: Long,
+    preferredFps: Float,
+    coreWidthDp: Float,
+    haloWidthDp: Float,
+    haloAlpha: Float,
+    beamFraction: Float,
+): Modifier =
+    this
+        .preferredFrameRate(preferredFps)
+        .drawWithCache {
+            val cornerPx = RpShapes.cardCornerRadius.toPx()
+            val cornerRadius = CornerRadius(cornerPx, cornerPx)
+            val baseStroke = Stroke(width = 1.dp.toPx())
+            val coreStroke = Stroke(width = coreWidthDp.dp.toPx(), cap = StrokeCap.Round)
+            val haloStroke = Stroke(width = haloWidthDp.dp.toPx(), cap = StrokeCap.Round)
+            val inset = (coreWidthDp / 2f).dp.toPx()
+            val perimeterPath = Path()
+            val pathMeasure = PathMeasure()
+            val segmentPath = Path()
+            if (size.width > inset * 2f && size.height > inset * 2f) {
+                perimeterPath.addRoundRect(
+                    RoundRect(
+                        left = inset,
+                        top = inset,
+                        right = size.width - inset,
+                        bottom = size.height - inset,
+                        cornerRadius = cornerRadius,
+                    ),
+                )
+                pathMeasure.setPath(perimeterPath, forceClosed = false)
+            }
+            val totalLen = pathMeasure.length
+            val beamLen = (totalLen * beamFraction).coerceAtLeast(1f)
+            onDrawWithContent {
+                drawContent()
+                if (size.minDimension <= 0f || totalLen <= 1f) return@onDrawWithContent
+                drawRoundRect(
+                    color = baseStrokeColor,
+                    cornerRadius = cornerRadius,
+                    style = baseStroke,
+                )
+                val phase = cardOrbitPhase(clockState.value, periodMs)
+                val head = phase * totalLen
+                val tail = head - beamLen
+                segmentPath.reset()
+                if (tail >= 0f) {
+                    pathMeasure.getSegment(tail, head, segmentPath, startWithMoveTo = true)
+                } else {
+                    pathMeasure.getSegment(totalLen + tail, totalLen, segmentPath, startWithMoveTo = true)
+                    pathMeasure.getSegment(0f, head, segmentPath, startWithMoveTo = true)
+                }
+                val headPos = pathMeasure.getPosition(head)
+                val gradientRadius = (beamLen * 0.92f).coerceAtLeast(1f)
+                val haloBrush =
+                    Brush.radialGradient(
+                        colors =
+                            listOf(
+                                accent.copy(alpha = haloAlpha),
+                                accent.copy(alpha = haloAlpha * 0.4f),
+                                Color.Transparent,
+                            ),
+                        center = headPos,
+                        radius = gradientRadius,
+                    )
+                val coreBrush =
+                    Brush.radialGradient(
+                        colors =
+                            listOf(
+                                tipColor,
+                                accent.copy(alpha = 0.92f),
+                                accent.copy(alpha = 0.35f),
+                                Color.Transparent,
+                            ),
+                        center = headPos,
+                        radius = gradientRadius,
+                    )
+                drawPath(path = segmentPath, brush = haloBrush, style = haloStroke)
+                drawPath(path = segmentPath, brush = coreBrush, style = coreStroke)
+            }
+        }
+
+@Composable
+private fun LivingPulseDot(
+    color: Color,
+    clockState: State<Long>,
+    animated: Boolean,
+) {
+    Box(
+        modifier =
+            Modifier
+                .size(13.dp)
+                .drawBehind {
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    if (animated) {
+                        val phase = (clockState.value.mod(1_500L)).toFloat() / 1_500f
+                        val ringRadius = 3.2.dp.toPx() + phase * 4.dp.toPx()
+                        val ringAlpha = ((1f - phase) * 0.65f).coerceIn(0f, 1f)
+                        drawCircle(
+                            color = color.copy(alpha = ringAlpha),
+                            radius = ringRadius,
+                            center = center,
+                        )
+                    }
+                    drawCircle(
+                        color = color,
+                        radius = 3.4.dp.toPx(),
+                        center = center,
+                    )
+                },
+    )
+}
+
+@Composable
+private fun MetadataDotSeparator() {
+    Text(
+        text = "·",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.75f),
+    )
 }

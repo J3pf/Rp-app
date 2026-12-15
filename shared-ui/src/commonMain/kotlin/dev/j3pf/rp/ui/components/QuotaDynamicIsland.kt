@@ -163,6 +163,100 @@ fun QuotaDynamicIsland(
     }
 }
 
+/** Compact horizontal quota strip embedded inside the Host Command Card (no duplicated machine chrome). */
+@Composable
+fun HostQuotasInlineStrip(
+    machines: List<MachineSummary>,
+    selectedMachineId: String?,
+    modifier: Modifier = Modifier,
+) {
+    val machinesWithQuotas =
+        remember(machines, selectedMachineId) {
+            machines.mapNotNull { m ->
+                val quotas =
+                    m.quotas
+                        .orEmpty()
+                        .filterNot { it.notConfigured }
+                        .takeIf { it.isNotEmpty() }
+                        ?: return@mapNotNull null
+                if (selectedMachineId != null && m.machineId != selectedMachineId) return@mapNotNull null
+                m to quotas
+            }
+        }
+    if (machinesWithQuotas.isEmpty()) return
+
+    var selectedQuota by remember { mutableStateOf<SelectedQuota?>(null) }
+    val scrollState = rememberScrollState()
+    val stripSurface = MaterialTheme.colorScheme.rpSurfaces.elevatedDeck
+
+    Row(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .horizontalEdgeFade(scrollState = scrollState, edgeColor = stripSurface, length = 14.dp)
+                .horizontalScroll(scrollState),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        machinesWithQuotas.forEach { (machine, quotas) ->
+            if (machinesWithQuotas.size > 1) {
+                Text(
+                    text = machine.name,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    modifier = Modifier.padding(end = 2.dp),
+                )
+            }
+            quotas.forEach { quota ->
+                QuotaProviderPill(
+                    quota = quota,
+                    onClick = { selectedQuota = SelectedQuota(machine, quota) },
+                )
+            }
+        }
+    }
+
+    selectedQuota?.let { selection ->
+        QuotaDetailSheet(
+            machine = selection.machine,
+            quota = selection.quota,
+            onDismiss = { selectedQuota = null },
+        )
+    }
+}
+
+/** Compact live quota status micro-dots shown beside the Host chevron when quotas are collapsed. */
+@Composable
+fun HostQuotaMicroDots(
+    machines: List<MachineSummary>,
+    selectedMachineId: String?,
+    modifier: Modifier = Modifier,
+) {
+    val quotas =
+        remember(machines, selectedMachineId) {
+            machines
+                .filter { selectedMachineId == null || it.machineId == selectedMachineId }
+                .flatMap { it.quotas.orEmpty() }
+                .filterNot { it.notConfigured }
+                .take(4)
+        }
+    if (quotas.isEmpty()) return
+
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        quotas.forEach { quota ->
+            val primaryWindow = quota.primaryWindow()
+            val dotColor = quota.statusColor(primaryWindow?.usedPercent)
+            ColorDot(color = dotColor, size = 6)
+        }
+    }
+}
+
 @Composable
 private fun QuotaMachinePill(
     machine: MachineSummary,

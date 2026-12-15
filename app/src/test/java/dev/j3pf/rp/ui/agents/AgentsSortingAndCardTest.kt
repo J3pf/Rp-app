@@ -217,7 +217,7 @@ class AgentsSortingAndCardTest {
     }
 
     @Test
-    fun `extended floating action button expands at top and collapses to clickable icon when scrolled`() {
+    fun `top bar new agent action remains visible and clickable while scrolling without overlapping cards`() {
         var clicked = false
         val testMachine =
             dev.j3pf.rp.protocol.MachineSummary(
@@ -261,21 +261,10 @@ class AgentsSortingAndCardTest {
             }
         }
 
-        // 1) Al inicio (firstVisibleItemIndex == 0), el FAB muestra el texto "Nuevo agente"
-        rule.onNodeWithText("Nuevo agente", useUnmergedTree = true).assertIsDisplayed()
+        // 1) Compact top-bar "+" action is visible at scroll top without an overlapping extended FAB label
         rule.onNodeWithContentDescription("Nuevo agente").assertIsDisplayed()
-        rule.onNodeWithContentDescription("Nuevo agente").assertIsDisplayed()
-
-        // 2) Tras desplazar la lista (firstVisibleItemIndex > 0), el texto desaparece
-        rule.runOnIdle {
-            kotlinx.coroutines.runBlocking {
-                listStateHolder?.scrollToItem(3)
-            }
-        }
-        rule.waitForIdle()
-
         org.junit.Assert.assertTrue(
-            "Cuando se hace scroll, el texto del FAB extendido no debe estar visible",
+            "Top-bar action should not render an overlapping extended FAB label",
             rule
                 .onAllNodes(
                     androidx.compose.ui.test
@@ -285,10 +274,17 @@ class AgentsSortingAndCardTest {
                 .isEmpty(),
         )
 
-        // 3) El FAB (contentDescription) sigue siendo clickeable tras el colapso
+        // 2) Stays visible and clickable after scrolling the session list
+        rule.runOnIdle {
+            kotlinx.coroutines.runBlocking {
+                listStateHolder?.scrollToItem(3)
+            }
+        }
+        rule.waitForIdle()
+
         rule.onNodeWithContentDescription("Nuevo agente").assertIsDisplayed().performClick()
         rule.waitForIdle()
-        org.junit.Assert.assertTrue("El FAB debe seguir respondiendo a clicks tras colapsar", clicked)
+        org.junit.Assert.assertTrue("Top-bar new agent action must handle clicks after scrolling", clicked)
     }
 
     @Test
@@ -376,7 +372,7 @@ class AgentsSortingAndCardTest {
             }
         }
 
-        rule.onNodeWithText("📁 api · ⎇ feat/auth").assertIsDisplayed()
+        rule.onNodeWithText("api · ⎇ feat/auth").assertIsDisplayed()
         rule.onNodeWithText("claude-3-5-sonnet").assertIsDisplayed()
     }
 }

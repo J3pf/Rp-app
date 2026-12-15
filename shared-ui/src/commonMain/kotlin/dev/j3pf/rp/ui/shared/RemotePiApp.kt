@@ -98,7 +98,6 @@ import dev.j3pf.rp.ui.chat.supportsGentleControl
 import dev.j3pf.rp.ui.components.ConnectionBanner
 import dev.j3pf.rp.ui.components.LocalFileLinkHandler
 import dev.j3pf.rp.ui.components.ParsedFileLink
-import dev.j3pf.rp.ui.components.QuotaDynamicIsland
 import dev.j3pf.rp.ui.components.SyncingBanner
 import dev.j3pf.rp.ui.diff.DiffSheet
 import dev.j3pf.rp.ui.mesh.MeshScreenContent
@@ -519,16 +518,11 @@ fun RemotePiApp(controller: SharedAppController? = null) {
                                         contentWindowInsets = WindowInsets(0, 0, 0, 0),
                                         snackbarHost = { SnackbarHost(snackbarHostState) },
                                         bottomBar = {
-                                            Column(modifier = Modifier.fillMaxWidth()) {
-                                                if (selectedTab == AppTab.AGENTS) {
-                                                    AgentsQuotaIslandBar(appController = appController)
-                                                }
-                                                AppBottomBar(
-                                                    selectedTab = selectedTab,
-                                                    pending = pendingCount,
-                                                    onSelectTab = appController::selectTab,
-                                                )
-                                            }
+                                            AppBottomBar(
+                                                selectedTab = selectedTab,
+                                                pending = pendingCount,
+                                                onSelectTab = appController::selectTab,
+                                            )
                                         },
                                     ) { innerPadding ->
                                         Box(
@@ -627,7 +621,6 @@ private fun SharedExpandedTabShell(
                                 snackbarHostState = snackbarHostState,
                             )
                         }
-                        AgentsQuotaIslandBar(appController = appController)
                     }
                     VerticalDivider(color = MaterialTheme.colorScheme.rpSurfaces.hairline)
                     Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
@@ -747,15 +740,6 @@ private fun SharedTabBody(
             )
         }
     }
-}
-
-@Composable
-private fun AgentsQuotaIslandBar(appController: SharedAppController) {
-    val agentsState by appController.agentsUiState.collectAsState(initial = AgentsUiState())
-    QuotaDynamicIsland(
-        machines = agentsState.machines,
-        selectedMachineId = if (agentsState.selected == "all") null else agentsState.selected,
-    )
 }
 
 @Composable

@@ -178,24 +178,24 @@ val TerminalBlueLightColors =
 
 val TerminalBlueDarkColors =
     darkColorScheme(
-        primary = Color(0xFF58A6FF),
-        onPrimary = Color(0xFF05254C),
-        primaryContainer = Color(0xFF123866),
-        onPrimaryContainer = Color(0xFFD1E6FF),
-        secondary = Color(0xFF39C5CF),
-        onSecondary = Color(0xFF032B30),
-        secondaryContainer = Color(0xFF0E474E),
-        onSecondaryContainer = Color(0xFFBDF4F9),
+        primary = Color(0xFF60A5FA),
+        onPrimary = Color(0xFF061933),
+        primaryContainer = Color(0xFF162844),
+        onPrimaryContainer = Color(0xFFDCEBFF),
+        secondary = Color(0xFF38BDF8),
+        onSecondary = Color(0xFF032333),
+        secondaryContainer = Color(0xFF0E3A4D),
+        onSecondaryContainer = Color(0xFFC8F0FF),
         tertiary = Color(0xFFE5A965),
-        background = Color(0xFF121215),
-        surface = Color(0xFF17171B),
-        surfaceVariant = Color(0xFF222228),
-        surfaceContainerHigh = Color(0xFF1C1C22),
-        onBackground = Color(0xFFECECF1),
-        onSurface = Color(0xFFECECF1),
-        onSurfaceVariant = Color(0xFFA1A1AA),
-        outline = Color(0xFF71717A),
-        outlineVariant = Color(0xFF2E2E36),
+        background = Color(0xFF0A0C10),
+        surface = Color(0xFF10131A),
+        surfaceVariant = Color(0xFF1A202E),
+        surfaceContainerHigh = Color(0xFF141824),
+        onBackground = Color(0xFFF1F5F9),
+        onSurface = Color(0xFFF1F5F9),
+        onSurfaceVariant = Color(0xFF94A3B8),
+        outline = Color(0xFF475569),
+        outlineVariant = Color(0xFF222938),
     )
 
 // ───────────────────────────── Paleta Omarchy / Gentle Shell ─────────────────────────────
@@ -364,10 +364,15 @@ fun RpTheme(
             else -> paletteFor(themeChoice, darkTheme)
         }
     val surfaces = remember(scheme) { computeRpSurfaceTokens(scheme) }
-    CompositionLocalProvider(LocalRpSurfaces provides surfaces) {
+    val (sansFamily, monoFamily) = rememberRpFontFamilies()
+    val typography = remember(sansFamily) { buildRpTypography(sansFamily) }
+    CompositionLocalProvider(
+        LocalRpSurfaces provides surfaces,
+        LocalRpMonoFontFamily provides monoFamily,
+    ) {
         MaterialTheme(
             colorScheme = scheme,
-            typography = RpTypography,
+            typography = typography,
             shapes = RpMaterialShapes,
             content = content,
         )

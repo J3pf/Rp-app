@@ -24,6 +24,7 @@ kotlin {
         compileSdk = 37
         minSdk = 29
 
+        androidResources.enable = true
         withHostTest {}
     }
 
@@ -53,6 +54,7 @@ kotlin {
             implementation(compose.foundation)
             implementation(compose.material3)
             implementation(compose.ui)
+            implementation(compose.components.resources)
             implementation(compose.materialIconsExtended)
             // Adopted after the S13 compile spike (spike/adaptive @ d7c546d): resolves for
             // iosSimulatorArm64, no forced Compose stack changes (see docs/parity G-6, ODD L17).
@@ -71,4 +73,8 @@ kotlin {
             implementation(kotlin("test"))
         }
     }
+}
+
+compose.resources {
+    packageOfResClass = "dev.j3pf.rp.ui.shared.resources"
 }

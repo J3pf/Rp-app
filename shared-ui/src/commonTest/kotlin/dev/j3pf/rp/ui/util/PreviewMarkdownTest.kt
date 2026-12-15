@@ -25,6 +25,17 @@ class PreviewMarkdownTest {
     }
 
     @Test
+    fun formatsTruncatedBoldAndInlineCodeWithTrailingEllipsis() {
+        val boldTruncated = formatInlinePreviewMarkdown("menos wow: **en c...")
+        assertEquals("menos wow: en c...", boldTruncated.text)
+        assertTrue(boldTruncated.spanStyles.any { it.item.fontWeight == FontWeight.Bold })
+
+        val codeTruncated = formatInlinePreviewMarkdown("si usás el VPS (`relay.i...")
+        assertEquals("si usás el VPS (relay.i...", codeTruncated.text)
+        assertTrue(codeTruncated.spanStyles.any { it.item.fontFamily == FontFamily.Monospace })
+    }
+
+    @Test
     fun highlightsAllCaseInsensitiveOccurrencesWhilePreservingMarkdownSpans() {
         val md = formatInlinePreviewMarkdown("Revisé **CliniFlow** y el flujo de cliniflow")
         val highlighted = highlightSearchQuery(md, "CLINIFLOW", isActiveItem = true)

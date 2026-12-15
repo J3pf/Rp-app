@@ -720,7 +720,7 @@ class SharedAppControllerHardeningTest {
         val normalCard = resolveAgentCardDisplayMetadata(normal)
         assertEquals("secret-repo", normalCard.folder)
         assertEquals("Payroll Secret Refactor", normalCard.displayTopic)
-        assertEquals("📁 secret-repo · ⎇ feat/payroll-keys", normalCard.projectContext)
+        assertEquals("secret-repo · ⎇ feat/payroll-keys", normalCard.projectContext)
         assertEquals("Rotate prod tokens", normalCard.activeTask)
 
         val redactedInfo = infoDialogRows(sensitive).toMap()
