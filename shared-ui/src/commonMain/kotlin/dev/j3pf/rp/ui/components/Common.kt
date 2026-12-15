@@ -68,14 +68,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.j3pf.rp.data.net.ConnState
 import dev.j3pf.rp.data.repo.AppSettings
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.MachineSummary
 import dev.j3pf.rp.ui.settings.EXPIRED_QUICK_TUNNEL_HINT
 import dev.j3pf.rp.ui.theme.LocalReducedMotion
+import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
 import dev.j3pf.rp.ui.theme.RpColors
+import dev.j3pf.rp.ui.theme.RpShapes
+import dev.j3pf.rp.ui.theme.rpSemantic
 import dev.j3pf.rp.ui.theme.rpSkeleton
+import dev.j3pf.rp.ui.theme.rpSurfaces
 import dev.j3pf.rp.ui.util.contextLabel
 import dev.j3pf.rp.ui.util.parseColor
 
@@ -217,6 +222,9 @@ fun MachineHeroDropdown(
         }
 
     val primaryColor = MaterialTheme.colorScheme.primary
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val semantic = MaterialTheme.colorScheme.rpSemantic
+    val monoFont = LocalRpMonoFontFamily.current
     val heroState =
         remember(machines, agents, selected, primaryColor) {
             resolveMachineHeroState(machines, agents, selected, primaryColor)
@@ -227,41 +235,47 @@ fun MachineHeroDropdown(
         SurfaceCard(
             onClick = { expanded = true },
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.50f),
-            tonalElevation = 3.dp,
-            border = BorderStroke(1.2.dp, selectedColor.copy(alpha = 0.55f)),
+            shape = RpShapes.card,
+            color = surfaces.activeCard,
+            tonalElevation = 0.dp,
+            border =
+                BorderStroke(
+                    width = 1.dp,
+                    brush = Brush.verticalGradient(listOf(surfaces.topHighlight, surfaces.hairline)),
+                ),
         ) {
             Row(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = selectedColor.copy(alpha = 0.20f),
-                    border = BorderStroke(1.dp, selectedColor.copy(alpha = 0.45f)),
-                    modifier = Modifier.size(38.dp),
+                    shape = RpShapes.small,
+                    color = selectedColor.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, selectedColor.copy(alpha = 0.28f)),
+                    modifier = Modifier.size(34.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Filled.Computer,
                             contentDescription = null,
                             tint = selectedColor,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }
 
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = overlineLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = selectedColor,
+                        fontFamily = monoFont,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.5.sp,
+                        color = selectedColor.copy(alpha = 0.9f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -269,21 +283,23 @@ fun MachineHeroDropdown(
                         Text(
                             text = selectedTitle,
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         if (activeMachine?.hostOnline == true) {
                             Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.75f),
+                                shape = RpShapes.pill,
+                                color = semantic.success.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, semantic.success.copy(alpha = 0.30f)),
                             ) {
                                 Text(
                                     text = "rp-host ✓",
                                     style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = monoFont,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                    color = semantic.success,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                                 )
                             }
                         }
@@ -298,9 +314,9 @@ fun MachineHeroDropdown(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                    shape = RpShapes.small,
+                    color = surfaces.idleCard,
+                    border = BorderStroke(1.dp, surfaces.hairline),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
@@ -311,6 +327,7 @@ fun MachineHeroDropdown(
                             Text(
                                 text = "PC",
                                 style = MaterialTheme.typography.labelSmall,
+                                fontFamily = monoFont,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -347,9 +364,13 @@ fun MachineSelectionMenu(
     selected: String,
     onSelect: (String) -> Unit,
 ) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
+        shape = RpShapes.card,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, surfaces.hairline),
         modifier = Modifier.fillMaxWidth(0.92f),
     ) {
         val totalAgents = agents.size
@@ -667,6 +688,8 @@ fun EmptyState(
     onAction: (() -> Unit)? = null,
     icon: @Composable (() -> Unit)? = null,
 ) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val primaryGlow = MaterialTheme.colorScheme.primary
     Column(
         modifier =
             modifier
@@ -676,23 +699,44 @@ fun EmptyState(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         SurfaceCard(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-            shape = RoundedCornerShape(24.dp),
-            tonalElevation = 1.dp,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            shape = RpShapes.large,
+            color = surfaces.idleCard,
+            tonalElevation = 0.dp,
+            border =
+                BorderStroke(
+                    width = 1.dp,
+                    brush = Brush.verticalGradient(listOf(surfaces.topHighlight, surfaces.hairline)),
+                ),
         ) {
             Column(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .padding(32.dp),
+                        .drawBehind {
+                            if (size.minDimension <= 0f) return@drawBehind
+                            drawRect(
+                                brush =
+                                    Brush.radialGradient(
+                                        colors =
+                                            listOf(
+                                                primaryGlow.copy(alpha = 0.12f),
+                                                Color.Transparent,
+                                            ),
+                                        center = Offset(size.width * 0.5f, 0f),
+                                        radius = (size.width * 0.72f).coerceAtLeast(1f),
+                                    ),
+                            )
+                        }.padding(horizontal = 28.dp, vertical = 32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (icon != null) {
                     Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
-                        modifier = Modifier.size(64.dp),
+                        shape = RpShapes.medium,
+                        color = primaryGlow.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, primaryGlow.copy(alpha = 0.28f)),
+                        modifier = Modifier.size(56.dp),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             icon()
