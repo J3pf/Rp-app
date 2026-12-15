@@ -89,8 +89,8 @@ import dev.j3pf.rp.protocol.parseHerdrTabMeta
 import dev.j3pf.rp.ui.agents.cleanHerdrTabId
 import dev.j3pf.rp.ui.components.TagChip
 import dev.j3pf.rp.ui.theme.LocalReducedMotion
-import dev.j3pf.rp.ui.theme.RpColors
 import dev.j3pf.rp.ui.theme.RpShapes
+import dev.j3pf.rp.ui.theme.rpSemantic
 import dev.j3pf.rp.ui.util.LocalSearchHighlight
 import dev.j3pf.rp.ui.util.SearchHighlightState
 import dev.j3pf.rp.ui.util.humanSize
@@ -314,10 +314,11 @@ fun TodoBanner(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
+                            val semantic = MaterialTheme.colorScheme.rpSemantic
                             when (task.status) {
-                                "done" -> Text("✓", color = RpColors.success, fontWeight = FontWeight.Bold)
+                                "done" -> Text("✓", color = semantic.success, fontWeight = FontWeight.Bold)
                                 "in_progress" -> Text("▶", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                                "blocked" -> Text("⏸", color = RpColors.warning)
+                                "blocked" -> Text("⏸", color = semantic.warning)
                                 "dropped" -> Text("✕", color = MaterialTheme.colorScheme.outline)
                                 else -> Text("○", color = MaterialTheme.colorScheme.outline)
                             }

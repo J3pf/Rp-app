@@ -1,11 +1,13 @@
 package dev.j3pf.rp.ui.agents
 
+import dev.j3pf.rp.protocol.AgentStatus
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.ui.util.agentTitle
 import dev.j3pf.rp.ui.util.lastSegment
 import dev.j3pf.rp.ui.util.relativeTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class AgentCardTest {
@@ -89,5 +91,24 @@ class AgentCardTest {
             val v = cardBreathPhase(t, 3_600L)
             assertTrue(v in 0f..1f, "Expected breath phase in [0, 1], got $v at t=$t")
         }
+    }
+
+    @Test
+    fun testIsRecentlyDoneAgentRetiresStaleDoneOrbits() {
+        val now = 1_700_000_000_000L
+        val base =
+            AgentSummary(
+                agentId = "a1",
+                machineId = "m1",
+                status = AgentStatus.DONE,
+                online = true,
+                lastSeenAt = now - 60_000L,
+            )
+        assertTrue(isRecentlyDoneAgent(base, now))
+        assertTrue(isRecentlyDoneAgent(base.copy(lastSeenAt = now - RECENT_DONE_ORBIT_WINDOW_MS), now))
+        assertFalse(isRecentlyDoneAgent(base.copy(lastSeenAt = now - RECENT_DONE_ORBIT_WINDOW_MS - 1L), now))
+        assertFalse(isRecentlyDoneAgent(base.copy(online = false), now))
+        assertFalse(isRecentlyDoneAgent(base.copy(status = AgentStatus.IDLE), now))
+        assertTrue(isRecentlyDoneAgent(base.copy(lastSeenAt = null), now))
     }
 }

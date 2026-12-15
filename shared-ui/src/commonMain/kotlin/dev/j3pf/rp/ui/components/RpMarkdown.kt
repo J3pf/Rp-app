@@ -326,7 +326,7 @@ fun HighlightedCode(
             ) {
                 Text(
                     text = language?.takeIf { it.isNotBlank() } ?: "código",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = LocalRpMonoFontFamily.current),
                     color = MaterialTheme.colorScheme.outline,
                 )
                 Row(

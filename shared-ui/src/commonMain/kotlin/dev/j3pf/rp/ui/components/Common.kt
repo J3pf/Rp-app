@@ -76,7 +76,6 @@ import dev.j3pf.rp.protocol.MachineSummary
 import dev.j3pf.rp.ui.settings.EXPIRED_QUICK_TUNNEL_HINT
 import dev.j3pf.rp.ui.theme.LocalReducedMotion
 import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
-import dev.j3pf.rp.ui.theme.RpColors
 import dev.j3pf.rp.ui.theme.RpShapes
 import dev.j3pf.rp.ui.theme.rpSemantic
 import dev.j3pf.rp.ui.theme.rpSkeleton
@@ -499,7 +498,12 @@ fun MachineSelectionMenu(
                                         Text(
                                             if (m.online) "●" else "○",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = if (m.online) RpColors.success else MaterialTheme.colorScheme.outline,
+                                            color =
+                                                if (m.online) {
+                                                    MaterialTheme.colorScheme.rpSemantic.success
+                                                } else {
+                                                    MaterialTheme.colorScheme.outline
+                                                },
                                         )
                                     }
                                     val hostBadge = if (m.hostOnline) " · rp-host ✓" else ""
@@ -862,13 +866,14 @@ fun ConnectionBanner(
                     MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f)
                 }
 
+            val semantic = MaterialTheme.colorScheme.rpSemantic
             val contentColor =
                 if (fatal || showExpired) {
                     MaterialTheme.colorScheme.onErrorContainer
                 } else if (connecting) {
                     MaterialTheme.colorScheme.primary
                 } else {
-                    RpColors.warning
+                    semantic.warning
                 }
 
             val borderColor =
@@ -877,7 +882,7 @@ fun ConnectionBanner(
                 } else if (connecting) {
                     MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
                 } else {
-                    RpColors.warning.copy(alpha = 0.45f)
+                    semantic.warning.copy(alpha = 0.45f)
                 }
 
             Surface(
@@ -945,7 +950,7 @@ fun ConnectionBanner(
                                     .size(8.dp)
                                     .graphicsLayer { alpha = pulseAlpha }
                                     .clip(CircleShape)
-                                    .background(RpColors.warning),
+                                    .background(semantic.warning),
                         )
                     }
 

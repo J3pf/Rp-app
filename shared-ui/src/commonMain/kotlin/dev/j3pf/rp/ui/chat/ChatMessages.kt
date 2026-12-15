@@ -83,8 +83,8 @@ import dev.j3pf.rp.ui.components.horizontalEdgeFade
 import dev.j3pf.rp.ui.promptsheet.PromptContent
 import dev.j3pf.rp.ui.theme.LocalReducedMotion
 import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
-import dev.j3pf.rp.ui.theme.RpColors
 import dev.j3pf.rp.ui.theme.RpShapes
+import dev.j3pf.rp.ui.theme.rpSemantic
 import dev.j3pf.rp.ui.util.LocalSearchHighlight
 import dev.j3pf.rp.ui.util.highlightSearchQuery
 
@@ -909,7 +909,13 @@ fun ToolCard(
                             CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.8.dp)
                         }
                     ToolStatus.OK -> Text("✓", color = MaterialTheme.colorScheme.primary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    ToolStatus.ERROR -> Text("✕", color = RpColors.danger, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    ToolStatus.ERROR ->
+                        Text(
+                            "✕",
+                            color = MaterialTheme.colorScheme.rpSemantic.danger,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
                 }
             }
             AnimatedVisibility(open) {
@@ -1211,29 +1217,32 @@ fun SubagentCard(
                         }
 
                         "done", "ok", "completed" -> {
-                            Text("✓", color = RpColors.success, fontWeight = FontWeight.Bold)
+                            val successColor = MaterialTheme.colorScheme.rpSemantic.success
+                            Text("✓", color = successColor, fontWeight = FontWeight.Bold)
                             Text(
                                 "completado",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = RpColors.success,
+                                color = successColor,
                             )
                         }
 
                         "error", "failed" -> {
-                            Text("✕", color = RpColors.danger, fontWeight = FontWeight.Bold)
+                            val dangerColor = MaterialTheme.colorScheme.rpSemantic.danger
+                            Text("✕", color = dangerColor, fontWeight = FontWeight.Bold)
                             Text(
                                 "error",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = RpColors.danger,
+                                color = dangerColor,
                             )
                         }
 
                         "timed_out", "timeout" -> {
-                            Text("✕", color = RpColors.danger, fontWeight = FontWeight.Bold)
+                            val dangerColor = MaterialTheme.colorScheme.rpSemantic.danger
+                            Text("✕", color = dangerColor, fontWeight = FontWeight.Bold)
                             Text(
                                 "tiempo agotado",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = RpColors.danger,
+                                color = dangerColor,
                             )
                         }
 

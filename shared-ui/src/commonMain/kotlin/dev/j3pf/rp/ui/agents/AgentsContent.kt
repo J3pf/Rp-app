@@ -104,6 +104,7 @@ import dev.j3pf.rp.ui.theme.rpSemantic
 import dev.j3pf.rp.ui.theme.rpSurfaces
 import dev.j3pf.rp.ui.util.LocalSearchHighlight
 import dev.j3pf.rp.ui.util.SearchHighlightState
+import dev.j3pf.rp.ui.util.currentTimeMillis
 import dev.j3pf.rp.ui.util.parseColor
 import kotlinx.coroutines.delay
 
@@ -832,12 +833,25 @@ fun AgentsContent(
                                     }
                                 }
                             }
+                        var doneFreshnessNowMs by remember { mutableLongStateOf(currentTimeMillis()) }
+                        LaunchedEffect(filteredGroups, isForeground) {
+                            if (isForeground) {
+                                doneFreshnessNowMs = currentTimeMillis()
+                            }
+                        }
                         val hasDoneCardAnim =
-                            remember(filteredGroups) {
+                            remember(filteredGroups, doneFreshnessNowMs) {
                                 filteredGroups.any { g ->
-                                    g.agents.any { a -> a.online && a.status == AgentStatus.DONE }
+                                    g.agents.any { a -> isRecentlyDoneAgent(a, doneFreshnessNowMs) }
                                 }
                             }
+                        LaunchedEffect(hasDoneCardAnim, isForeground) {
+                            if (!hasDoneCardAnim || !isForeground) return@LaunchedEffect
+                            while (true) {
+                                delay(DONE_FRESHNESS_REFRESH_MS)
+                                doneFreshnessNowMs = currentTimeMillis()
+                            }
+                        }
                         val cardFrameMs =
                             resolveCardAnimationFrameMs(
                                 hasActive = hasActiveCardAnim,
@@ -856,6 +870,7 @@ fun AgentsContent(
                         val searchHighlightState = remember(searchQuery) { SearchHighlightState(query = searchQuery.trim()) }
                         CompositionLocalProvider(
                             LocalCardAnimationClockMs provides cardClockMs,
+                            LocalDoneFreshnessNowMs provides doneFreshnessNowMs,
                             LocalSearchHighlight provides searchHighlightState,
                         ) {
                             AnimatedContent(

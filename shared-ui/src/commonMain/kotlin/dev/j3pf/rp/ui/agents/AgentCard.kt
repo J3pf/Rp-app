@@ -79,6 +79,7 @@ import dev.j3pf.rp.ui.theme.rpSemantic
 import dev.j3pf.rp.ui.theme.rpSurfaces
 import dev.j3pf.rp.ui.util.LocalSearchHighlight
 import dev.j3pf.rp.ui.util.agentTitle
+import dev.j3pf.rp.ui.util.currentTimeMillis
 import dev.j3pf.rp.ui.util.formatInlinePreviewMarkdown
 import dev.j3pf.rp.ui.util.highlightSearchQuery
 import dev.j3pf.rp.ui.util.lastSegment
@@ -96,6 +97,8 @@ internal const val WORKING_ORBIT_PERIOD_MS = 4_200L
 internal const val WORKING_PULSE_PERIOD_MS = 3_400L
 internal const val WAITING_PULSE_PERIOD_MS = 2_400L
 internal const val DONE_BREATH_PERIOD_MS = 5_200L
+internal const val RECENT_DONE_ORBIT_WINDOW_MS = 10 * 60 * 1000L
+internal const val DONE_FRESHNESS_REFRESH_MS = 60_000L
 
 private val StaticZeroCardClock: State<Long> =
     object : State<Long> {
@@ -104,6 +107,19 @@ private val StaticZeroCardClock: State<Long> =
 
 /** Shared throttled animation clock (ms) for agent cards, read only in draw scope to avoid recomposition. */
 internal val LocalCardAnimationClockMs = staticCompositionLocalOf<State<Long>> { StaticZeroCardClock }
+
+/** Shared wall-clock timestamp (ms) refreshed lazily to retire stale `DONE` card orbits and save battery. */
+internal val LocalDoneFreshnessNowMs = staticCompositionLocalOf { 0L }
+
+/** Returns true when an online `DONE` agent finished recently enough to animate its subtle emerald orbit. */
+internal fun isRecentlyDoneAgent(
+    a: AgentSummary,
+    nowMs: Long,
+): Boolean {
+    if (!a.online || a.status != AgentStatus.DONE) return false
+    val seenAt = a.lastSeenAt ?: return true
+    return (nowMs - seenAt).coerceAtLeast(0L) <= RECENT_DONE_ORBIT_WINDOW_MS
+}
 
 internal fun resolveCardAnimationFrameMs(
     hasActive: Boolean,
@@ -334,9 +350,16 @@ fun AgentCard(
 
     val reducedMotion = LocalReducedMotion.current
     val cardClockState = LocalCardAnimationClockMs.current
+    val doneFreshnessNowMs = LocalDoneFreshnessNowMs.current
     val monoFont = LocalRpMonoFontFamily.current
     val haptics = LocalHapticFeedback.current
-    val isActiveState = isWorking || isWaiting || isDone
+    val isRecentlyDone =
+        isDone &&
+            isRecentlyDoneAgent(
+                a = a,
+                nowMs = if (doneFreshnessNowMs > 0L) doneFreshnessNowMs else currentTimeMillis(),
+            )
+    val isActiveState = isWorking || isWaiting || isRecentlyDone
     val needsAnim = isActiveState && !reducedMotion
 
     val hairlineColor = surfaces.hairline

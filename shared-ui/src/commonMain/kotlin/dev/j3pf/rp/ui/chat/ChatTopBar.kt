@@ -68,7 +68,6 @@ import dev.j3pf.rp.protocol.formatCompactTokens
 import dev.j3pf.rp.protocol.parseHerdrTabMeta
 import dev.j3pf.rp.ui.components.StatusChip
 import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
-import dev.j3pf.rp.ui.theme.RpColors
 import dev.j3pf.rp.ui.theme.rpSemantic
 import dev.j3pf.rp.ui.theme.rpSurfaces
 import dev.j3pf.rp.ui.util.agentTitle
@@ -318,11 +317,12 @@ fun ChatTopBar(
                                         ?.takeIf { it.isNotBlank() && it != "unknown" }
                                 val isElevated = modeRaw == "yolo" || modeRaw == "super-yolo"
                                 val badgeLabel = modeRaw?.uppercase() ?: "GENTLE"
+                                val warningAccent = MaterialTheme.colorScheme.rpSemantic.warning
                                 Surface(
                                     shape = RoundedCornerShape(4.dp),
                                     color =
                                         if (isElevated) {
-                                            RpColors.warning.copy(alpha = 0.22f)
+                                            warningAccent.copy(alpha = 0.22f)
                                         } else {
                                             MaterialTheme.colorScheme.secondaryContainer
                                         },
@@ -336,7 +336,7 @@ fun ChatTopBar(
                                         fontWeight = FontWeight.SemiBold,
                                         color =
                                             if (isElevated) {
-                                                RpColors.warning
+                                                warningAccent
                                             } else {
                                                 MaterialTheme.colorScheme.onSecondaryContainer
                                             },
