@@ -82,14 +82,12 @@ fun buildRpTypography(sansFamily: FontFamily = FontFamily.SansSerif): Typography
                 fontFamily = sansFamily,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = (-0.5).sp,
-                lineHeight = 32.sp,
             ),
         headlineSmall =
             BaseTypography.headlineSmall.copy(
                 fontFamily = sansFamily,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = (-0.4).sp,
-                lineHeight = 28.sp,
             ),
         titleLarge = BaseTypography.titleLarge.copy(fontFamily = sansFamily, fontWeight = FontWeight.Bold),
         titleMedium =
@@ -97,7 +95,6 @@ fun buildRpTypography(sansFamily: FontFamily = FontFamily.SansSerif): Typography
                 fontFamily = sansFamily,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = (-0.2).sp,
-                lineHeight = 22.sp,
             ),
         titleSmall =
             BaseTypography.titleSmall.copy(
@@ -109,13 +106,11 @@ fun buildRpTypography(sansFamily: FontFamily = FontFamily.SansSerif): Typography
         bodyMedium =
             BaseTypography.bodyMedium.copy(
                 fontFamily = sansFamily,
-                lineHeight = 20.sp,
                 letterSpacing = 0.sp,
             ),
         bodySmall =
             BaseTypography.bodySmall.copy(
                 fontFamily = sansFamily,
-                lineHeight = 18.sp,
                 letterSpacing = 0.05.sp,
             ),
         labelLarge =

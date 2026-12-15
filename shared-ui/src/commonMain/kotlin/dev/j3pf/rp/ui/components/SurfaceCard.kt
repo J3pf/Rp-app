@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -20,16 +21,27 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.j3pf.rp.ui.theme.LocalReducedMotion
 import dev.j3pf.rp.ui.theme.RpMotion
+import dev.j3pf.rp.ui.theme.rpSurfaces
 
 @Composable
 fun SurfaceCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     shape: Shape = RoundedCornerShape(20.dp),
-    color: Color = MaterialTheme.colorScheme.surface,
+    color: Color = MaterialTheme.colorScheme.rpSurfaces.elevatedDeck,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
-    tonalElevation: Dp = 1.dp,
-    border: BorderStroke? = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+    tonalElevation: Dp = 0.dp,
+    border: BorderStroke? =
+        BorderStroke(
+            width = 1.dp,
+            brush =
+                Brush.verticalGradient(
+                    listOf(
+                        MaterialTheme.colorScheme.rpSurfaces.topHighlight,
+                        MaterialTheme.colorScheme.rpSurfaces.hairline,
+                    ),
+                ),
+        ),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (onClick != null) {

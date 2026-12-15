@@ -58,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -90,11 +91,26 @@ fun AppHeader(
     modifier: Modifier = Modifier,
     trailing: @Composable (() -> Unit)? = null,
 ) {
+    val primaryGlow = MaterialTheme.colorScheme.primary
     Row(
         modifier =
             modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 6.dp),
+                .drawBehind {
+                    if (size.minDimension <= 0f) return@drawBehind
+                    drawRect(
+                        brush =
+                            Brush.radialGradient(
+                                colors =
+                                    listOf(
+                                        primaryGlow.copy(alpha = 0.16f),
+                                        Color.Transparent,
+                                    ),
+                                center = Offset(size.width * 0.22f, 0f),
+                                radius = (size.width * 0.85f).coerceAtLeast(1f),
+                            ),
+                    )
+                }.padding(horizontal = 20.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {

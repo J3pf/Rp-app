@@ -53,6 +53,7 @@ import dev.j3pf.rp.ui.mesh.layout.SubagentPlacement
 import dev.j3pf.rp.ui.theme.LocalReducedMotion
 import dev.j3pf.rp.ui.theme.RpShapes
 import dev.j3pf.rp.ui.theme.RpSpacing
+import dev.j3pf.rp.ui.theme.rpSurfaces
 
 /**
  * Modern agent card replacing bare circles in the mesh graph (Spec S2).
@@ -74,11 +75,12 @@ fun MeshAgentCard(
     val isWorking = node.status == "working"
     val isOffline = !node.online || node.status == "offline"
 
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
     val cardColor =
-        if (isOffline) {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.70f)
+        when {
+            isOffline -> surfaces.idleCard
+            isWorking -> surfaces.activeCard
+            else -> surfaces.elevatedDeck
         }
 
     Surface(
@@ -97,7 +99,16 @@ fun MeshAgentCard(
                 ),
         shape = RpShapes.medium,
         color = cardColor,
-        tonalElevation = if (isWorking) 4.dp else 1.dp,
+        tonalElevation = if (isWorking) 1.dp else 0.dp,
+        border =
+            if (!isWorking || reducedMotion) {
+                BorderStroke(
+                    width = 1.dp,
+                    brush = Brush.verticalGradient(listOf(surfaces.topHighlight, surfaces.hairline)),
+                )
+            } else {
+                null
+            },
     ) {
         Column(
             modifier =

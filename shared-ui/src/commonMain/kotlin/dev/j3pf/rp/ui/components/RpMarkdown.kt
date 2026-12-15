@@ -44,11 +44,13 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mikepenz.markdown.compose.components.markdownComponents
@@ -62,6 +64,7 @@ import com.mikepenz.markdown.model.MarkdownPadding
 import com.mikepenz.markdown.model.MarkdownTypography
 import com.mikepenz.markdown.model.markdownPadding
 import com.mikepenz.markdown.model.rememberMarkdownState
+import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
 import dev.j3pf.rp.ui.util.LocalSearchHighlight
 import dev.j3pf.rp.ui.util.currentTimeMillis
 import dev.j3pf.rp.ui.util.formatInlinePreviewMarkdown
@@ -373,6 +376,8 @@ private class MarkdownStyleCache {
     var typoSpacingMode: String? = null
     var typoOverride: TextStyle? = null
     var typoInlineCodeColor: Color = Color.Unspecified
+    var typoLinkColor: Color = Color.Unspecified
+    var typoMonoFont: FontFamily? = null
     var typography: MarkdownTypography? = null
 }
 
@@ -436,12 +441,18 @@ fun RpMarkdown(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val m3Typography = MaterialTheme.typography
+    val monoFont = LocalRpMonoFontFamily.current
     val isDark = remember(colorScheme.surface) { colorScheme.surface.luminance() < 0.5f }
-    val inlineCodeColor = if (isDark) colorScheme.tertiary else colorScheme.primary
+    val inlineCodeColor = if (isDark) colorScheme.tertiary.copy(alpha = 0.94f) else colorScheme.primary
     val inlineCodeBg =
         remember(colorScheme.surfaceVariant, isDark) {
-            colorScheme.surfaceVariant.copy(alpha = if (isDark) 0.75f else 0.55f)
+            if (isDark) {
+                Color(0xFF171E2E)
+            } else {
+                colorScheme.surfaceVariant.copy(alpha = 0.55f)
+            }
         }
+    val linkColor = colorScheme.primary
     val dispatcher = LocalHighlightDispatcher.current
     val renderedInitialStreaming = remember { BooleanHolder() }
 
@@ -554,7 +565,9 @@ fun RpMarkdown(
             styleCache.typoMaterial == m3Typography &&
             styleCache.typoSpacingMode == spacingMode &&
             styleCache.typoOverride == textStyleOverride &&
-            styleCache.typoInlineCodeColor == inlineCodeColor
+            styleCache.typoInlineCodeColor == inlineCodeColor &&
+            styleCache.typoLinkColor == linkColor &&
+            styleCache.typoMonoFont == monoFont
         ) {
             styleCache.typography!!
         } else {
@@ -635,18 +648,42 @@ fun RpMarkdown(
                 bullet = baseBody,
                 ordered = baseBody,
                 list = baseBody,
+                code =
+                    baseBody.copy(
+                        fontFamily = monoFont,
+                        fontSize = (baseBody.fontSize.value * 0.88f).sp,
+                    ),
                 inlineCode =
                     baseBody.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = (baseBody.fontSize.value * 0.9f).sp,
+                        fontFamily = monoFont,
+                        fontSize = (baseBody.fontSize.value * 0.88f).sp,
                         color = inlineCodeColor,
                     ),
                 quote = baseBody.copy(fontStyle = FontStyle.Italic),
+                textLink =
+                    TextLinkStyles(
+                        style =
+                            SpanStyle(
+                                color = linkColor,
+                                fontFamily = monoFont,
+                                fontWeight = FontWeight.Medium,
+                                textDecoration = TextDecoration.None,
+                            ),
+                        pressedStyle =
+                            SpanStyle(
+                                color = linkColor,
+                                fontFamily = monoFont,
+                                fontWeight = FontWeight.SemiBold,
+                                background = linkColor.copy(alpha = 0.16f),
+                            ),
+                    ),
             ).also {
                 styleCache.typoMaterial = m3Typography
                 styleCache.typoSpacingMode = spacingMode
                 styleCache.typoOverride = textStyleOverride
                 styleCache.typoInlineCodeColor = inlineCodeColor
+                styleCache.typoLinkColor = linkColor
+                styleCache.typoMonoFont = monoFont
                 styleCache.typography = it
             }
         }

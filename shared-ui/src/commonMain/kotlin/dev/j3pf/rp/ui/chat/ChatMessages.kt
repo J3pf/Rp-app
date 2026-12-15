@@ -53,7 +53,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,6 +82,7 @@ import dev.j3pf.rp.ui.components.SurfaceCard
 import dev.j3pf.rp.ui.components.horizontalEdgeFade
 import dev.j3pf.rp.ui.promptsheet.PromptContent
 import dev.j3pf.rp.ui.theme.LocalReducedMotion
+import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
 import dev.j3pf.rp.ui.theme.RpColors
 import dev.j3pf.rp.ui.theme.RpShapes
 import dev.j3pf.rp.ui.util.LocalSearchHighlight
@@ -881,14 +881,14 @@ fun ToolCard(
                 )
                 Text(
                     run.name,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalRpMonoFontFamily.current,
                     fontSize = 10.5.sp,
                     color = MaterialTheme.colorScheme.outline,
                 )
                 Text(
                     summary,
                     Modifier.weight(1f),
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalRpMonoFontFamily.current,
                     fontSize = summarySize,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -979,7 +979,7 @@ private fun Mono(
                 .heightIn(max = maxHeight.dp)
                 .verticalScroll(rememberScrollState())
                 .padding(8.dp),
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalRpMonoFontFamily.current,
             fontSize = 12.sp,
             color = color,
         )
@@ -1019,7 +1019,7 @@ private fun DiffView(
                 Text(
                     mark + l.text,
                     Modifier.fillMaxWidth().background(bg).padding(horizontal = 8.dp),
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalRpMonoFontFamily.current,
                     fontSize = 12.sp,
                 )
             }
@@ -1310,7 +1310,7 @@ fun SubagentCard(
                             Text(
                                 t,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = LocalRpMonoFontFamily.current,
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

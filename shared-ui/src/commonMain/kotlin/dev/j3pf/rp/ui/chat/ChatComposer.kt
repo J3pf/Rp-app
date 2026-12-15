@@ -42,6 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -54,6 +55,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -67,6 +70,7 @@ import dev.j3pf.rp.protocol.Delivery
 import dev.j3pf.rp.protocol.HostFileEntry
 import dev.j3pf.rp.ui.components.horizontalEdgeFade
 import dev.j3pf.rp.ui.theme.RpShapes
+import dev.j3pf.rp.ui.theme.rpSurfaces
 
 /** Platform-neutral attachment state shown by the shared composer. */
 data class ComposerAttachment(
@@ -260,19 +264,30 @@ fun ChatComposer(
     val canQuickTerm = onSendTerminalCommand != null && supportsQuickTerminalBar(agent)
 
     val canSendNow = canSend && (text.isNotBlank() || attachments.isNotEmpty())
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
 
     Surface(
         shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
-        tonalElevation = 4.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        color = surfaces.activeCard,
+        tonalElevation = 1.dp,
+        border =
+            BorderStroke(
+                width = 1.dp,
+                brush =
+                    Brush.verticalGradient(
+                        listOf(
+                            if (canSendNow) MaterialTheme.colorScheme.primary.copy(alpha = 0.42f) else surfaces.topHighlight,
+                            surfaces.hairline,
+                        ),
+                    ),
+            ),
         modifier =
             Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 10.dp, vertical = 6.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (state.fileSuggestions.isNotEmpty() && actions.onSelectFileSuggestion != null) {
                 val fileSuggestionsScroll = rememberScrollState()
                 Row(
@@ -606,19 +621,16 @@ fun ChatComposer(
                         shape = CircleShape,
                         color =
                             if (hasActiveComposerTool) {
-                                MaterialTheme.colorScheme.primaryContainer
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
                             } else {
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+                                Color.Transparent
                             },
                         border =
-                            BorderStroke(
-                                1.dp,
-                                if (hasActiveComposerTool) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                                },
-                            ),
+                            if (hasActiveComposerTool) {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+                            } else {
+                                null
+                            },
                     ) {
                         IconButton(
                             onClick = {
@@ -759,7 +771,18 @@ fun ChatComposer(
                     value = text,
                     onValueChange = onTextChange,
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    colors =
+                        OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            disabledContainerColor = Color.Transparent,
+                            focusedBorderColor = Color.Transparent,
+                            unfocusedBorderColor = Color.Transparent,
+                            disabledBorderColor = Color.Transparent,
+                            focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                            unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                        ),
                     placeholder = {
                         Text(
                             if (isListening) {
@@ -797,17 +820,17 @@ fun ChatComposer(
                         when {
                             isListening || isAbortMode -> MaterialTheme.colorScheme.errorContainer
                             canSendNow -> MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)
+                            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
                         },
                     contentColor =
                         when {
                             isListening || isAbortMode -> MaterialTheme.colorScheme.onErrorContainer
                             canSendNow -> MaterialTheme.colorScheme.onPrimary
-                            else -> MaterialTheme.colorScheme.outline
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
                         },
                     border =
-                        if (!canSendNow && !isListening && !isAbortMode) {
-                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                        if (canSendNow) {
+                            BorderStroke(1.dp, Color.White.copy(alpha = 0.25f))
                         } else {
                             null
                         },

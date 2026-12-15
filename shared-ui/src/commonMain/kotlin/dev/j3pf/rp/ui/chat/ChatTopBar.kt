@@ -29,6 +29,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -38,6 +39,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -47,6 +49,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
@@ -62,7 +68,10 @@ import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.formatCompactTokens
 import dev.j3pf.rp.protocol.parseHerdrTabMeta
 import dev.j3pf.rp.ui.components.StatusChip
+import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
 import dev.j3pf.rp.ui.theme.RpColors
+import dev.j3pf.rp.ui.theme.rpSemantic
+import dev.j3pf.rp.ui.theme.rpSurfaces
 import dev.j3pf.rp.ui.util.agentTitle
 import dev.j3pf.rp.ui.util.lastSegment
 
@@ -209,8 +218,46 @@ fun ChatTopBar(
             onSendTerminalCommand != null &&
             supportsQuickTerminalBar(agent)
 
-    Column(modifier = Modifier.fillMaxWidth()) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val semantic = MaterialTheme.colorScheme.rpSemantic
+    val monoFont = LocalRpMonoFontFamily.current
+    val headerGlowColor =
+        when {
+            agent?.online != true -> MaterialTheme.colorScheme.outline
+            agent.openPromptCount > 0 || agent.status == AgentStatus.WAITING_INPUT -> semantic.warning
+            working || agent.status == AgentStatus.WORKING || agent.status == AgentStatus.COMPACTING -> semantic.working
+            agent.status == AgentStatus.DONE -> semantic.success
+            else -> MaterialTheme.colorScheme.primary
+        }
+
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.background)
+                .drawBehind {
+                    if (size.minDimension <= 0f) return@drawBehind
+                    drawRect(
+                        brush =
+                            Brush.radialGradient(
+                                colors =
+                                    listOf(
+                                        headerGlowColor.copy(alpha = 0.16f),
+                                        headerGlowColor.copy(alpha = 0.04f),
+                                        Color.Transparent,
+                                    ),
+                                center = Offset(size.width * 0.25f, 0f),
+                                radius = (size.width * 0.85f).coerceAtLeast(1f),
+                            ),
+                    )
+                },
+    ) {
         TopAppBar(
+            colors =
+                TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    scrolledContainerColor = Color.Transparent,
+                ),
             windowInsets =
                 androidx.compose.foundation.layout
                     .WindowInsets(0, 0, 0, 0),
@@ -286,7 +333,7 @@ fun ChatTopBar(
                                         text = badgeLabel,
                                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontFamily = FontFamily.Monospace,
+                                        fontFamily = monoFont,
                                         fontWeight = FontWeight.SemiBold,
                                         color =
                                             if (isElevated) {
@@ -313,8 +360,8 @@ fun ChatTopBar(
                                 ) {
                                     Text(
                                         branchLabel,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
-                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
                                         color =
                                             if (hasChanges) {
                                                 MaterialTheme.colorScheme.onTertiaryContainer
@@ -337,7 +384,7 @@ fun ChatTopBar(
                                         text = "wt",
                                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontFamily = FontFamily.Monospace,
+                                        fontFamily = monoFont,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                                     )
@@ -437,23 +484,25 @@ fun ChatTopBar(
             val pct = (topBarCtxPct ?: 0).coerceIn(0, 100)
             val barColor =
                 when {
-                    pct >= 85 -> MaterialTheme.colorScheme.error
-                    pct >= 60 -> RpColors.warning
-                    else -> RpColors.success
+                    pct >= 85 -> semantic.danger
+                    pct >= 60 -> semantic.warning
+                    working -> semantic.working
+                    else -> semantic.success
                 }
             Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                color = surfaces.idleCard,
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .clickable { showToolsSheet = true },
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = surfaces.hairline)
                     Row(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 5.dp),
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -484,20 +533,19 @@ fun ChatTopBar(
                         if (topBarCtxPct != null || topBarCtxTokens != null) {
                             Spacer(modifier = Modifier.width(8.dp))
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 val tokensLabel =
                                     when {
                                         topBarCtxTokens != null && topBarCtxWindow != null ->
-                                            "🧠 ${formatCompactTokens(topBarCtxTokens)} / ${formatCompactTokens(topBarCtxWindow)}"
-                                        topBarCtxTokens != null ->
-                                            "🧠 ${formatCompactTokens(topBarCtxTokens)}"
-                                        else -> "🧠 Contexto"
+                                            "${formatCompactTokens(topBarCtxTokens)} / ${formatCompactTokens(topBarCtxWindow)}"
+                                        topBarCtxTokens != null -> formatCompactTokens(topBarCtxTokens)
+                                        else -> "Contexto"
                                     }
                                 Text(
                                     text = tokensLabel,
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                 )
@@ -506,9 +554,9 @@ fun ChatTopBar(
                                         modifier =
                                             Modifier
                                                 .width(42.dp)
-                                                .height(6.dp)
+                                                .height(4.dp)
                                                 .clip(RoundedCornerShape(999.dp))
-                                                .background(MaterialTheme.colorScheme.surfaceVariant),
+                                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)),
                                     ) {
                                         Box(
                                             modifier =
@@ -519,19 +567,13 @@ fun ChatTopBar(
                                                     .background(barColor),
                                         )
                                     }
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = barColor.copy(alpha = 0.18f),
-                                        border = BorderStroke(0.8.dp, barColor.copy(alpha = 0.55f)),
-                                    ) {
-                                        Text(
-                                            text = "$topBarCtxPct%",
-                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = barColor,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                    }
+                                    Text(
+                                        text = "$topBarCtxPct%",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                                        color = barColor,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                    )
                                 }
                             }
                         }
@@ -542,13 +584,17 @@ fun ChatTopBar(
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
-                                    .height(2.dp),
+                                    .height(1.5.dp),
                             color = barColor.copy(alpha = 0.85f),
-                            trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+                            trackColor = surfaces.hairline,
                         )
+                    } else {
+                        HorizontalDivider(color = surfaces.hairline)
                     }
                 }
             }
+        } else {
+            HorizontalDivider(color = surfaces.hairline)
         }
 
         val liveDevPorts =

@@ -63,7 +63,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -77,6 +76,7 @@ import dev.j3pf.rp.ui.components.ParsedFileLink
 import dev.j3pf.rp.ui.components.RpMarkdown
 import dev.j3pf.rp.ui.components.RpModalBottomSheet
 import dev.j3pf.rp.ui.components.buildHighlightedAnnotatedString
+import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -317,7 +317,7 @@ private fun FileReaderBody(
                                         ) {
                                             Text(
                                                 text = lineNo.toString().padStart(gutterDigits, ' '),
-                                                fontFamily = FontFamily.Monospace,
+                                                fontFamily = LocalRpMonoFontFamily.current,
                                                 fontSize = 11.sp,
                                                 lineHeight = 17.sp,
                                                 color = if (inRange) MaterialTheme.colorScheme.primary else lineNumColor,
@@ -334,7 +334,7 @@ private fun FileReaderBody(
                                                 if (styled != null) {
                                                     Text(
                                                         text = styled,
-                                                        fontFamily = FontFamily.Monospace,
+                                                        fontFamily = LocalRpMonoFontFamily.current,
                                                         fontSize = 12.sp,
                                                         lineHeight = 17.sp,
                                                         softWrap = false,
@@ -342,7 +342,7 @@ private fun FileReaderBody(
                                                 } else {
                                                     Text(
                                                         text = rawLine,
-                                                        fontFamily = FontFamily.Monospace,
+                                                        fontFamily = LocalRpMonoFontFamily.current,
                                                         fontSize = 12.sp,
                                                         lineHeight = 17.sp,
                                                         softWrap = false,
@@ -457,7 +457,7 @@ fun FileViewerSheet(
                                 Text(
                                     text = rangeLabel,
                                     style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = LocalRpMonoFontFamily.current,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                 )
@@ -472,7 +472,7 @@ fun FileViewerSheet(
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = LocalRpMonoFontFamily.current,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -664,7 +664,7 @@ fun FileBrowserSheet(
                     Text(
                         text = activePath,
                         style = MaterialTheme.typography.titleSmall,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = LocalRpMonoFontFamily.current,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
@@ -737,7 +737,7 @@ fun FileBrowserSheet(
                     Text(
                         text = cwd,
                         style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = LocalRpMonoFontFamily.current,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -782,7 +782,7 @@ fun FileBrowserSheet(
                                         headlineContent = {
                                             Text(
                                                 text = entry.path.substringAfterLast('/'),
-                                                fontFamily = FontFamily.Monospace,
+                                                fontFamily = LocalRpMonoFontFamily.current,
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,

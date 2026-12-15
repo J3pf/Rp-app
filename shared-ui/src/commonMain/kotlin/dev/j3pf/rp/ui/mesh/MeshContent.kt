@@ -38,9 +38,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -74,19 +79,35 @@ fun MeshScreenContent(
         val compactFilters = maxHeight < 500.dp
         var recenterTrigger by remember { mutableIntStateOf(0) }
 
+        val primaryGlow = MaterialTheme.colorScheme.primary
         Column(Modifier.fillMaxSize()) {
             Row(
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .heightIn(min = 64.dp)
-                        .padding(start = 20.dp, end = 20.dp),
+                        .drawBehind {
+                            if (size.minDimension <= 0f) return@drawBehind
+                            drawRect(
+                                brush =
+                                    Brush.radialGradient(
+                                        colors =
+                                            listOf(
+                                                primaryGlow.copy(alpha = 0.16f),
+                                                Color.Transparent,
+                                            ),
+                                        center = Offset(size.width * 0.22f, 0f),
+                                        radius = (size.width * 0.85f).coerceAtLeast(1f),
+                                    ),
+                            )
+                        }.padding(start = 20.dp, end = 20.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
