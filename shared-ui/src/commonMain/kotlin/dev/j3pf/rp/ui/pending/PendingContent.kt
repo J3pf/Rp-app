@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material3.Button
@@ -30,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -45,7 +45,10 @@ import dev.j3pf.rp.ui.components.EmptyState
 import dev.j3pf.rp.ui.components.MachineHeroDropdown
 import dev.j3pf.rp.ui.components.SurfaceCard
 import dev.j3pf.rp.ui.components.TagChip
-import dev.j3pf.rp.ui.theme.RpColors
+import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
+import dev.j3pf.rp.ui.theme.RpShapes
+import dev.j3pf.rp.ui.theme.rpSemantic
+import dev.j3pf.rp.ui.theme.rpSurfaces
 import dev.j3pf.rp.ui.util.agentTitle
 import dev.j3pf.rp.ui.util.parseColor
 
@@ -89,7 +92,7 @@ fun PendingContent(
         } else {
             LazyColumn(
                 contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(state.items, key = { it.prompt.promptId }) { item: PendingItem ->
                     PendingRow(
@@ -115,6 +118,9 @@ fun PendingRow(
 ) {
     val p = item.prompt
     val isHighDanger = p.danger == Danger.HIGH
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val semantic = MaterialTheme.colorScheme.rpSemantic
+    val monoFont = LocalRpMonoFontFamily.current
 
     SurfaceCard(
         onClick = onClick,
@@ -122,13 +128,17 @@ fun PendingRow(
             modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 2.dp),
-        shape = RoundedCornerShape(20.dp),
-        tonalElevation = if (isHighDanger) 2.dp else 1.dp,
+        shape = RpShapes.card,
+        color = surfaces.activeCard,
+        tonalElevation = 0.dp,
         border =
             if (isHighDanger) {
-                BorderStroke(1.dp, RpColors.danger.copy(alpha = 0.5f))
+                BorderStroke(1.dp, semantic.danger.copy(alpha = 0.55f))
             } else {
-                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                BorderStroke(
+                    width = 1.dp,
+                    brush = Brush.verticalGradient(listOf(surfaces.topHighlight, surfaces.hairline)),
+                )
             },
     ) {
         Column(
@@ -158,6 +168,7 @@ fun PendingRow(
                     text = label,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
@@ -166,17 +177,18 @@ fun PendingRow(
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 when (p.category) {
-                    PromptCategory.PERMISSION -> TagChip("Autorización", RpColors.warning)
+                    PromptCategory.PERMISSION -> TagChip("Autorización", semantic.warning)
                     PromptCategory.QUESTION -> TagChip("Pregunta", MaterialTheme.colorScheme.primary)
                     else -> TagChip("Diálogo")
                 }
-                if (isHighDanger) TagChip("Peligro alto", RpColors.danger)
+                if (isHighDanger) TagChip("Peligro alto", semantic.danger)
             }
 
             Text(
                 text = p.title.ifBlank { "Pregunta" },
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
             )
 
             val detail =
@@ -186,13 +198,15 @@ fun PendingRow(
                     .orEmpty() + (p.message ?: "")
             if (detail.isNotBlank()) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    shape = RpShapes.small,
+                    color = surfaces.insetBlock,
+                    border = BorderStroke(1.dp, surfaces.hairline),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
                         text = detail,
                         style = MaterialTheme.typography.bodySmall,
+                        fontFamily = if (p.tool != null) monoFont else null,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -209,7 +223,12 @@ fun PendingRow(
                         val always = opts.firstOrNull { isPendingAlways(it) }
                         val deny = opts.lastOrNull { isPendingDeny(it) } ?: opts.takeIf { it.size > 1 }?.last()
                         val allowAnswer = if (allow == null) Answer.confirm(true) else Answer.option(allow.id)
-                        val denyAnswer = if (deny == null) Answer(confirmed = false) else Answer(optionIds = listOf(deny.id))
+                        val denyAnswer =
+                            if (deny == null) {
+                                Answer(confirmed = false)
+                            } else {
+                                Answer(optionIds = listOf(deny.id))
+                            }
 
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -219,17 +238,31 @@ fun PendingRow(
                             Button(
                                 onClick = { onQuickAnswer(p, allowAnswer) },
                                 enabled = !busy,
-                                shape = RoundedCornerShape(999.dp),
+                                shape = RpShapes.pill,
+                                colors =
+                                    ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    ),
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                                 modifier = Modifier.height(34.dp),
                             ) {
-                                Text(allow?.label ?: "Permitir", style = MaterialTheme.typography.labelMedium)
+                                Text(
+                                    text = allow?.label ?: "Permitir",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
                             }
                             if (always != null && always != allow) {
                                 FilledTonalButton(
                                     onClick = { onQuickAnswer(p, Answer.option(always.id)) },
                                     enabled = !busy,
-                                    shape = RoundedCornerShape(999.dp),
+                                    shape = RpShapes.pill,
+                                    colors =
+                                        ButtonDefaults.filledTonalButtonColors(
+                                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        ),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                                     modifier = Modifier.height(34.dp),
                                 ) {
@@ -239,9 +272,9 @@ fun PendingRow(
                             OutlinedButton(
                                 onClick = { onQuickAnswer(p, denyAnswer) },
                                 enabled = !busy,
-                                shape = RoundedCornerShape(999.dp),
-                                border = BorderStroke(1.dp, RpColors.danger.copy(alpha = 0.5f)),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = RpColors.danger),
+                                shape = RpShapes.pill,
+                                border = BorderStroke(1.dp, semantic.danger.copy(alpha = 0.5f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = semantic.danger),
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                                 modifier = Modifier.height(34.dp),
                             ) {
@@ -258,16 +291,30 @@ fun PendingRow(
                             Button(
                                 onClick = { onQuickAnswer(p, Answer.confirm(true)) },
                                 enabled = !busy,
-                                shape = RoundedCornerShape(999.dp),
+                                shape = RpShapes.pill,
+                                colors =
+                                    ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    ),
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
                                 modifier = Modifier.height(34.dp),
                             ) {
-                                Text("Sí", style = MaterialTheme.typography.labelMedium)
+                                Text(
+                                    text = "Sí",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
                             }
                             OutlinedButton(
                                 onClick = { onQuickAnswer(p, Answer.confirm(false)) },
                                 enabled = !busy,
-                                shape = RoundedCornerShape(999.dp),
+                                shape = RpShapes.pill,
+                                border = BorderStroke(1.dp, surfaces.hairline),
+                                colors =
+                                    ButtonDefaults.outlinedButtonColors(
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
+                                    ),
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
                                 modifier = Modifier.height(34.dp),
                             ) {

@@ -19,8 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Comment
 import androidx.compose.material.icons.filled.Close
@@ -28,10 +26,13 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -48,18 +49,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.j3pf.rp.protocol.HostGitDiffFile
 import dev.j3pf.rp.protocol.HostGitDiffResult
 import dev.j3pf.rp.ui.components.RpModalBottomSheet
-
-private val DiffAdditionTextColor = Color(0xFF2E7D32)
-private val DiffDeletionTextColor = Color(0xFFC62828)
-private val DiffAdditionBgColor = Color(0x224CAF50)
-private val DiffDeletionBgColor = Color(0x22F44336)
+import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
+import dev.j3pf.rp.ui.theme.RpShapes
+import dev.j3pf.rp.ui.theme.rpSemantic
+import dev.j3pf.rp.ui.theme.rpSurfaces
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -86,8 +86,13 @@ fun DiffSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         dragHandle = null,
+        shape = RpShapes.sheet,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
+        val surfaces = MaterialTheme.colorScheme.rpSurfaces
+        val semantic = MaterialTheme.colorScheme.rpSemantic
+        val monoFont = LocalRpMonoFontFamily.current
+
         Column(
             modifier =
                 Modifier
@@ -101,7 +106,7 @@ fun DiffSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = title,
                         style = MaterialTheme.typography.titleMedium,
@@ -110,8 +115,10 @@ fun DiffSheet(
                     diff?.branch?.let { br ->
                         Text(
                             text = "Rama: $br",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -119,28 +126,31 @@ fun DiffSheet(
                     diff?.let { d ->
                         if (d.totalAdditions > 0 || d.totalDeletions > 0) {
                             Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                shape = RpShapes.pill,
+                                color = surfaces.idleCard,
+                                border = BorderStroke(1.dp, surfaces.hairline),
                                 modifier = Modifier.padding(end = 8.dp),
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     if (d.totalAdditions > 0) {
                                         Text(
                                             text = "+${d.totalAdditions}",
-                                            color = DiffAdditionTextColor,
-                                            style = MaterialTheme.typography.labelSmall,
+                                            color = semantic.success,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
                                             fontWeight = FontWeight.Bold,
                                         )
-                                        Spacer(Modifier.width(6.dp))
+                                        if (d.totalDeletions > 0) {
+                                            Spacer(Modifier.width(6.dp))
+                                        }
                                     }
                                     if (d.totalDeletions > 0) {
                                         Text(
                                             text = "-${d.totalDeletions}",
-                                            color = DiffDeletionTextColor,
-                                            style = MaterialTheme.typography.labelSmall,
+                                            color = semantic.danger,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
                                             fontWeight = FontWeight.Bold,
                                         )
                                     }
@@ -154,6 +164,8 @@ fun DiffSheet(
                 }
             }
 
+            Spacer(Modifier.height(8.dp))
+            HorizontalDivider(color = surfaces.hairline)
             Spacer(Modifier.height(8.dp))
 
             if (isLoading) {
@@ -189,6 +201,12 @@ fun DiffSheet(
 
             // Quick workflow actions for the whole diff
             if (onQuickPrompt != null) {
+                val quickChipColors =
+                    AssistChipDefaults.assistChipColors(
+                        containerColor = surfaces.activeCard,
+                        labelColor = MaterialTheme.colorScheme.onSurface,
+                    )
+                val quickChipBorder = BorderStroke(1.dp, surfaces.hairline)
                 Row(
                     modifier =
                         Modifier
@@ -201,18 +219,27 @@ fun DiffSheet(
                         onClick = {
                             onQuickPrompt("Haz commit de los cambios actuales usando conventional commits.")
                         },
+                        shape = RpShapes.pill,
+                        colors = quickChipColors,
+                        border = quickChipBorder,
                         label = { Text("✓ Pedir commit", style = MaterialTheme.typography.labelSmall) },
                     )
                     AssistChip(
                         onClick = {
                             onQuickPrompt("Haz commit de los cambios actuales usando conventional commits y haz git push.")
                         },
+                        shape = RpShapes.pill,
+                        colors = quickChipColors,
+                        border = quickChipBorder,
                         label = { Text("↑ Commit + Push", style = MaterialTheme.typography.labelSmall) },
                     )
                     AssistChip(
                         onClick = {
                             onQuickPrompt("Revisa el git diff actual en busca de posibles bugs, regresiones o casos borde.")
                         },
+                        shape = RpShapes.pill,
+                        colors = quickChipColors,
+                        border = quickChipBorder,
                         label = { Text("🔍 Revisar bugs", style = MaterialTheme.typography.labelSmall) },
                     )
                 }
@@ -234,26 +261,48 @@ fun DiffSheet(
                     FilterChip(
                         selected = isSelected,
                         onClick = { onSelectFile(file.path) },
+                        shape = RpShapes.pill,
+                        colors =
+                            FilterChipDefaults.filterChipColors(
+                                containerColor = surfaces.idleCard,
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                selectedContainerColor =
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                        border =
+                            if (isSelected) {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.60f))
+                            } else {
+                                BorderStroke(1.dp, surfaces.hairline)
+                            },
                         label = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     text = file.path.substringAfterLast('/'),
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = monoFont),
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                                 )
-                                Spacer(Modifier.width(4.dp))
+                                Spacer(Modifier.width(5.dp))
                                 if (file.additions > 0) {
                                     Text(
                                         text = "+${file.additions}",
-                                        color = DiffAdditionTextColor,
+                                        color = semantic.success,
+                                        fontFamily = monoFont,
                                         fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                     )
-                                    Spacer(Modifier.width(2.dp))
+                                    if (file.deletions > 0) {
+                                        Spacer(Modifier.width(3.dp))
+                                    }
                                 }
                                 if (file.deletions > 0) {
                                     Text(
                                         text = "-${file.deletions}",
-                                        color = DiffDeletionTextColor,
+                                        color = semantic.danger,
+                                        fontFamily = monoFont,
                                         fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                     )
                                 }
                             }
@@ -267,87 +316,101 @@ fun DiffSheet(
             val activeFile = files.find { it.path == activePath } ?: files.firstOrNull()
             if (activeFile != null) {
                 // File action bar
-                Row(
+                Surface(
+                    shape = RpShapes.small,
+                    color = surfaces.idleCard,
+                    border = BorderStroke(1.dp, surfaces.hairline),
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text(
-                        text = activeFile.path,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        val isDeleted =
-                            activeFile.status.equals("deleted", ignoreCase = true) ||
-                                activeFile.status.equals("D", ignoreCase = true)
-                        if (onDownloadFile != null && !isDeleted) {
-                            val isDownloadingThis = downloadingFile == activeFile.path
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = activeFile.path,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            val isDeleted =
+                                activeFile.status.equals("deleted", ignoreCase = true) ||
+                                    activeFile.status.equals("D", ignoreCase = true)
+                            if (onDownloadFile != null && !isDeleted) {
+                                val isDownloadingThis = downloadingFile == activeFile.path
+                                OutlinedButton(
+                                    onClick = { onDownloadFile(activeFile.path) },
+                                    enabled = downloadingFile == null,
+                                    shape = RpShapes.pill,
+                                    border = BorderStroke(1.dp, surfaces.hairline),
+                                    contentPadding = ButtonDefaults.TextButtonContentPadding,
+                                    modifier = Modifier.height(32.dp),
+                                ) {
+                                    if (isDownloadingThis) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 2.dp,
+                                        )
+                                    } else {
+                                        Icon(
+                                            Icons.Filled.Download,
+                                            contentDescription = "Descargar archivo",
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    }
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = if (isDownloadingThis) "Bajando…" else "Descargar",
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                }
+                            }
                             OutlinedButton(
-                                onClick = { onDownloadFile(activeFile.path) },
-                                enabled = downloadingFile == null,
-                                shape = RoundedCornerShape(999.dp),
+                                onClick = { onRequestAdjustment(activeFile.path) },
+                                shape = RpShapes.pill,
+                                border = BorderStroke(1.dp, surfaces.hairline),
                                 contentPadding = ButtonDefaults.TextButtonContentPadding,
                                 modifier = Modifier.height(32.dp),
                             ) {
-                                if (isDownloadingThis) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(14.dp),
-                                        strokeWidth = 2.dp,
-                                    )
-                                } else {
-                                    Icon(
-                                        Icons.Filled.Download,
-                                        contentDescription = "Descargar archivo",
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                }
+                                Icon(
+                                    Icons.AutoMirrored.Filled.Comment,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                )
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = if (isDownloadingThis) "Bajando…" else "Descargar",
+                                    requestAdjustmentLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                 )
                             }
-                        }
-                        OutlinedButton(
-                            onClick = { onRequestAdjustment(activeFile.path) },
-                            shape = RoundedCornerShape(999.dp),
-                            contentPadding = ButtonDefaults.TextButtonContentPadding,
-                            modifier = Modifier.height(32.dp),
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.Comment,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                requestAdjustmentLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = { confirmDiscardFile = activeFile.path },
-                            shape = RoundedCornerShape(999.dp),
-                            colors =
-                                ButtonDefaults.outlinedButtonColors(
-                                    contentColor = MaterialTheme.colorScheme.error,
-                                ),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
-                            contentPadding = ButtonDefaults.TextButtonContentPadding,
-                            modifier = Modifier.height(32.dp),
-                        ) {
-                            Icon(
-                                Icons.Filled.Delete,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                discardLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                            )
+                            OutlinedButton(
+                                onClick = { confirmDiscardFile = activeFile.path },
+                                shape = RpShapes.pill,
+                                colors =
+                                    ButtonDefaults.outlinedButtonColors(
+                                        contentColor = semantic.danger,
+                                    ),
+                                border = BorderStroke(1.dp, semantic.danger.copy(alpha = 0.50f)),
+                                contentPadding = ButtonDefaults.TextButtonContentPadding,
+                                modifier = Modifier.height(32.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.Delete,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    discardLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
                         }
                     }
                 }
@@ -460,23 +523,28 @@ private fun DiffFileContent(
 ) {
     val rows = remember(file.patch) { parseDiffRows(file.patch) }
     val horizontalScroll = rememberScrollState()
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val semantic = MaterialTheme.colorScheme.rpSemantic
+    val monoFont = LocalRpMonoFontFamily.current
     val bodySmall = MaterialTheme.typography.bodySmall
     val diffLineStyle =
-        remember(bodySmall) {
+        remember(bodySmall, monoFont) {
             bodySmall.copy(
-                fontFamily = FontFamily.Monospace,
+                fontFamily = monoFont,
                 fontSize = 11.sp,
                 lineHeight = 15.sp,
             )
         }
-    val hunkBgColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.35f)
-    val hunkTextColor = MaterialTheme.colorScheme.onTertiaryContainer
+    val addBgColor = semantic.success.copy(alpha = 0.13f)
+    val delBgColor = semantic.danger.copy(alpha = 0.13f)
+    val hunkBgColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.32f)
+    val hunkTextColor = MaterialTheme.colorScheme.primary
     val contextTextColor = MaterialTheme.colorScheme.onSurface
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+        shape = RpShapes.card,
+        color = surfaces.insetBlock,
+        border = BorderStroke(1.dp, surfaces.hairline),
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -496,15 +564,15 @@ private fun DiffFileContent(
             ) { _, row ->
                 val bg =
                     when (row.kind) {
-                        DiffRowKind.ADDITION -> DiffAdditionBgColor
-                        DiffRowKind.DELETION -> DiffDeletionBgColor
+                        DiffRowKind.ADDITION -> addBgColor
+                        DiffRowKind.DELETION -> delBgColor
                         DiffRowKind.HUNK -> hunkBgColor
                         DiffRowKind.CONTEXT -> Color.Transparent
                     }
                 val textColor =
                     when (row.kind) {
-                        DiffRowKind.ADDITION -> DiffAdditionTextColor
-                        DiffRowKind.DELETION -> DiffDeletionTextColor
+                        DiffRowKind.ADDITION -> semantic.success
+                        DiffRowKind.DELETION -> semantic.danger
                         DiffRowKind.HUNK -> hunkTextColor
                         DiffRowKind.CONTEXT -> contextTextColor
                     }
@@ -527,15 +595,16 @@ private fun DiffFileContent(
                 ) {
                     if (isCommentableHunk) {
                         Surface(
-                            shape = RoundedCornerShape(999.dp),
+                            shape = RpShapes.pill,
                             color = MaterialTheme.colorScheme.primaryContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
                         ) {
                             Text(
                                 text = "Comentar",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp),
                             )
                         }
                     }

@@ -1,5 +1,6 @@
 package dev.j3pf.rp.ui.mesh
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,10 +12,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -29,11 +30,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.j3pf.rp.protocol.MeshComm
@@ -41,6 +44,10 @@ import dev.j3pf.rp.protocol.MeshNode
 import dev.j3pf.rp.protocol.MeshSubagent
 import dev.j3pf.rp.ui.components.RpMarkdown
 import dev.j3pf.rp.ui.components.RpModalBottomSheet
+import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
+import dev.j3pf.rp.ui.theme.RpShapes
+import dev.j3pf.rp.ui.theme.rpSemantic
+import dev.j3pf.rp.ui.theme.rpSurfaces
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -60,7 +67,7 @@ fun MeshNodeDetailSheet(
     RpModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shape = RpShapes.sheet,
     ) {
         MeshNodeDetailContent(
             detail = detail,
@@ -81,6 +88,9 @@ fun MeshNodeDetailContent(
     modifier: Modifier = Modifier,
     initiallyExpandedTechnicalDetails: Boolean = false,
 ) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val semantic = MaterialTheme.colorScheme.rpSemantic
+    val monoFont = LocalRpMonoFontFamily.current
     val node = detail.node
     val selectedSubagent = detail.selectedSubagent
     val isSubagentView = selectedSubagent != null
@@ -113,10 +123,14 @@ fun MeshNodeDetailContent(
                 modifier = Modifier.size(36.dp),
             )
             Column(Modifier.weight(1f)) {
-                Text(displayName, style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    displayName,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                )
                 Text(
                     headerSubtitle,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = monoFont),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -125,34 +139,77 @@ fun MeshNodeDetailContent(
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             BadgeText(formatMeshMachineName(node.machineName))
-            BadgeText(if (node.online) "En línea" else "Desconectado", emphasized = node.online)
+            BadgeText(
+                label = if (node.online) "En línea" else "Desconectado",
+                emphasized = node.online,
+                accentColor = if (node.online) semantic.success else null,
+            )
         }
-        node.activity?.takeIf { it.isNotBlank() }?.let { Text("Actividad: $it", style = MaterialTheme.typography.bodyMedium) }
+        node.activity?.takeIf { it.isNotBlank() }?.let {
+            Text("Actividad: $it", style = MaterialTheme.typography.bodyMedium)
+        }
+
+        HorizontalDivider(color = surfaces.hairline)
 
         SectionTitle("Detalles")
-        DetailLine("Máquina", node.machineName)
-        DetailLine("Rama git", node.gitBranch ?: "No reportado")
-        DetailLine("Modelo", node.model ?: "No reportado")
+        Surface(
+            shape = RpShapes.card,
+            color = surfaces.idleCard,
+            border = BorderStroke(1.dp, surfaces.hairline),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                DetailLine("Máquina", node.machineName)
+                DetailLine("Rama git", node.gitBranch ?: "No reportado", monospaceValue = node.gitBranch != null)
+                DetailLine("Modelo", node.model ?: "No reportado", monospaceValue = node.model != null)
+            }
+        }
 
         if (!isSubagentView) {
             SectionTitle("TODOs")
             node.todos?.let { todos ->
-                DetailLine("Progreso", formatMeshTodos(todos.done, todos.total))
-                DetailLine("En progreso", todos.inProgress.toString())
-                DetailLine("Pendientes", todos.pending.toString())
-                if (todos.blocked > 0) BadgeText("Bloqueadas · ${todos.blocked}", emphasized = true)
+                Surface(
+                    shape = RpShapes.card,
+                    color = surfaces.idleCard,
+                    border = BorderStroke(1.dp, surfaces.hairline),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        DetailLine("Progreso", formatMeshTodos(todos.done, todos.total))
+                        DetailLine("En progreso", todos.inProgress.toString(), monospaceValue = true)
+                        DetailLine("Pendientes", todos.pending.toString(), monospaceValue = true)
+                        if (todos.blocked > 0) {
+                            BadgeText(
+                                label = "Bloqueadas · ${todos.blocked}",
+                                emphasized = true,
+                                accentColor = semantic.warning,
+                            )
+                        }
+                    }
+                }
                 todos.current?.takeIf { it.isNotBlank() }?.let { current ->
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = RpShapes.card,
+                        color = surfaces.activeCard,
+                        border =
+                            BorderStroke(
+                                width = 1.dp,
+                                brush = Brush.verticalGradient(listOf(surfaces.topHighlight, surfaces.hairline)),
+                            ),
                     ) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             BadgeText("Actual", emphasized = true)
                             Text(
                                 current,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
                         }
                     }
@@ -202,6 +259,8 @@ fun MeshNodeDetailContent(
                     if (peerId != null) {
                         OutlinedButton(
                             onClick = { onViewConversation(peerId) },
+                            shape = RpShapes.pill,
+                            border = BorderStroke(1.dp, surfaces.hairline),
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         ) {
                             Text("Ver conversación con $peerName")
@@ -217,9 +276,11 @@ fun MeshNodeDetailContent(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RpShapes.card)
                     .clickable { showTechnicalDetails = !showTechnicalDetails },
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+            shape = RpShapes.card,
+            color = surfaces.idleCard,
+            border = BorderStroke(1.dp, surfaces.hairline),
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -258,12 +319,15 @@ fun MeshNodeDetailContent(
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             Button(
                 onClick = { onOpenChat(chatTargetAgentId) },
+                shape = RpShapes.pill,
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
             ) {
                 Text("Abrir chat")
             }
             OutlinedButton(
                 onClick = onDismiss,
+                shape = RpShapes.pill,
+                border = BorderStroke(1.dp, surfaces.hairline),
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
             ) {
                 Text("Cerrar")
@@ -274,48 +338,71 @@ fun MeshNodeDetailContent(
 
 @Composable
 private fun MeshSubagentCard(subagent: MeshSubagent) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val semantic = MaterialTheme.colorScheme.rpSemantic
+    val monoFont = LocalRpMonoFontFamily.current
     val isActive = subagent.status.equals("working", ignoreCase = true) || subagent.status.equals("running", ignoreCase = true)
+    val statusAccent =
+        when (subagent.status.lowercase()) {
+            "working", "running" -> semantic.working
+            "error", "failed" -> semantic.danger
+            "done", "completed" -> semantic.success
+            else -> null
+        }
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        shape = RpShapes.card,
+        color = if (isActive) surfaces.activeCard else surfaces.idleCard,
+        border =
+            if (isActive) {
+                BorderStroke(1.dp, Brush.verticalGradient(listOf(surfaces.topHighlight, surfaces.hairline)))
+            } else {
+                BorderStroke(1.dp, surfaces.hairline)
+            },
     ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     subagent.label?.takeIf(String::isNotBlank) ?: subagent.agent,
                     style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
-                BadgeText(formatMeshSubagentStatus(subagent.status), emphasized = isActive)
+                BadgeText(
+                    label = formatMeshSubagentStatus(subagent.status),
+                    emphasized = isActive,
+                    accentColor = statusAccent,
+                )
             }
             DetailLine("Agente", subagent.agent)
-            subagent.model?.takeIf { it.isNotBlank() }?.let { DetailLine("Modelo", it) }
-            subagent.durationMs?.let { DetailLine("Duración", formatDuration(it)) }
+            subagent.model?.takeIf { it.isNotBlank() }?.let { DetailLine("Modelo", it, monospaceValue = true) }
+            subagent.durationMs?.let { DetailLine("Duración", formatDuration(it), monospaceValue = true) }
             subagent.tokens?.let { tokens ->
                 val count = tokens.total ?: listOfNotNull(tokens.prompt, tokens.completion).sum().takeIf { it > 0 }
-                count?.let { DetailLine("Tokens", it.toString()) }
+                count?.let { DetailLine("Tokens", it.toString(), monospaceValue = true) }
             }
-            subagent.turns?.let { DetailLine("Turnos", it.toString()) }
-            subagent.toolCalls?.let { DetailLine("Llamadas", it.toString()) }
+            subagent.turns?.let { DetailLine("Turnos", it.toString(), monospaceValue = true) }
+            subagent.toolCalls?.let { DetailLine("Llamadas", it.toString(), monospaceValue = true) }
             subagent.tools?.takeIf { it.isNotEmpty() }?.let { DetailLine("Herramientas", it.joinToString(", ")) }
             subagent.thinking?.takeIf { it.isNotBlank() }?.let { DetailLine("Razonamiento", it) }
             subagent.error?.takeIf { it.isNotBlank() }?.let { errorText ->
                 Surface(
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = RpShapes.small,
+                    color = semantic.danger.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, semantic.danger.copy(alpha = 0.45f)),
                 ) {
                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             "Error",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            fontWeight = FontWeight.SemiBold,
+                            color = semantic.danger,
                         )
                         Text(
                             errorText,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            color = semantic.danger,
                         )
                     }
                 }
@@ -323,8 +410,9 @@ private fun MeshSubagentCard(subagent: MeshSubagent) {
             formatSubagentResult(subagent.result)?.let { resultText ->
                 Surface(
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                    shape = RpShapes.small,
+                    color = surfaces.insetBlock,
+                    border = BorderStroke(1.dp, surfaces.hairline),
                 ) {
                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
@@ -338,7 +426,7 @@ private fun MeshSubagentCard(subagent: MeshSubagent) {
                             Text(
                                 text = resultText,
                                 style = MaterialTheme.typography.bodySmall,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = monoFont,
                             )
                         }
                     }
@@ -369,13 +457,16 @@ private fun TechnicalCopyRow(
     label: String,
     value: String,
 ) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val monoFont = LocalRpMonoFontFamily.current
     val clipboardManager = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        shape = RpShapes.small,
+        color = surfaces.insetBlock,
+        border = BorderStroke(1.dp, surfaces.hairline),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -391,7 +482,7 @@ private fun TechnicalCopyRow(
                 Text(
                     text = value,
                     style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = monoFont,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -401,6 +492,7 @@ private fun TechnicalCopyRow(
                     clipboardManager.setText(AnnotatedString(value))
                     copied = true
                 },
+                shape = RpShapes.pill,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
                 Text(
@@ -417,6 +509,8 @@ private fun RecentCommRow(
     node: MeshNode,
     comm: MeshComm,
 ) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val monoFont = LocalRpMonoFontFamily.current
     val incoming = comm.toAgentId == node.agentId
     val fromDisp =
         if (!isIdLooking(comm.fromName) && !comm.fromName.equals("Agent", ignoreCase = true)) {
@@ -433,8 +527,9 @@ private fun RecentCommRow(
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        shape = RpShapes.card,
+        color = surfaces.idleCard,
+        border = BorderStroke(1.dp, surfaces.hairline),
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -444,11 +539,11 @@ private fun RecentCommRow(
                 Spacer(Modifier.weight(1f))
                 Text(
                     formatTimestamp(comm.at),
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Text("$fromDisp → $toDisp", style = MaterialTheme.typography.labelMedium)
+            Text("$fromDisp → $toDisp", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium)
             Text(formatMeshCommText(comm.text), style = MaterialTheme.typography.bodyMedium)
         }
     }
@@ -458,7 +553,9 @@ private fun RecentCommRow(
 private fun DetailLine(
     label: String,
     value: String,
+    monospaceValue: Boolean = false,
 ) {
+    val monoFont = LocalRpMonoFontFamily.current
     Row(
         modifier = Modifier.fillMaxWidth().semantics { contentDescription = "$label: $value" },
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -469,29 +566,65 @@ private fun DetailLine(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(0.36f),
         )
-        Text(value, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(0.64f))
+        Text(
+            text = value,
+            style =
+                if (monospaceValue) {
+                    MaterialTheme.typography.bodyMedium.copy(fontFamily = monoFont)
+                } else {
+                    MaterialTheme.typography.bodyMedium
+                },
+            modifier = Modifier.weight(0.64f),
+        )
     }
 }
 
 @Composable
 private fun SectionTitle(title: String) {
-    Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+    Text(
+        title,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.primary,
+    )
 }
 
 @Composable
 private fun BadgeText(
     label: String,
     emphasized: Boolean = false,
+    accentColor: Color? = null,
 ) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val containerColor =
+        when {
+            accentColor != null -> accentColor.copy(alpha = 0.16f)
+            emphasized -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+            else -> surfaces.idleCard
+        }
+    val borderColor =
+        when {
+            accentColor != null -> accentColor.copy(alpha = 0.45f)
+            emphasized -> MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
+            else -> surfaces.hairline
+        }
+    val contentColor =
+        when {
+            accentColor != null -> accentColor
+            emphasized -> MaterialTheme.colorScheme.onPrimaryContainer
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        }
     Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = if (emphasized) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+        shape = RpShapes.pill,
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
     ) {
         Text(
             label,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
             style = MaterialTheme.typography.labelMedium,
-            color = if (emphasized) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = if (emphasized || accentColor != null) FontWeight.SemiBold else FontWeight.Medium,
+            color = contentColor,
         )
     }
 }

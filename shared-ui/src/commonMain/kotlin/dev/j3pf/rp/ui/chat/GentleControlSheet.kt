@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -45,7 +44,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,7 +59,10 @@ import dev.j3pf.rp.protocol.GentleSubagentItem
 import dev.j3pf.rp.protocol.GentleSubagentsState
 import dev.j3pf.rp.protocol.formatCompactTokens
 import dev.j3pf.rp.ui.components.RpModalBottomSheet
-import dev.j3pf.rp.ui.theme.RpColors
+import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
+import dev.j3pf.rp.ui.theme.RpShapes
+import dev.j3pf.rp.ui.theme.rpSemantic
+import dev.j3pf.rp.ui.theme.rpSurfaces
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToLong
@@ -278,7 +280,11 @@ fun GentleControlSheet(
     RpModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RpShapes.sheet,
     ) {
+        val surfaces = MaterialTheme.colorScheme.rpSurfaces
+        val semantic = MaterialTheme.colorScheme.rpSemantic
+
         Column(
             modifier =
                 Modifier
@@ -297,7 +303,7 @@ fun GentleControlSheet(
                     Text(
                         text = "Control Gentle",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                     )
                     Text(
                         text = "Permisos, revisión RDD, perfiles, sesiones y subagentes",
@@ -315,17 +321,20 @@ fun GentleControlSheet(
                 }
             }
 
+            HorizontalDivider(color = surfaces.hairline)
+
             val currentError = errorMessage
             if (!currentError.isNullOrBlank()) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = RpShapes.small,
+                    color = semantic.danger.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, semantic.danger.copy(alpha = 0.45f)),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
                         text = currentError,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        color = semantic.danger,
                         modifier = Modifier.padding(12.dp),
                     )
                 }
@@ -334,14 +343,15 @@ fun GentleControlSheet(
             val currentInfo = infoMessage
             if (!currentInfo.isNullOrBlank()) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RpShapes.small,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.40f)),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
                         text = currentInfo,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.padding(12.dp),
                     )
                 }
@@ -379,7 +389,7 @@ fun GentleControlSheet(
                     },
                 )
 
-                HorizontalDivider()
+                HorizontalDivider(color = surfaces.hairline)
 
                 // Section 2: RDD Review Mode
                 ReviewSection(
@@ -411,7 +421,7 @@ fun GentleControlSheet(
                 // Section 3: Profiles (when available or saved profiles exist)
                 val currentProfiles = profiles
                 if (currentProfiles != null && (currentProfiles.available || currentProfiles.items.isNotEmpty())) {
-                    HorizontalDivider()
+                    HorizontalDivider(color = surfaces.hairline)
                     ProfilesSection(
                         state = currentProfiles,
                         selectedMode = profileMode,
@@ -444,7 +454,7 @@ fun GentleControlSheet(
                     )
                 }
 
-                HorizontalDivider()
+                HorizontalDivider(color = surfaces.hairline)
 
                 // Section 4: Subagents
                 SubagentsSection(
@@ -473,7 +483,7 @@ fun GentleControlSheet(
                 // Section 5: Recent Sessions
                 val currentSessions = sessions
                 if (currentSessions != null && currentSessions.available && currentSessions.items.isNotEmpty()) {
-                    HorizontalDivider()
+                    HorizontalDivider(color = surfaces.hairline)
                     SessionsSection(
                         state = currentSessions,
                         busyAction = busyAction,
@@ -514,6 +524,10 @@ private fun PermissionsSection(
     busy: Boolean,
     onSelectMode: (String) -> Unit,
 ) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val semantic = MaterialTheme.colorScheme.rpSemantic
+    val monoFont = LocalRpMonoFontFamily.current
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -527,17 +541,21 @@ private fun PermissionsSection(
             )
             val currentMode = state?.mode
             if (!currentMode.isNullOrBlank()) {
-                Text(
-                    text = currentMode.uppercase(),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontFamily = FontFamily.Monospace,
-                    color =
-                        if (currentMode == "yolo" || currentMode == "super-yolo") {
-                            RpColors.warning
-                        } else {
-                            MaterialTheme.colorScheme.primary
-                        },
-                )
+                val isHighDanger = currentMode == "yolo" || currentMode == "super-yolo"
+                val badgeTint = if (isHighDanger) semantic.warning else MaterialTheme.colorScheme.primary
+                Surface(
+                    shape = RpShapes.extraSmall,
+                    color = badgeTint.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, badgeTint.copy(alpha = 0.40f)),
+                ) {
+                    Text(
+                        text = currentMode.uppercase(),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                        fontWeight = FontWeight.Bold,
+                        color = badgeTint,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                }
             }
         }
 
@@ -560,6 +578,7 @@ private fun PermissionsSection(
                     selected = selected,
                     enabled = !busy && !selected,
                     onClick = { onSelectMode(spec.id) },
+                    shape = RpShapes.pill,
                     label = { Text(spec.label) },
                     leadingIcon =
                         if (spec.elevated) {
@@ -570,11 +589,40 @@ private fun PermissionsSection(
                     colors =
                         if (spec.highDanger) {
                             FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = RpColors.warning.copy(alpha = 0.22f),
-                                selectedLabelColor = MaterialTheme.colorScheme.onSurface,
+                                containerColor = surfaces.idleCard,
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                selectedContainerColor = semantic.warning.copy(alpha = 0.20f),
+                                selectedLabelColor = semantic.warning,
+                                disabledSelectedContainerColor = semantic.warning.copy(alpha = 0.20f),
+                                disabledLabelColor =
+                                    if (selected) {
+                                        semantic.warning
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                             )
                         } else {
-                            FilterChipDefaults.filterChipColors()
+                            FilterChipDefaults.filterChipColors(
+                                containerColor = surfaces.idleCard,
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                selectedContainerColor =
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                disabledSelectedContainerColor =
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
+                                disabledLabelColor =
+                                    if (selected) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                            )
+                        },
+                    border =
+                        when {
+                            selected && spec.highDanger -> BorderStroke(1.dp, semantic.warning.copy(alpha = 0.60f))
+                            selected -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.60f))
+                            else -> BorderStroke(1.dp, surfaces.hairline)
                         },
                 )
             }
@@ -656,17 +704,43 @@ private fun ReviewSection(
             return
         }
 
+        val surfaces = MaterialTheme.colorScheme.rpSurfaces
+        val chipColors =
+            FilterChipDefaults.filterChipColors(
+                containerColor = surfaces.idleCard,
+                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
+                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val isClone = selectedScope == "clone"
             FilterChip(
-                selected = selectedScope == "clone",
+                selected = isClone,
                 enabled = !busy,
                 onClick = { onScopeChange("clone") },
+                shape = RpShapes.pill,
+                colors = chipColors,
+                border =
+                    if (isClone) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.60f))
+                    } else {
+                        BorderStroke(1.dp, surfaces.hairline)
+                    },
                 label = { Text("Este repositorio") },
             )
+            val isGlobal = selectedScope == "global"
             FilterChip(
-                selected = selectedScope == "global",
+                selected = isGlobal,
                 enabled = !busy,
                 onClick = { onScopeChange("global") },
+                shape = RpShapes.pill,
+                colors = chipColors,
+                border =
+                    if (isGlobal) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.60f))
+                    } else {
+                        BorderStroke(1.dp, surfaces.hairline)
+                    },
                 label = { Text("Global") },
             )
         }
@@ -691,6 +765,15 @@ private fun ProfilesSection(
     onSelectProfile: (String) -> Unit,
     onClearProfile: () -> Unit,
 ) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val chipColors =
+        FilterChipDefaults.filterChipColors(
+            containerColor = surfaces.idleCard,
+            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        )
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -703,23 +786,41 @@ private fun ProfilesSection(
                 fontWeight = FontWeight.SemiBold,
             )
             if (canClear) {
-                TextButton(enabled = !busy, onClick = onClearProfile) {
+                TextButton(enabled = !busy, onClick = onClearProfile, shape = RpShapes.pill) {
                     Text("Restablecer")
                 }
             }
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val isSession = selectedMode == "session"
             FilterChip(
-                selected = selectedMode == "session",
+                selected = isSession,
                 enabled = !busy,
                 onClick = { onModeChange("session") },
+                shape = RpShapes.pill,
+                colors = chipColors,
+                border =
+                    if (isSession) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.60f))
+                    } else {
+                        BorderStroke(1.dp, surfaces.hairline)
+                    },
                 label = { Text("Esta sesión") },
             )
+            val isDefault = selectedMode == "default"
             FilterChip(
-                selected = selectedMode == "default",
+                selected = isDefault,
                 enabled = !busy,
                 onClick = { onModeChange("default") },
+                shape = RpShapes.pill,
+                colors = chipColors,
+                border =
+                    if (isDefault) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.60f))
+                    } else {
+                        BorderStroke(1.dp, surfaces.hairline)
+                    },
                 label = { Text("Por defecto") },
                 leadingIcon = {
                     Icon(Icons.Filled.Lock, contentDescription = "Requiere biometría", modifier = Modifier.size(16.dp))
@@ -744,6 +845,14 @@ private fun ProfilesSection(
                         selected = isActive,
                         enabled = !busy && canApply,
                         onClick = { onSelectProfile(name) },
+                        shape = RpShapes.pill,
+                        colors = chipColors,
+                        border =
+                            if (isActive) {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.60f))
+                            } else {
+                                BorderStroke(1.dp, surfaces.hairline)
+                            },
                         label = { Text(name) },
                     )
                 }
@@ -808,11 +917,26 @@ private fun SubagentControlCard(
     anyBusy: Boolean,
     onCancel: () -> Unit,
 ) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val semantic = MaterialTheme.colorScheme.rpSemantic
+    val monoFont = LocalRpMonoFontFamily.current
     val isActive = item.status.lowercase() in ACTIVE_SUBAGENT_STATUSES
+    val statusColor =
+        when (item.status.lowercase()) {
+            "running", "queued", "waiting" -> semantic.working
+            "failed", "timed_out" -> semantic.danger
+            "done", "completed" -> semantic.success
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        }
     Surface(
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RpShapes.card,
+        border =
+            if (isActive) {
+                BorderStroke(1.dp, Brush.verticalGradient(listOf(surfaces.topHighlight, surfaces.hairline)))
+            } else {
+                BorderStroke(1.dp, surfaces.hairline)
+            },
+        color = if (isActive) surfaces.activeCard else surfaces.idleCard,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -824,7 +948,7 @@ private fun SubagentControlCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(
                         text = item.agent.ifBlank { item.id },
                         style = MaterialTheme.typography.bodyMedium,
@@ -842,24 +966,25 @@ private fun SubagentControlCard(
                         Text(
                             text = meta,
                             style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = monoFont,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
-                Text(
-                    text = item.status.uppercase(),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Medium,
-                    color =
-                        when (item.status.lowercase()) {
-                            "running", "queued", "waiting" -> MaterialTheme.colorScheme.primary
-                            "failed", "timed_out" -> MaterialTheme.colorScheme.error
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                )
+                Surface(
+                    shape = RpShapes.extraSmall,
+                    color = statusColor.copy(alpha = 0.16f),
+                ) {
+                    Text(
+                        text = item.status.uppercase(),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                        fontWeight = FontWeight.SemiBold,
+                        color = statusColor,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
             }
 
             Row(
@@ -884,7 +1009,7 @@ private fun SubagentControlCard(
                     }.joinToString(" · ")
                 Text(
                     text = stats,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                     maxLines = 1,
@@ -895,9 +1020,11 @@ private fun SubagentControlCard(
                     OutlinedButton(
                         onClick = onCancel,
                         enabled = !anyBusy,
+                        shape = RpShapes.pill,
+                        border = BorderStroke(1.dp, semantic.danger.copy(alpha = 0.50f)),
                         colors =
                             ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error,
+                                contentColor = semantic.danger,
                             ),
                     ) {
                         if (cancelling) {
@@ -943,15 +1070,27 @@ private fun SessionControlRow(
     canSwitch: Boolean,
     onSwitch: () -> Unit,
 ) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val monoFont = LocalRpMonoFontFamily.current
+
     Surface(
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        color =
+        shape = RpShapes.card,
+        border =
             if (item.current) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                BorderStroke(
+                    1.dp,
+                    Brush.verticalGradient(
+                        listOf(
+                            surfaces.topHighlight,
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                            surfaces.hairline,
+                        ),
+                    ),
+                )
             } else {
-                MaterialTheme.colorScheme.surfaceContainerLow
+                BorderStroke(1.dp, surfaces.hairline)
             },
+        color = if (item.current) surfaces.activeCard else surfaces.idleCard,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -976,7 +1115,7 @@ private fun SessionControlRow(
                 if (meta.isNotEmpty()) {
                     Text(
                         text = meta,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -984,7 +1123,12 @@ private fun SessionControlRow(
                 }
             }
             if (!item.current && canSwitch) {
-                OutlinedButton(onClick = onSwitch, enabled = !switching) {
+                OutlinedButton(
+                    onClick = onSwitch,
+                    enabled = !switching,
+                    shape = RpShapes.pill,
+                    border = BorderStroke(1.dp, surfaces.hairline),
+                ) {
                     if (switching) {
                         CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                     } else {

@@ -54,7 +54,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,8 +68,11 @@ import dev.j3pf.rp.ui.agents.cardOrbitPhase
 import dev.j3pf.rp.ui.agents.inlinePromptBannerText
 import dev.j3pf.rp.ui.agents.resolveAgentCardDisplayMetadata
 import dev.j3pf.rp.ui.theme.LocalReducedMotion
+import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
+import dev.j3pf.rp.ui.theme.RpShapes
 import dev.j3pf.rp.ui.theme.rememberIsAppForeground
 import dev.j3pf.rp.ui.theme.rpSemantic
+import dev.j3pf.rp.ui.theme.rpSurfaces
 import dev.j3pf.rp.ui.util.LocalSearchHighlight
 import dev.j3pf.rp.ui.util.formatInlinePreviewMarkdown
 import dev.j3pf.rp.ui.util.highlightSearchQuery
@@ -159,13 +161,16 @@ fun MultitaskSwitcherOverlay(
         }
     }
 
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val monoFont = LocalRpMonoFontFamily.current
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.background.copy(alpha = 0.96f),
+            color = MaterialTheme.colorScheme.background.copy(alpha = 0.97f),
         ) {
             Column(
                 modifier =
@@ -183,7 +188,8 @@ fun MultitaskSwitcherOverlay(
                     Surface(
                         onClick = onDismiss,
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        color = surfaces.activeCard,
+                        border = BorderStroke(1.dp, surfaces.hairline),
                     ) {
                         Box(
                             modifier = Modifier.size(38.dp),
@@ -198,8 +204,13 @@ fun MultitaskSwitcherOverlay(
                     }
 
                     Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RpShapes.large,
+                        color = surfaces.activeCard,
+                        border =
+                            BorderStroke(
+                                width = 1.dp,
+                                brush = Brush.verticalGradient(listOf(surfaces.topHighlight, surfaces.hairline)),
+                            ),
                         modifier = Modifier.weight(1f),
                     ) {
                         Column(
@@ -220,7 +231,7 @@ fun MultitaskSwitcherOverlay(
                                     currentAgent?.let {
                                         "${it.machineName.ifBlank { "PC" }} · ${folderNameOf(it)}"
                                     } ?: "${agents.size} sesiones",
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -230,9 +241,9 @@ fun MultitaskSwitcherOverlay(
 
                     Surface(
                         onClick = { onGroupingModeChange(groupingMode.toggled()) },
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                        shape = RpShapes.pill,
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -346,9 +357,16 @@ fun MultitaskSwitcherOverlay(
                         Box {
                             Surface(
                                 onClick = { if (machineOptions.size > 1) machineMenuExpanded = true },
-                                shape = RoundedCornerShape(24.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                                shape = RpShapes.pill,
+                                color = surfaces.activeCard,
+                                border =
+                                    BorderStroke(
+                                        width = 1.dp,
+                                        brush =
+                                            Brush.verticalGradient(
+                                                listOf(surfaces.topHighlight, surfaces.hairline),
+                                            ),
+                                    ),
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -480,14 +498,6 @@ private fun MultitaskGridRow(
     }
 }
 
-private val GalleryTerminalBg = Color(0xFF0B0F17)
-private val GalleryTerminalHeaderBg = Color(0xFF111724)
-private val GalleryTerminalText = Color(0xFFD6DCE5)
-private val GalleryTerminalMuted = Color(0xFF7B879B)
-private val GalleryTerminalAccent = Color(0xFF60A5FA)
-private val GalleryTerminalCode = Color(0xFF93C5FD)
-private val GalleryTerminalCodeBg = Color(0xFF1E293B)
-
 private fun galleryLauncherAccent(launcher: String?): Color =
     when (launcher?.lowercase()) {
         "claude", "claude-code" -> Color(0xFFF97316)
@@ -537,19 +547,23 @@ fun AgentGalleryTile(
     onLongClick: (() -> Unit)? = null,
     pinned: Boolean = false,
 ) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
     val semantic = MaterialTheme.colorScheme.rpSemantic
+    val monoFont = LocalRpMonoFontFamily.current
+    val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val accentColor = MaterialTheme.colorScheme.primary
     val isWorking = (agent.status == AgentStatus.WORKING || agent.status == AgentStatus.COMPACTING) && agent.online
     val isWaiting = (agent.openPromptCount > 0 || agent.status == AgentStatus.WAITING_INPUT) && agent.online
     val isDone = agent.status == AgentStatus.DONE && agent.online
 
     val statusColor =
         when {
-            !agent.online -> GalleryTerminalMuted
+            !agent.online -> mutedColor
             isWaiting -> semantic.warning
             isWorking -> semantic.working
             agent.status == AgentStatus.ERROR -> semantic.danger
             isDone -> semantic.success
-            else -> GalleryTerminalMuted
+            else -> mutedColor
         }
 
     val pulseAlpha =
@@ -567,17 +581,37 @@ fun AgentGalleryTile(
         }
 
     val useNeonOrbit = isWorking && !reducedMotion && !isCurrent
-    val borderColor =
-        when {
-            isCurrent -> Color.White.copy(alpha = 0.88f)
-            isWaiting || isWorking || isDone -> statusColor.copy(alpha = pulseAlpha)
-            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val cardContainerColor =
+        if (isCurrent || isWorking || isWaiting) {
+            surfaces.activeCard
+        } else {
+            surfaces.idleCard
         }
-    val borderWidth = if (isCurrent || isWaiting || isWorking) 1.5.dp else 1.dp
+    val cardBorder =
+        when {
+            useNeonOrbit -> null
+            isCurrent ->
+                BorderStroke(
+                    width = 1.5.dp,
+                    brush =
+                        Brush.verticalGradient(
+                            listOf(
+                                surfaces.topHighlight,
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                                surfaces.hairline,
+                            ),
+                        ),
+                )
+            isWaiting || isWorking || isDone -> BorderStroke(1.5.dp, statusColor.copy(alpha = pulseAlpha))
+            else -> BorderStroke(1.dp, surfaces.hairline)
+        }
     val neonOrbitModifier =
         if (useNeonOrbit) {
             Modifier.drawWithCache {
-                val radius = maxOf(size.width, size.height) * 0.62f
+                if (size.minDimension <= 0f) {
+                    return@drawWithCache onDrawWithContent { drawContent() }
+                }
+                val radius = (maxOf(size.width, size.height) * 0.62f).coerceAtLeast(1f)
                 val corner = CornerRadius(16.dp.toPx(), 16.dp.toPx())
                 val glowStroke = Stroke(width = 3.5.dp.toPx())
                 val coreStroke = Stroke(width = 1.6.dp.toPx())
@@ -590,7 +624,7 @@ fun AgentGalleryTile(
                                 Color.Transparent,
                             ),
                         center = Offset.Zero,
-                        radius = radius * 1.1f,
+                        radius = (radius * 1.1f).coerceAtLeast(1f),
                     )
                 val coreBrush =
                     Brush.radialGradient(
@@ -669,21 +703,21 @@ fun AgentGalleryTile(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        // Rex-inspired dark mini-terminal preview window
+        // Dark Precision mini-terminal preview window
         Surface(
             modifier =
                 Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RpShapes.medium)
                     .then(neonOrbitModifier)
                     .combinedClickable(
                         onClick = onClick,
                         onLongClick = onLongClick,
                     ),
-            shape = RoundedCornerShape(16.dp),
-            color = GalleryTerminalBg,
-            border = if (useNeonOrbit) null else BorderStroke(borderWidth, borderColor),
+            shape = RpShapes.medium,
+            color = cardContainerColor,
+            border = cardBorder,
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 val oscProgress = agent.progress?.takeIf { agent.online && it in 0..100 }
@@ -692,7 +726,7 @@ fun AgentGalleryTile(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .background(GalleryTerminalHeaderBg)
+                            .background(surfaces.insetBlock)
                             .padding(horizontal = 8.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -724,9 +758,9 @@ fun AgentGalleryTile(
                     val galleryQuery = LocalSearchHighlight.current.query
                     Text(
                         text = remember(headerText, galleryQuery) { highlightSearchQuery(headerText, galleryQuery) },
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = monoFont,
                         fontSize = 9.sp,
-                        color = GalleryTerminalMuted,
+                        color = mutedColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
@@ -740,37 +774,37 @@ fun AgentGalleryTile(
                     if (isWorktree) {
                         Text(
                             text = "wt",
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = monoFont,
                             fontSize = 8.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = GalleryTerminalCode,
+                            color = accentColor,
                             maxLines = 1,
                         )
                     }
                     if (oscProgress != null) {
                         Text(
                             text = "$oscProgress%",
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = monoFont,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = GalleryTerminalAccent,
+                            color = accentColor,
                             maxLines = 1,
                         )
                     } else if (firstPort != null) {
                         Text(
                             text = ":${firstPort.port}",
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = monoFont,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = GalleryTerminalAccent,
+                            color = accentColor,
                             maxLines = 1,
                         )
                     } else if (ctxPct != null && ctxPct > 0) {
                         Text(
                             text = "$ctxPct%",
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = monoFont,
                             fontSize = 9.sp,
-                            color = GalleryTerminalMuted,
+                            color = mutedColor,
                             maxLines = 1,
                         )
                     }
@@ -780,8 +814,8 @@ fun AgentGalleryTile(
                     androidx.compose.material3.LinearProgressIndicator(
                         progress = { oscProgress / 100f },
                         modifier = Modifier.fillMaxWidth().height(2.5.dp),
-                        color = GalleryTerminalAccent,
-                        trackColor = Color.White.copy(alpha = 0.08f),
+                        color = accentColor,
+                        trackColor = surfaces.hairline,
                     )
                 } else {
                     Box(
@@ -789,7 +823,7 @@ fun AgentGalleryTile(
                             Modifier
                                 .fillMaxWidth()
                                 .height(1.dp)
-                                .background(Color.White.copy(alpha = 0.06f)),
+                                .background(surfaces.hairline),
                     )
                 }
 
@@ -854,11 +888,11 @@ fun AgentGalleryTile(
                     if (!activeTask.isNullOrBlank()) {
                         Text(
                             text = "▶ $activeTask",
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = monoFont,
                             fontSize = 9.5.sp,
                             lineHeight = 12.5.sp,
                             fontWeight = FontWeight.Medium,
-                            color = GalleryTerminalAccent,
+                            color = accentColor,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -873,8 +907,10 @@ fun AgentGalleryTile(
                             else -> "Listo para instrucciones"
                         }
                     val previewQuery = LocalSearchHighlight.current.query
+                    val boldColor = MaterialTheme.colorScheme.onSurface
+                    val codeBgColor = surfaces.insetBlock
                     val formattedPreview =
-                        remember(previewText, agent.redacted, previewQuery) {
+                        remember(previewText, agent.redacted, previewQuery, boldColor, accentColor, codeBgColor) {
                             if (agent.redacted || agent.lastMessagePreview.isNullOrBlank()) {
                                 AnnotatedString(previewText)
                             } else {
@@ -882,9 +918,9 @@ fun AgentGalleryTile(
                                     annotated =
                                         formatInlinePreviewMarkdown(
                                             raw = previewText,
-                                            boldColor = Color.White,
-                                            codeColor = GalleryTerminalCode,
-                                            codeBgColor = GalleryTerminalCodeBg,
+                                            boldColor = boldColor,
+                                            codeColor = accentColor,
+                                            codeBgColor = codeBgColor,
                                         ),
                                     query = previewQuery,
                                 )
@@ -892,14 +928,14 @@ fun AgentGalleryTile(
                         }
                     Text(
                         text = formattedPreview,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = monoFont,
                         fontSize = 9.5.sp,
                         lineHeight = 12.5.sp,
                         color =
                             if (agent.redacted || agent.lastMessagePreview.isNullOrBlank()) {
-                                GalleryTerminalMuted
+                                mutedColor
                             } else {
-                                GalleryTerminalText
+                                MaterialTheme.colorScheme.onSurface
                             },
                         maxLines = if (openPrompt != null) 4 else 6,
                         overflow = TextOverflow.Ellipsis,
@@ -910,9 +946,9 @@ fun AgentGalleryTile(
                 if (!modelShort.isNullOrBlank()) {
                     Text(
                         text = modelShort,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = monoFont,
                         fontSize = 8.5.sp,
-                        color = GalleryTerminalMuted.copy(alpha = 0.72f),
+                        color = mutedColor.copy(alpha = 0.78f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 5.dp),
@@ -991,7 +1027,7 @@ fun AgentGalleryTile(
                         text = "${agent.openPromptCount}",
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color.Black,
+                        color = semantic.onWarning,
                     )
                 }
             }

@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
@@ -39,6 +38,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.j3pf.rp.data.repo.AppSettings
 import dev.j3pf.rp.ui.components.RpModalBottomSheet
+import dev.j3pf.rp.ui.theme.RpShapes
+import dev.j3pf.rp.ui.theme.rpSurfaces
 
 internal fun addPromptSnippet(
     current: List<String>,
@@ -69,8 +70,10 @@ fun PromptSnippetsSheet(
 
     RpModalBottomSheet(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shape = RpShapes.sheet,
     ) {
+        val surfaces = MaterialTheme.colorScheme.rpSurfaces
+
         Column(
             modifier =
                 Modifier
@@ -88,7 +91,7 @@ fun PromptSnippetsSheet(
                     Text(
                         text = "Plantillas de prompt",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                     )
                     Text(
                         text = "Toca una plantilla para insertarla en el chat",
@@ -110,11 +113,13 @@ fun PromptSnippetsSheet(
                     value = draftSnippet,
                     onValueChange = { draftSnippet = it.take(500) },
                     placeholder = { Text("Nueva plantilla rápida…", style = MaterialTheme.typography.bodySmall) },
+                    shape = RpShapes.card,
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
                 Button(
                     enabled = draftSnippet.trim().isNotEmpty(),
+                    shape = RpShapes.pill,
                     onClick = {
                         onUpdateSnippets(addPromptSnippet(snippets, draftSnippet))
                         draftSnippet = ""
@@ -124,7 +129,7 @@ fun PromptSnippetsSheet(
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            HorizontalDivider(color = surfaces.hairline)
 
             if (snippets.isEmpty()) {
                 Column(
@@ -137,7 +142,10 @@ fun PromptSnippetsSheet(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    TextButton(onClick = { onUpdateSnippets(AppSettings.DEFAULT_PROMPT_SNIPPETS) }) {
+                    TextButton(
+                        onClick = { onUpdateSnippets(AppSettings.DEFAULT_PROMPT_SNIPPETS) },
+                        shape = RpShapes.pill,
+                    ) {
                         Text("Restaurar predeterminadas")
                     }
                 }
@@ -148,13 +156,13 @@ fun PromptSnippetsSheet(
                 ) {
                     itemsIndexed(snippets, key = { idx, item -> "$idx:$item" }) { index, snippet ->
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                            shape = RpShapes.card,
+                            color = surfaces.idleCard,
+                            border = BorderStroke(1.dp, surfaces.hairline),
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RpShapes.card)
                                     .clickable {
                                         onSelectSnippet(snippet)
                                         onDismiss()

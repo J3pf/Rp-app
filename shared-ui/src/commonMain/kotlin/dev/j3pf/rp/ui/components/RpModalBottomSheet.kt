@@ -4,13 +4,16 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -21,11 +24,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -33,6 +41,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import dev.j3pf.rp.ui.theme.RpShapes
+import dev.j3pf.rp.ui.theme.rpSurfaces
 import kotlinx.coroutines.launch
 
 /**
@@ -149,6 +159,30 @@ internal class RpSheetDragController(
         }
 }
 
+@Composable
+private fun RpSheetDragHandle(modifier: Modifier = Modifier) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val pillColor =
+        if (isDark) {
+            surfaces.topHighlight.copy(alpha = 0.28f)
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.30f)
+        }
+    Box(
+        modifier = modifier.padding(top = 12.dp, bottom = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .size(width = 36.dp, height = 4.dp)
+                    .clip(RpShapes.pill)
+                    .background(pillColor),
+        )
+    }
+}
+
 /**
  * Shared `ModalBottomSheet` wrapper that disables Material 3's internal vertical
  * sheet gestures (`sheetGesturesEnabled = false`) and replaces them with a
@@ -165,11 +199,12 @@ fun RpModalBottomSheet(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    shape: Shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-    containerColor: Color = BottomSheetDefaults.ContainerColor,
-    dragHandle: @Composable (() -> Unit)? = { BottomSheetDefaults.DragHandle() },
+    shape: Shape = RpShapes.sheet,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    dragHandle: @Composable (() -> Unit)? = { RpSheetDragHandle() },
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val topHighlight = MaterialTheme.colorScheme.rpSurfaces.topHighlight
     val dragOffsetY = remember { Animatable(0f) }
     val coroutineScope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -227,7 +262,29 @@ fun RpModalBottomSheet(
                 .onSizeChanged { size ->
                     if (size.height > 0) sheetHeightPx = size.height.toFloat()
                 }.graphicsLayer { translationY = dragOffsetY.value }
-                .nestedScroll(nestedScrollConnection)
+                .drawWithContent {
+                    drawContent()
+                    val inset = 24.dp.toPx()
+                    if (size.width > inset * 2f && size.height > 0f) {
+                        val y = 0.5.dp.toPx()
+                        drawLine(
+                            brush =
+                                Brush.horizontalGradient(
+                                    colors =
+                                        listOf(
+                                            Color.Transparent,
+                                            topHighlight,
+                                            Color.Transparent,
+                                        ),
+                                    startX = inset,
+                                    endX = size.width - inset,
+                                ),
+                            start = Offset(inset, y),
+                            end = Offset(size.width - inset, y),
+                            strokeWidth = 1.dp.toPx(),
+                        )
+                    }
+                }.nestedScroll(nestedScrollConnection)
                 .draggable(
                     state = dragState,
                     orientation = Orientation.Vertical,

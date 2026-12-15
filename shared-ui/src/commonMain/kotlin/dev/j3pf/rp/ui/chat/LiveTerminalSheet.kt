@@ -1,6 +1,6 @@
 package dev.j3pf.rp.ui.chat
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -21,8 +22,10 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,7 +45,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,6 +52,10 @@ import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.HostTermInputResult
 import dev.j3pf.rp.protocol.HostTermSnapshotResult
 import dev.j3pf.rp.ui.components.RpModalBottomSheet
+import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
+import dev.j3pf.rp.ui.theme.RpShapes
+import dev.j3pf.rp.ui.theme.rpSemantic
+import dev.j3pf.rp.ui.theme.rpSurfaces
 import dev.j3pf.rp.ui.util.currentTimeMillis
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -212,7 +218,12 @@ fun LiveTerminalSheet(
     RpModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RpShapes.sheet,
     ) {
+        val surfaces = MaterialTheme.colorScheme.rpSurfaces
+        val semantic = MaterialTheme.colorScheme.rpSemantic
+        val monoFont = LocalRpMonoFontFamily.current
+
         Column(
             modifier =
                 Modifier
@@ -220,7 +231,7 @@ fun LiveTerminalSheet(
                     .fillMaxHeight(0.88f)
                     .imePadding()
                     .navigationBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
@@ -232,11 +243,11 @@ fun LiveTerminalSheet(
                     Text(
                         text = "Terminal en vivo",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                     )
                     Text(
                         text = "Pane $paneId · actualizando cada 1 s",
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -248,6 +259,8 @@ fun LiveTerminalSheet(
                 }
             }
 
+            HorizontalDivider(color = surfaces.hairline)
+
             val bannerError =
                 when {
                     inputError != null && snapshotError != null && inputError != snapshotError ->
@@ -256,8 +269,9 @@ fun LiveTerminalSheet(
                 }
             if (bannerError != null) {
                 Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    shape = MaterialTheme.shapes.small,
+                    color = semantic.danger.copy(alpha = 0.14f),
+                    shape = RpShapes.small,
+                    border = BorderStroke(1.dp, semantic.danger.copy(alpha = 0.45f)),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
@@ -270,7 +284,7 @@ fun LiveTerminalSheet(
                     ) {
                         Text(
                             text = bannerError,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            color = semantic.danger,
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.weight(1f).padding(vertical = 4.dp),
                         )
@@ -282,7 +296,7 @@ fun LiveTerminalSheet(
                                 Icon(
                                     Icons.Filled.Close,
                                     contentDescription = "Descartar error",
-                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    tint = semantic.danger,
                                     modifier = Modifier.size(16.dp),
                                 )
                             }
@@ -291,36 +305,50 @@ fun LiveTerminalSheet(
                 }
             }
 
-            Box(
+            Surface(
+                shape = RpShapes.card,
+                color = Color(0xFF0D111A),
+                border = BorderStroke(1.dp, surfaces.hairline),
                 modifier =
                     Modifier
                         .weight(1f)
-                        .fillMaxWidth()
-                        .background(Color(0xFF0E1117), MaterialTheme.shapes.medium)
-                        .padding(10.dp),
+                        .fillMaxWidth(),
             ) {
-                if (loading && content.isEmpty()) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.align(Alignment.Center).size(28.dp),
-                        color = Color(0xFF8BE9FD),
-                    )
-                } else {
-                    SelectionContainer {
-                        Text(
-                            text = content.ifEmpty { "(sin salida en el pane)" },
-                            color = Color(0xFFE6EDF3),
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp,
-                            modifier =
-                                Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(scrollState),
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .padding(12.dp),
+                ) {
+                    if (loading && content.isEmpty()) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.align(Alignment.Center).size(28.dp),
+                            color = MaterialTheme.colorScheme.primary,
                         )
+                    } else {
+                        SelectionContainer {
+                            Text(
+                                text = content.ifEmpty { "(sin salida en el pane)" },
+                                color = Color(0xFFE6EDF3),
+                                fontFamily = monoFont,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                                modifier =
+                                    Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(scrollState),
+                            )
+                        }
                     }
                 }
             }
 
+            val keyChipColors =
+                AssistChipDefaults.assistChipColors(
+                    containerColor = surfaces.activeCard,
+                    labelColor = MaterialTheme.colorScheme.onSurface,
+                )
+            val keyChipBorder = BorderStroke(1.dp, surfaces.hairline)
             Row(
                 modifier =
                     Modifier
@@ -358,17 +386,21 @@ fun LiveTerminalSheet(
                             }
                         },
                         enabled = !sending,
+                        shape = RpShapes.pill,
+                        colors = keyChipColors,
+                        border = keyChipBorder,
                         label = {
                             Text(
                                 text = label,
                                 style = MaterialTheme.typography.labelSmall,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = monoFont,
                             )
                         },
                     )
                 }
             }
 
+            val canSendInput = !sending && inputText.isNotEmpty()
             Row(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -378,41 +410,60 @@ fun LiveTerminalSheet(
                     value = inputText,
                     onValueChange = { inputText = it },
                     placeholder = { Text("Enviar comando o texto + Enter…", style = MaterialTheme.typography.bodySmall) },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = monoFont),
+                    shape = RpShapes.pill,
                     singleLine = true,
                     enabled = !sending,
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(
-                    enabled = !sending && inputText.isNotEmpty(),
-                    onClick = {
-                        val payload = inputText
-                        sending = true
-                        scope.launch {
-                            var delivered = false
-                            try {
-                                onInput(payload, listOf("Enter"))
-                                    .onSuccess { res ->
-                                        if (res.ok) {
-                                            inputText = ""
-                                            inputError = null
-                                            delivered = true
-                                        } else {
-                                            inputError = res.error ?: "No se pudo enviar entrada"
-                                        }
-                                    }.onFailure { err ->
-                                        inputError = err.message ?: "Error al enviar entrada"
-                                    }
-                            } finally {
-                                sending = false
-                            }
-                            if (delivered) {
-                                delay(150L)
-                                fetchSnapshot()
-                            }
-                        }
-                    },
+                Surface(
+                    shape = CircleShape,
+                    color = if (canSendInput) MaterialTheme.colorScheme.primary else surfaces.idleCard,
+                    contentColor =
+                        if (canSendInput) {
+                            MaterialTheme.colorScheme.onPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    border = if (canSendInput) null else BorderStroke(1.dp, surfaces.hairline),
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Enviar a la terminal")
+                    IconButton(
+                        enabled = canSendInput,
+                        onClick = {
+                            val payload = inputText
+                            sending = true
+                            scope.launch {
+                                var delivered = false
+                                try {
+                                    onInput(payload, listOf("Enter"))
+                                        .onSuccess { res ->
+                                            if (res.ok) {
+                                                inputText = ""
+                                                inputError = null
+                                                delivered = true
+                                            } else {
+                                                inputError = res.error ?: "No se pudo enviar entrada"
+                                            }
+                                        }.onFailure { err ->
+                                            inputError = err.message ?: "Error al enviar entrada"
+                                        }
+                                } finally {
+                                    sending = false
+                                }
+                                if (delivered) {
+                                    delay(150L)
+                                    fetchSnapshot()
+                                }
+                            }
+                        },
+                        modifier = Modifier.size(44.dp),
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.Send,
+                            contentDescription = "Enviar a la terminal",
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
             }
         }

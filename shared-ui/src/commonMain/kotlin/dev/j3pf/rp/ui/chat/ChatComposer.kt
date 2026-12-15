@@ -61,7 +61,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -69,6 +68,7 @@ import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.Delivery
 import dev.j3pf.rp.protocol.HostFileEntry
 import dev.j3pf.rp.ui.components.horizontalEdgeFade
+import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
 import dev.j3pf.rp.ui.theme.RpShapes
 import dev.j3pf.rp.ui.theme.rpSurfaces
 
@@ -265,6 +265,7 @@ fun ChatComposer(
 
     val canSendNow = canSend && (text.isNotBlank() || attachments.isNotEmpty())
     val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val monoFont = LocalRpMonoFontFamily.current
 
     Surface(
         shape = RoundedCornerShape(24.dp),
@@ -503,7 +504,7 @@ fun ChatComposer(
                                     text = if (desc != null) "$cmd · $desc" else cmd,
                                     style =
                                         MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = FontFamily.Monospace,
+                                            fontFamily = monoFont,
                                             fontSize = 11.sp,
                                         ),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -579,7 +580,7 @@ fun ChatComposer(
                                 text = action.label,
                                 style =
                                     MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = FontFamily.Monospace,
+                                        fontFamily = monoFont,
                                         fontSize = 11.sp,
                                     ),
                                 color =

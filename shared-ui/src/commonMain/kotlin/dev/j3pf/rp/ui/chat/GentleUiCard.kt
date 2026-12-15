@@ -1,9 +1,9 @@
 package dev.j3pf.rp.ui.chat
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,11 +53,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -70,6 +71,11 @@ import dev.j3pf.rp.chat.FormField
 import dev.j3pf.rp.chat.GentleUiSpec
 import dev.j3pf.rp.chat.GentleUiSurface
 import dev.j3pf.rp.chat.ReviewFile
+import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
+import dev.j3pf.rp.ui.theme.RpSemanticColors
+import dev.j3pf.rp.ui.theme.RpShapes
+import dev.j3pf.rp.ui.theme.rpSemantic
+import dev.j3pf.rp.ui.theme.rpSurfaces
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -162,15 +168,6 @@ private val ChartPalette =
         Color(0xFFFB7185),
     )
 
-private val DiffAddBg = Color(0x2622C55E)
-private val DiffAddFg = Color(0xFF4ADE80)
-private val DiffDelBg = Color(0x26EF4444)
-private val DiffDelFg = Color(0xFFF87171)
-
-private val StatusSuccess = Color(0xFF22C55E)
-private val StatusWarning = Color(0xFFF59E0B)
-private val StatusError = Color(0xFFEF4444)
-
 @Composable
 internal fun GentleUiCard(
     surface: GentleUiSurface,
@@ -183,26 +180,30 @@ internal fun GentleUiCard(
     val checklistState = remember(surface.id, surface.version) { ChecklistUiState(mutableStateMapOf()) }
     val formState = remember(surface.id, surface.version) { FormUiState(mutableStateMapOf()) }
 
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val monoFont = LocalRpMonoFontFamily.current
     val vPad =
         when (spacingMode) {
             "compact" -> 3.dp
             "spacious" -> 8.dp
             else -> 5.dp
         }
-    val shape = RoundedCornerShape(12.dp)
-    val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
 
     Surface(
         modifier =
             modifier
                 .fillMaxWidth()
-                .padding(vertical = vPad)
-                .border(1.dp, borderColor, shape),
-        shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        tonalElevation = 1.dp,
+                .padding(vertical = vPad),
+        shape = RpShapes.card,
+        color = if (surface.closed) surfaces.idleCard else surfaces.activeCard,
+        border =
+            if (surface.closed) {
+                BorderStroke(1.dp, surfaces.hairline)
+            } else {
+                BorderStroke(1.dp, Brush.verticalGradient(listOf(surfaces.topHighlight, surfaces.hairline)))
+            },
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(10.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
             GentleUiHeader(
                 surface = surface,
                 expanded = expanded,
@@ -211,7 +212,7 @@ internal fun GentleUiCard(
             )
             AnimatedVisibility(visible = expanded) {
                 Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                    HorizontalDivider(color = borderColor.copy(alpha = 0.5f))
+                    HorizontalDivider(color = surfaces.hairline)
                     Spacer(Modifier.height(8.dp))
                     GentleUiBody(
                         surface = surface,
@@ -233,9 +234,9 @@ internal fun GentleUiCard(
         ) {
             Surface(
                 modifier = Modifier.fillMaxSize().padding(12.dp),
-                shape = RoundedCornerShape(16.dp),
+                shape = RpShapes.medium,
                 color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 4.dp,
+                border = BorderStroke(1.dp, surfaces.hairline),
             ) {
                 Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
                     Row(
@@ -247,21 +248,24 @@ internal fun GentleUiCard(
                         Text(
                             text = surface.title,
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
                         Text(
                             text = "v${surface.version}",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         IconButton(onClick = { fullscreen = false }, modifier = Modifier.size(32.dp)) {
                             Icon(Icons.Filled.Close, contentDescription = "Cerrar")
                         }
                     }
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                    HorizontalDivider(
+                        color = surfaces.hairline,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
                     Box(
                         modifier =
                             Modifier
@@ -321,10 +325,13 @@ private fun GentleUiHeader(
                 )
             }
         }
+        val surfaces = MaterialTheme.colorScheme.rpSurfaces
+        val monoFont = LocalRpMonoFontFamily.current
         if (surface.closed) {
             Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RpShapes.extraSmall,
+                color = surfaces.insetBlock,
+                border = BorderStroke(1.dp, surfaces.hairline),
             ) {
                 Text(
                     text = "Cerrada",
@@ -336,7 +343,7 @@ private fun GentleUiHeader(
         } else {
             Text(
                 text = "v${surface.version}",
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             IconButton(onClick = onOpenFullscreen, modifier = Modifier.size(28.dp)) {
@@ -374,13 +381,15 @@ private fun GentleUiKindBadge(kind: String) {
             "html" -> "HTML"
             else -> kind.uppercase().take(10)
         }
+    val monoFont = LocalRpMonoFontFamily.current
     Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+        shape = RpShapes.extraSmall,
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onPrimaryContainer,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -474,6 +483,8 @@ private fun ChecklistBody(
         return t to d
     }
 
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val semantic = MaterialTheme.colorScheme.rpSemantic
     val (total, done) = countItems(spec.items)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (total > 0) {
@@ -481,8 +492,8 @@ private fun ChecklistBody(
             LinearProgressIndicator(
                 progress = { progress },
                 modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
-                color = if (done == total) StatusSuccess else MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                color = if (done == total) semantic.success else MaterialTheme.colorScheme.primary,
+                trackColor = surfaces.hairline,
             )
         }
         val visible = if (compact) spec.items.take(12) else spec.items
@@ -517,6 +528,8 @@ private fun ChecklistBody(
                         onSendAction(formatChecklistReply(title, spec.items, overrides))
                         state.sent = true
                     },
+                    shape = RpShapes.pill,
+                    border = BorderStroke(1.dp, surfaces.hairline),
                 ) {
                     Text(if (state.sent) "Estado enviado ✓" else "Enviar estado al chat")
                 }
@@ -539,11 +552,12 @@ private fun ChecklistItemRow(
             overrides.containsKey(item.id) -> if (effectiveDone) "done" else "pending"
             else -> item.status
         }
+    val semantic = MaterialTheme.colorScheme.rpSemantic
     val (glyph, tint) =
         when (effectiveStatus) {
-            "done" -> "✓" to StatusSuccess
-            "running" -> "●" to MaterialTheme.colorScheme.primary
-            "failed" -> "✕" to StatusError
+            "done" -> "✓" to semantic.success
+            "running" -> "●" to semantic.working
+            "failed" -> "✕" to semantic.danger
             "skipped" -> "↷" to MaterialTheme.colorScheme.onSurfaceVariant
             else -> "○" to MaterialTheme.colorScheme.onSurfaceVariant
         }
@@ -608,6 +622,8 @@ private fun TableBody(
     compact: Boolean,
     onOpenFullscreen: () -> Unit,
 ) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val semantic = MaterialTheme.colorScheme.rpSemantic
     val visibleRows = if (compact) spec.rows.take(10) else spec.rows
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
@@ -615,8 +631,8 @@ private fun TableBody(
                 Row(
                     modifier =
                         Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .clip(RpShapes.extraSmall)
+                            .background(surfaces.insetBlock)
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -636,7 +652,7 @@ private fun TableBody(
                 visibleRows.forEachIndexed { idx, row ->
                     val bg =
                         if (idx % 2 == 1) {
-                            MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f)
+                            surfaces.idleCard.copy(alpha = 0.65f)
                         } else {
                             Color.Transparent
                         }
@@ -648,10 +664,10 @@ private fun TableBody(
                         for (col in spec.columns) {
                             val cellText = row.cells[col.key].orEmpty()
                             if (col.type == "status" && cellText.isNotBlank()) {
-                                val badgeColor = statusPillColor(cellText)
+                                val badgeColor = statusPillColor(cellText, semantic, MaterialTheme.colorScheme.primary)
                                 Box(modifier = Modifier.widthIn(min = 76.dp, max = 180.dp)) {
                                     Surface(
-                                        shape = RoundedCornerShape(6.dp),
+                                        shape = RpShapes.extraSmall,
                                         color = badgeColor.copy(alpha = 0.16f),
                                     ) {
                                         Text(
@@ -692,13 +708,17 @@ private fun TableBody(
     }
 }
 
-private fun statusPillColor(raw: String): Color {
+private fun statusPillColor(
+    raw: String,
+    semantic: RpSemanticColors,
+    defaultColor: Color,
+): Color {
     val norm = raw.trim().lowercase()
     return when {
-        norm in setOf("ok", "pass", "passing", "passed", "done", "success", "active", "green", "healthy") -> StatusSuccess
-        norm in setOf("fail", "failing", "failed", "error", "broken", "red", "critical") -> StatusError
-        norm in setOf("warn", "warning", "flaky", "pending", "running", "yellow", "degraded") -> StatusWarning
-        else -> Color(0xFF60A5FA)
+        norm in setOf("ok", "pass", "passing", "passed", "done", "success", "active", "green", "healthy") -> semantic.success
+        norm in setOf("fail", "failing", "failed", "error", "broken", "red", "critical") -> semantic.danger
+        norm in setOf("warn", "warning", "flaky", "pending", "running", "yellow", "degraded") -> semantic.warning
+        else -> defaultColor
     }
 }
 
@@ -941,6 +961,9 @@ private fun KanbanBody(
     spec: GentleUiSpec.Kanban,
     compact: Boolean,
 ) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val semantic = MaterialTheme.colorScheme.rpSemantic
+    val monoFont = LocalRpMonoFontFamily.current
     Row(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -949,8 +972,9 @@ private fun KanbanBody(
             val cards = spec.cards.filter { it.column == col.id }
             val visibleCards = if (compact) cards.take(6) else cards
             Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
+                shape = RpShapes.small,
+                color = surfaces.idleCard,
+                border = BorderStroke(1.dp, surfaces.hairline),
                 modifier = Modifier.width(196.dp),
             ) {
                 Column(
@@ -974,10 +998,10 @@ private fun KanbanBody(
                         val countLabel = colLimit?.let { "${cards.size}/$it" } ?: "${cards.size}"
                         Text(
                             text = countLabel,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
                             color =
                                 if (colLimit != null && cards.size > colLimit) {
-                                    StatusError
+                                    semantic.danger
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 },
@@ -985,9 +1009,9 @@ private fun KanbanBody(
                     }
                     for (card in visibleCards) {
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            tonalElevation = 1.dp,
+                            shape = RpShapes.extraSmall,
+                            color = surfaces.activeCard,
+                            border = BorderStroke(1.dp, surfaces.hairline),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(
@@ -1017,13 +1041,14 @@ private fun KanbanBody(
                                     ) {
                                         for (tag in card.tags.take(4)) {
                                             Surface(
-                                                shape = RoundedCornerShape(4.dp),
-                                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                                                shape = RpShapes.extraSmall,
+                                                color = surfaces.insetBlock,
+                                                border = BorderStroke(1.dp, surfaces.hairline),
                                             ) {
                                                 Text(
                                                     text = tag,
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
                                                 )
                                             }
@@ -1080,11 +1105,17 @@ private fun ReviewFileBlock(
     file: ReviewFile,
     compact: Boolean,
 ) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val semantic = MaterialTheme.colorScheme.rpSemantic
+    val monoFont = LocalRpMonoFontFamily.current
+    val addBg = semantic.success.copy(alpha = 0.14f)
+    val delBg = semantic.danger.copy(alpha = 0.14f)
     val adds = file.hunks.sumOf { h -> h.lines.count { it.kind == "add" } }
     val dels = file.hunks.sumOf { h -> h.lines.count { it.kind == "del" } }
     Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RpShapes.small,
+        color = surfaces.insetBlock,
+        border = BorderStroke(1.dp, surfaces.hairline),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1096,19 +1127,29 @@ private fun ReviewFileBlock(
                 Text(
                     text = file.path,
                     style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = monoFont,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "+$adds -$dels",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "+$adds",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = monoFont,
+                        fontWeight = FontWeight.SemiBold,
+                        color = semantic.success,
+                    )
+                    Text(
+                        text = "-$dels",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = monoFont,
+                        fontWeight = FontWeight.SemiBold,
+                        color = semantic.danger,
+                    )
+                }
             }
             val visibleHunks = if (compact) file.hunks.take(2) else file.hunks
             for (hunk in visibleHunks) {
@@ -1116,7 +1157,7 @@ private fun ReviewFileBlock(
                     Text(
                         text = "@@ $header",
                         style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = monoFont,
                         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1128,14 +1169,14 @@ private fun ReviewFileBlock(
                         for (line in visibleLines) {
                             val (prefix, bg, fg) =
                                 when (line.kind) {
-                                    "add" -> Triple("+", DiffAddBg, DiffAddFg)
-                                    "del" -> Triple("-", DiffDelBg, DiffDelFg)
+                                    "add" -> Triple("+", addBg, semantic.success)
+                                    "del" -> Triple("-", delBg, semantic.danger)
                                     else -> Triple(" ", Color.Transparent, MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             Text(
                                 text = "$prefix${line.text}",
                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 15.sp),
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = monoFont,
                                 color = fg,
                                 modifier = Modifier.background(bg).padding(horizontal = 4.dp, vertical = 1.dp),
                                 softWrap = false,
@@ -1153,6 +1194,9 @@ private fun TimelineBody(
     spec: GentleUiSpec.Timeline,
     compact: Boolean,
 ) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val semantic = MaterialTheme.colorScheme.rpSemantic
+    val monoFont = LocalRpMonoFontFamily.current
     val visible = if (compact) spec.tasks.take(8) else spec.tasks
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for (task in visible) {
@@ -1175,7 +1219,7 @@ private fun TimelineBody(
                     if (range.isNotBlank()) {
                         Text(
                             text = range,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -1184,8 +1228,8 @@ private fun TimelineBody(
                     LinearProgressIndicator(
                         progress = { pct / 100f },
                         modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
-                        color = if (pct >= 100) StatusSuccess else MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        color = if (pct >= 100) semantic.success else MaterialTheme.colorScheme.primary,
+                        trackColor = surfaces.hairline,
                     )
                 }
             }
@@ -1201,6 +1245,15 @@ private fun FormBody(
     state: FormUiState,
     onSendAction: ((String) -> Unit)?,
 ) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val monoFont = LocalRpMonoFontFamily.current
+    val chipColors =
+        FilterChipDefaults.filterChipColors(
+            containerColor = surfaces.activeCard,
+            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        )
     val values = state.values
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1210,11 +1263,12 @@ private fun FormBody(
             val isMulti = isMultiSelectFormField(field)
 
             Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
+                shape = RpShapes.small,
+                color = surfaces.idleCard,
+                border = BorderStroke(1.dp, surfaces.hairline),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1239,7 +1293,7 @@ private fun FormBody(
                         } else {
                             Text(
                                 text = field.type,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -1274,12 +1328,24 @@ private fun FormBody(
                                             state.submitted = false
                                             state.missingRequired = null
                                         },
+                                        shape = RpShapes.pill,
+                                        colors = chipColors,
+                                        border =
+                                            if (selected) {
+                                                BorderStroke(
+                                                    1.dp,
+                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.60f),
+                                                )
+                                            } else {
+                                                BorderStroke(1.dp, surfaces.hairline)
+                                            },
                                         label = { Text(opt, style = MaterialTheme.typography.labelSmall) },
                                     )
                                 } else {
                                     Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        shape = RpShapes.extraSmall,
+                                        color = surfaces.insetBlock,
+                                        border = BorderStroke(1.dp, surfaces.hairline),
                                     ) {
                                         Text(
                                             text = opt,
@@ -1300,6 +1366,7 @@ private fun FormBody(
                                 state.missingRequired = null
                             },
                             placeholder = { Text(field.label, style = MaterialTheme.typography.bodySmall) },
+                            shape = RpShapes.small,
                             singleLine = lowerType != "textarea",
                             maxLines = if (lowerType == "textarea") 4 else 1,
                             modifier = Modifier.fillMaxWidth(),
@@ -1325,6 +1392,7 @@ private fun FormBody(
                 horizontalArrangement = Arrangement.End,
             ) {
                 Button(
+                    shape = RpShapes.pill,
                     onClick = {
                         val missing = findMissingRequiredFormField(spec.fields, values)
                         if (missing != null) {
@@ -1353,6 +1421,7 @@ private fun OutlineBody(
     spec: GentleUiSpec.Outline,
     compact: Boolean,
 ) {
+    val monoFont = LocalRpMonoFontFamily.current
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         spec.summary?.takeIf { it.isNotBlank() }?.let { summary ->
             Text(
@@ -1375,7 +1444,7 @@ private fun OutlineBody(
                     Text(
                         text = "• $item",
                         style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = monoFont,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 }

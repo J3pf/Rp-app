@@ -1,6 +1,7 @@
 package dev.j3pf.rp.ui.chat
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,8 +46,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,6 +55,9 @@ import androidx.compose.ui.unit.dp
 import dev.j3pf.rp.protocol.HostMemoryObservation
 import dev.j3pf.rp.protocol.HostMemoryResult
 import dev.j3pf.rp.ui.components.RpModalBottomSheet
+import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
+import dev.j3pf.rp.ui.theme.RpShapes
+import dev.j3pf.rp.ui.theme.rpSurfaces
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -100,7 +104,11 @@ fun MemoryBrowserSheet(
     RpModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RpShapes.sheet,
     ) {
+        val surfaces = MaterialTheme.colorScheme.rpSurfaces
+        val monoFont = LocalRpMonoFontFamily.current
+
         Column(
             modifier =
                 Modifier
@@ -118,7 +126,7 @@ fun MemoryBrowserSheet(
                     Text(
                         text = "Memoria Engram",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                     )
                     Text(
                         text =
@@ -132,7 +140,7 @@ fun MemoryBrowserSheet(
                                         .substringAfterLast('\\')
                                         .ifBlank { "Proyecto actual" }
                             },
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -146,6 +154,13 @@ fun MemoryBrowserSheet(
                 }
             }
 
+            val filterChipColors =
+                FilterChipDefaults.filterChipColors(
+                    containerColor = surfaces.idleCard,
+                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -157,6 +172,14 @@ fun MemoryBrowserSheet(
                         allProjects = false
                         limit = 30
                     },
+                    shape = RpShapes.pill,
+                    colors = filterChipColors,
+                    border =
+                        if (!allProjects) {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.60f))
+                        } else {
+                            BorderStroke(1.dp, surfaces.hairline)
+                        },
                     label = { Text("Proyecto") },
                 )
                 FilterChip(
@@ -165,13 +188,21 @@ fun MemoryBrowserSheet(
                         allProjects = true
                         limit = 30
                     },
+                    shape = RpShapes.pill,
+                    colors = filterChipColors,
+                    border =
+                        if (allProjects) {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.60f))
+                        } else {
+                            BorderStroke(1.dp, surfaces.hairline)
+                        },
                     label = { Text("Todos") },
                 )
                 Spacer(Modifier.weight(1f))
                 if (!loading && observations.isNotEmpty()) {
                     Text(
                         text = "${observations.size} entradas",
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -195,13 +226,14 @@ fun MemoryBrowserSheet(
                     } else {
                         null
                     },
+                shape = RpShapes.card,
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { reloadNonce++ }),
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            HorizontalDivider()
+            HorizontalDivider(color = surfaces.hairline)
 
             when {
                 loading && observations.isEmpty() -> {
@@ -226,7 +258,11 @@ fun MemoryBrowserSheet(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.error,
                             )
-                            OutlinedButton(onClick = { reloadNonce++ }) {
+                            OutlinedButton(
+                                onClick = { reloadNonce++ },
+                                shape = RpShapes.pill,
+                                border = BorderStroke(1.dp, surfaces.hairline),
+                            ) {
                                 Text("Reintentar")
                             }
                         }
@@ -275,7 +311,11 @@ fun MemoryBrowserSheet(
                                     modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    OutlinedButton(onClick = { limit = (limit + 30).coerceAtMost(100) }) {
+                                    OutlinedButton(
+                                        onClick = { limit = (limit + 30).coerceAtMost(100) },
+                                        shape = RpShapes.pill,
+                                        border = BorderStroke(1.dp, surfaces.hairline),
+                                    ) {
                                         Text("Cargar más")
                                     }
                                 }
@@ -295,20 +335,27 @@ private fun MemoryObservationCard(
     onCite: (() -> Unit)?,
 ) {
     var expanded by remember(obs.id) { mutableStateOf(false) }
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val monoFont = LocalRpMonoFontFamily.current
     val typeColor = memoryTypeColor(obs.type)
 
     Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        tonalElevation = 1.dp,
+        shape = RpShapes.card,
+        color = if (expanded) surfaces.activeCard else surfaces.idleCard,
+        border =
+            if (expanded) {
+                BorderStroke(1.dp, Brush.verticalGradient(listOf(surfaces.topHighlight, surfaces.hairline)))
+            } else {
+                BorderStroke(1.dp, surfaces.hairline)
+            },
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RpShapes.card)
                 .clickable { expanded = !expanded },
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(10.dp),
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(
@@ -317,12 +364,12 @@ private fun MemoryObservationCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Surface(
-                    shape = RoundedCornerShape(6.dp),
+                    shape = RpShapes.extraSmall,
                     color = typeColor.copy(alpha = 0.16f),
                 ) {
                     Text(
                         text = obs.type.uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
                         fontWeight = FontWeight.Bold,
                         color = typeColor,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -332,7 +379,7 @@ private fun MemoryObservationCard(
                 if (showProject && !obsProject.isNullOrBlank()) {
                     Text(
                         text = obsProject,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -342,7 +389,7 @@ private fun MemoryObservationCard(
                 obs.createdAt?.take(10)?.takeIf { it.isNotBlank() }?.let { date ->
                     Text(
                         text = date,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -355,7 +402,7 @@ private fun MemoryObservationCard(
             Text(
                 text = obs.title.ifBlank { "Observación #${obs.id}" },
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = if (expanded) Int.MAX_VALUE else 2,
                 overflow = TextOverflow.Ellipsis,
@@ -364,7 +411,7 @@ private fun MemoryObservationCard(
                 Text(
                     text = key,
                     style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = monoFont,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -375,15 +422,26 @@ private fun MemoryObservationCard(
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    HorizontalDivider()
-                    Text(
-                        text = obs.content.ifBlank { "(Sin contenido)" },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
+                    HorizontalDivider(color = surfaces.hairline.copy(alpha = 0.65f))
+                    Surface(
+                        shape = RpShapes.small,
+                        color = surfaces.insetBlock,
+                        border = BorderStroke(1.dp, surfaces.hairline),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = obs.content.ifBlank { "(Sin contenido)" },
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = monoFont),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(10.dp),
+                        )
+                    }
                     if (onCite != null) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = onCite) {
+                            TextButton(
+                                onClick = onCite,
+                                shape = RpShapes.pill,
+                            ) {
                                 Text("Citar en chat")
                             }
                         }
