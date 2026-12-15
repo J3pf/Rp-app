@@ -1,5 +1,6 @@
 package dev.j3pf.rp.ui.settings
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Computer
@@ -32,9 +34,9 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,6 +53,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,9 +62,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,8 +81,11 @@ import dev.j3pf.rp.ui.components.AppHeader
 import dev.j3pf.rp.ui.components.ColorDot
 import dev.j3pf.rp.ui.components.SectionTitle
 import dev.j3pf.rp.ui.components.SurfaceCard
-import dev.j3pf.rp.ui.theme.RpColors
+import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
+import dev.j3pf.rp.ui.theme.RpShapes
 import dev.j3pf.rp.ui.theme.RpThemeChoice
+import dev.j3pf.rp.ui.theme.rpSemantic
+import dev.j3pf.rp.ui.theme.rpSurfaces
 import dev.j3pf.rp.ui.util.agentTitle
 import dev.j3pf.rp.ui.util.contextLabel
 import dev.j3pf.rp.ui.util.parseColor
@@ -92,14 +100,42 @@ fun NavRow(
     icon: ImageVector? = null,
     onClick: () -> Unit,
 ) {
+    val primaryColor = MaterialTheme.colorScheme.primary
     ListItem(
-        leadingContent = icon?.let { { Icon(it, contentDescription = null, tint = MaterialTheme.colorScheme.primary) } },
+        leadingContent =
+            icon?.let {
+                {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier =
+                            Modifier
+                                .size(32.dp)
+                                .clip(RpShapes.small)
+                                .background(primaryColor.copy(alpha = 0.13f)),
+                    ) {
+                        Icon(
+                            imageVector = it,
+                            contentDescription = null,
+                            tint = primaryColor,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            },
         headlineContent = { Text(title, fontWeight = FontWeight.Medium) },
         supportingContent = {
             Text(
                 subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        trailingContent = {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.size(18.dp),
             )
         },
         modifier =
@@ -120,18 +156,48 @@ fun SettingsSubScreen(
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val primaryGlow = MaterialTheme.colorScheme.primary
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            TopAppBar(
-                windowInsets = WindowInsets(0, 0, 0, 0),
-                title = { Text(title) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Atrás")
-                    }
-                },
-            )
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.background)
+                        .drawBehind {
+                            if (size.minDimension <= 0f) return@drawBehind
+                            drawRect(
+                                brush =
+                                    Brush.radialGradient(
+                                        colors =
+                                            listOf(
+                                                primaryGlow.copy(alpha = 0.16f),
+                                                Color.Transparent,
+                                            ),
+                                        center = Offset(size.width * 0.25f, 0f),
+                                        radius = (size.width * 0.85f).coerceAtLeast(1f),
+                                    ),
+                            )
+                        },
+            ) {
+                TopAppBar(
+                    colors =
+                        TopAppBarDefaults.topAppBarColors(
+                            containerColor = Color.Transparent,
+                            scrolledContainerColor = Color.Transparent,
+                        ),
+                    windowInsets = WindowInsets(0, 0, 0, 0),
+                    title = { Text(title, fontWeight = FontWeight.Bold) },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Atrás")
+                        }
+                    },
+                )
+                HorizontalDivider(color = surfaces.hairline)
+            }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         modifier = modifier,
@@ -185,6 +251,8 @@ fun SettingsContent(
         val fingerprintBadge = formatFingerprintBadge(state.session?.fingerprint)
         val unsealWarning = e2eUnsealWarningText(state.unsealFailures)
         val expiredQuickTunnel = state.isLikelyExpiredQuickTunnel
+        val semantic = MaterialTheme.colorScheme.rpSemantic
+        val monoFont = LocalRpMonoFontFamily.current
 
         SectionTitle(if (isDirect) "Modo Directo" else "Relay")
         SurfaceCard(
@@ -193,7 +261,7 @@ fun SettingsContent(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 2.dp),
             shape = RoundedCornerShape(20.dp),
-            tonalElevation = 1.dp,
+            tonalElevation = 0.dp,
         ) {
             ListItem(
                 headlineContent = {
@@ -211,8 +279,9 @@ fun SettingsContent(
                             )
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer,
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
                                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.40f)),
                             ) {
                                 Text(
                                     text = "Modo Directo",
@@ -229,20 +298,26 @@ fun SettingsContent(
                         )
                     }
                 },
-                supportingContent = { Text(state.session?.relayUrl.orEmpty(), style = MaterialTheme.typography.bodySmall) },
+                supportingContent = {
+                    Text(
+                        text = state.session?.relayUrl.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = monoFont),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
                 trailingContent = {
                     val (statusText, statusColor) =
                         when {
-                            expiredQuickTunnel -> "⚠ túnel vencido" to MaterialTheme.colorScheme.error
-                            state.conn == ConnState.Connected -> "● conectado" to RpColors.success
+                            expiredQuickTunnel -> "⚠ túnel vencido" to semantic.danger
+                            state.conn == ConnState.Connected -> "● conectado" to semantic.success
                             state.conn == ConnState.Connecting -> "conectando…" to MaterialTheme.colorScheme.primary
-                            state.conn is ConnState.Fatal -> "✕ cerrado" to MaterialTheme.colorScheme.error
+                            state.conn is ConnState.Fatal -> "✕ cerrado" to semantic.danger
                             else -> "○ sin conexión" to MaterialTheme.colorScheme.outline
                         }
                     Text(
                         statusText,
                         style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.SemiBold,
                         color = statusColor,
                     )
                 },
@@ -259,8 +334,7 @@ fun SettingsContent(
                     if (fingerprintBadge != null) {
                         Text(
                             text = fingerprintBadge,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -711,9 +785,41 @@ private fun EditMachineDialog(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(name, { name = it }, label = { Text("Nombre") }, singleLine = true)
                 Text("Contexto", style = MaterialTheme.typography.labelMedium)
+                val surfaces = MaterialTheme.colorScheme.rpSurfaces
+                val chipColors =
+                    FilterChipDefaults.filterChipColors(
+                        containerColor = surfaces.idleCard,
+                        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(ctx == "personal", { ctx = "personal" }, label = { Text("🏠 Personal") })
-                    FilterChip(ctx == "work", { ctx = "work" }, label = { Text("🏢 Empresa") })
+                    val isPersonal = ctx == "personal"
+                    FilterChip(
+                        selected = isPersonal,
+                        onClick = { ctx = "personal" },
+                        colors = chipColors,
+                        border =
+                            if (isPersonal) {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.60f))
+                            } else {
+                                BorderStroke(1.dp, surfaces.hairline)
+                            },
+                        label = { Text("Personal") },
+                    )
+                    val isWork = ctx == "work"
+                    FilterChip(
+                        selected = isWork,
+                        onClick = { ctx = "work" },
+                        colors = chipColors,
+                        border =
+                            if (isWork) {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.60f))
+                            } else {
+                                BorderStroke(1.dp, surfaces.hairline)
+                            },
+                        label = { Text("Empresa") },
+                    )
                 }
                 OutlinedTextField(ctx, { ctx = it }, label = { Text("Otro (texto libre)") }, singleLine = true)
                 Text("Color", style = MaterialTheme.typography.labelMedium)
@@ -765,8 +871,15 @@ fun AddMachineContent(
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("En la PC, dentro de Pi (con el plugin rp instalado), ejecuta:")
             val cmd = if (pairCode != null) "/rp pair $relayUrl $pairCode" else "Generando código…"
-            Card(Modifier.fillMaxWidth()) {
-                Text(cmd, Modifier.padding(16.dp), fontFamily = FontFamily.Monospace)
+            val surfaces = MaterialTheme.colorScheme.rpSurfaces
+            val monoFont = LocalRpMonoFontFamily.current
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RpShapes.card,
+                color = surfaces.idleCard,
+                border = BorderStroke(1.dp, surfaces.hairline),
+            ) {
+                Text(cmd, Modifier.padding(16.dp), fontFamily = monoFont)
             }
             Text(
                 "Puedes añadir `--name \"PC Empresa\" --context work`. El código caduca en 10 minutos y es de un solo uso.",
@@ -920,7 +1033,10 @@ private fun MachinePrefsCard(
     val tz = p?.quietHours?.tz ?: defaultTz
     val valid = (from.isBlank() && to.isBlank()) || (TIME_FORMAT_REGEX.matches(from) && TIME_FORMAT_REGEX.matches(to))
 
-    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+    SurfaceCard(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+        shape = RpShapes.card,
+    ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 ColorDot(parseColor(m.color), size = 12)

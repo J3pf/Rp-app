@@ -1,6 +1,7 @@
 package dev.j3pf.rp.ui.chat
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,8 +44,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,7 +54,10 @@ import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.ui.components.RpModalBottomSheet
 import dev.j3pf.rp.ui.components.clampRpSheetDragOffset
 import dev.j3pf.rp.ui.components.shouldDismissRpSheetDrag
-import dev.j3pf.rp.ui.theme.RpColors
+import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
+import dev.j3pf.rp.ui.theme.RpShapes
+import dev.j3pf.rp.ui.theme.rpSemantic
+import dev.j3pf.rp.ui.theme.rpSurfaces
 
 internal enum class ChatToolActionId {
     DIFF,
@@ -248,6 +253,8 @@ internal fun ChatToolsSheet(
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
     ) {
         val bodyScroll = rememberScrollState()
+        val surfaces = MaterialTheme.colorScheme.rpSurfaces
+        val monoFont = LocalRpMonoFontFamily.current
         Column(
             modifier =
                 Modifier
@@ -265,7 +272,7 @@ internal fun ChatToolsSheet(
                     Text(
                         text = "Herramientas del chat",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                     )
                     val subtitle =
                         listOfNotNull(
@@ -275,7 +282,7 @@ internal fun ChatToolsSheet(
                     if (subtitle.isNotBlank()) {
                         Text(
                             text = subtitle,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -322,107 +329,144 @@ internal fun ChatToolsSheet(
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                // 2. Quick toggles
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                // 2. Quick toggles grouped in a clean Dark Precision card
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "Opciones rápidas",
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 2.dp),
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
                     )
-                    if (hasHandsFreeVoice) {
-                        ChatToolSwitchRow(
-                            label = "Modo manos libres (voz)",
-                            checked = handsFreeVoice,
-                            onToggle = onToggleHandsFreeVoice,
-                        )
+                    Surface(
+                        shape = RpShapes.card,
+                        color = surfaces.idleCard,
+                        border = BorderStroke(1.dp, surfaces.hairline),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                            val switchRows =
+                                buildList<Triple<String, Boolean, () -> Unit>> {
+                                    if (hasHandsFreeVoice) {
+                                        add(Triple("Modo manos libres (voz)", handsFreeVoice, onToggleHandsFreeVoice))
+                                    }
+                                    add(Triple("Ocultar bloques de herramientas", hideToolCalls, onToggleHideToolCalls))
+                                    if (!readOnly && hasToggleQuickShortcuts && hasQuickShortcuts) {
+                                        add(Triple("Comandos rápidos (/)", showQuickShortcuts, onToggleQuickShortcuts))
+                                    }
+                                    add(Triple("Silenciar notificaciones del agente", muted, onToggleMute))
+                                }
+                            switchRows.forEachIndexed { idx, (label, checked, onToggle) ->
+                                ChatToolSwitchRow(
+                                    label = label,
+                                    checked = checked,
+                                    onToggle = onToggle,
+                                )
+                                if (idx < switchRows.lastIndex) {
+                                    HorizontalDivider(color = surfaces.hairline.copy(alpha = 0.55f))
+                                }
+                            }
+                        }
                     }
-                    ChatToolSwitchRow(
-                        label = "Ocultar bloques de herramientas",
-                        checked = hideToolCalls,
-                        onToggle = onToggleHideToolCalls,
-                    )
-                    if (!readOnly && hasToggleQuickShortcuts && hasQuickShortcuts) {
-                        ChatToolSwitchRow(
-                            label = "Comandos rápidos (/)",
-                            checked = showQuickShortcuts,
-                            onToggle = onToggleQuickShortcuts,
-                        )
-                    }
-                    ChatToolSwitchRow(
-                        label = "Silenciar notificaciones del agente",
-                        checked = muted,
-                        onToggle = onToggleMute,
-                    )
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                // 3. Reading preferences
+                // 3. Reading preferences grouped in a clean Dark Precision card
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "Lectura",
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
                     )
-                    Row(
+                    Surface(
+                        shape = RpShapes.card,
+                        color = surfaces.idleCard,
+                        border = BorderStroke(1.dp, surfaces.hairline),
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(
-                            text = "Tamaño de letra (${(chatFontScale * 100).toInt()}%)",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            TextButton(
-                                onClick = { onFontScaleChange((chatFontScale - 0.10f).coerceAtLeast(0.80f)) },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Text("A-", fontWeight = FontWeight.Bold)
-                            }
-                            if (kotlin.math.abs(chatFontScale - 1.0f) > 0.03f) {
-                                TextButton(
-                                    onClick = { onFontScaleChange(1.0f) },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                Text(
+                                    text = "Tamaño de letra (${(chatFontScale * 100).toInt()}%)",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text("100%", style = MaterialTheme.typography.labelMedium)
+                                    TextButton(
+                                        onClick = { onFontScaleChange((chatFontScale - 0.10f).coerceAtLeast(0.80f)) },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                    ) {
+                                        Text("A-", fontFamily = monoFont, fontWeight = FontWeight.Bold)
+                                    }
+                                    if (kotlin.math.abs(chatFontScale - 1.0f) > 0.03f) {
+                                        TextButton(
+                                            onClick = { onFontScaleChange(1.0f) },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        ) {
+                                            Text("100%", style = MaterialTheme.typography.labelMedium.copy(fontFamily = monoFont))
+                                        }
+                                    }
+                                    TextButton(
+                                        onClick = { onFontScaleChange((chatFontScale + 0.10f).coerceAtMost(1.45f)) },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                    ) {
+                                        Text("A+", fontFamily = monoFont, fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
-                            TextButton(
-                                onClick = { onFontScaleChange((chatFontScale + 0.10f).coerceAtMost(1.45f)) },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            HorizontalDivider(color = surfaces.hairline.copy(alpha = 0.55f))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Text("A+", fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = "Espaciado",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(
-                                "compact" to "Compacto",
-                                "normal" to "Normal",
-                                "spacious" to "Amplio",
-                            ).forEach { (id, label) ->
-                                FilterChip(
-                                    selected = chatMessageSpacing == id,
-                                    onClick = { onMessageSpacingChange(id) },
-                                    label = { Text(label, style = MaterialTheme.typography.labelSmall) },
-                                    shape = RoundedCornerShape(999.dp),
+                                Text(
+                                    text = "Espaciado",
+                                    style = MaterialTheme.typography.bodyMedium,
                                 )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf(
+                                        "compact" to "Compacto",
+                                        "normal" to "Normal",
+                                        "spacious" to "Amplio",
+                                    ).forEach { (id, label) ->
+                                        val isSelected = chatMessageSpacing == id
+                                        FilterChip(
+                                            selected = isSelected,
+                                            onClick = { onMessageSpacingChange(id) },
+                                            colors =
+                                                FilterChipDefaults.filterChipColors(
+                                                    containerColor = surfaces.activeCard,
+                                                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    selectedContainerColor =
+                                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
+                                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                ),
+                                            border =
+                                                if (isSelected) {
+                                                    BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.60f))
+                                                } else {
+                                                    BorderStroke(1.dp, surfaces.hairline)
+                                                },
+                                            label = {
+                                                Text(
+                                                    text = label,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                                )
+                                            },
+                                            shape = RoundedCornerShape(999.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -430,7 +474,7 @@ internal fun ChatToolsSheet(
 
                 // 4. Session lifecycle action
                 if (!readOnly && agent != null) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    HorizontalDivider(color = surfaces.hairline)
                     if (agent.online) {
                         OutlinedButton(
                             onClick = {
@@ -438,6 +482,7 @@ internal fun ChatToolsSheet(
                                 onRequestQuit()
                             },
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                            shape = RpShapes.pill,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text("Cerrar agente (/quit)", color = MaterialTheme.colorScheme.error)
@@ -448,6 +493,8 @@ internal fun ChatToolsSheet(
                                 onDismiss()
                                 onForget()
                             },
+                            border = BorderStroke(1.dp, surfaces.hairline),
+                            shape = RpShapes.pill,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text("Olvidar agente")
@@ -465,28 +512,36 @@ private fun ChatToolGridTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val semantic = MaterialTheme.colorScheme.rpSemantic
+    val monoFont = LocalRpMonoFontFamily.current
+    val accentColor = if (spec.emphasized) semantic.warning else MaterialTheme.colorScheme.primary
     val containerColor =
         if (spec.emphasized) {
-            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f)
+            semantic.warning.copy(alpha = 0.12f)
         } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh
+            surfaces.activeCard
         }
     val contentColor =
         if (spec.emphasized) {
-            MaterialTheme.colorScheme.onTertiaryContainer
+            semantic.warning
         } else {
             MaterialTheme.colorScheme.onSurface
-        }
-    val borderColor =
-        if (spec.emphasized) {
-            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)
-        } else {
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
         }
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
+        border =
+            BorderStroke(
+                width = 1.dp,
+                brush =
+                    Brush.verticalGradient(
+                        listOf(
+                            if (spec.emphasized) semantic.warning.copy(alpha = 0.50f) else surfaces.topHighlight,
+                            surfaces.hairline,
+                        ),
+                    ),
+            ),
         modifier =
             modifier
                 .clip(RoundedCornerShape(14.dp))
@@ -496,17 +551,27 @@ private fun ChatToolGridTile(
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
             ) {
-                Icon(
-                    imageVector = spec.icon,
-                    contentDescription = spec.label,
-                    tint = contentColor,
-                    modifier = Modifier.size(22.dp),
-                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier =
+                        Modifier
+                            .size(32.dp)
+                            .clip(RpShapes.small)
+                            .background(accentColor.copy(alpha = 0.14f)),
+                ) {
+                    Icon(
+                        imageVector = spec.icon,
+                        contentDescription = spec.label,
+                        tint = accentColor,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
                 Text(
                     text = spec.label,
                     style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
                     color = contentColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -516,16 +581,15 @@ private fun ChatToolGridTile(
             if (!spec.badge.isNullOrBlank()) {
                 Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = if (spec.emphasized) RpColors.warning.copy(alpha = 0.25f) else MaterialTheme.colorScheme.primaryContainer,
+                    color = if (spec.emphasized) semantic.warning.copy(alpha = 0.22f) else MaterialTheme.colorScheme.primaryContainer,
                     modifier = Modifier.align(Alignment.TopEnd),
                 ) {
                     Text(
                         text = spec.badge,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
                         fontWeight = FontWeight.Bold,
-                        color = if (spec.emphasized) RpColors.warning else MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                        color = if (spec.emphasized) semantic.warning else MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
                     )
                 }
             }
