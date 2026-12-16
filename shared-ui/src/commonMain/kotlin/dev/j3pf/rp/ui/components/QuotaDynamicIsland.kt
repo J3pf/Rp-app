@@ -56,6 +56,19 @@ import dev.j3pf.rp.ui.util.parseColor
 import dev.j3pf.rp.ui.util.parseIsoEpochSeconds
 import kotlin.math.roundToInt
 
+/** Filters out unconfigured providers and orders healthy quotas with windows ahead of errored ones. */
+internal fun prioritizedConfiguredQuotas(quotas: List<MachineQuota>?): List<MachineQuota> =
+    quotas
+        .orEmpty()
+        .filterNot { it.notConfigured }
+        .sortedBy { quota ->
+            when {
+                quota.ok && quota.windows.isNotEmpty() -> 0
+                quota.ok -> 1
+                else -> 2
+            }
+        }
+
 /** Compact, optional quota island. Machines without a configured provider are omitted entirely. */
 @Composable
 fun QuotaDynamicIsland(
@@ -66,7 +79,7 @@ fun QuotaDynamicIsland(
     val machinesWithQuotas =
         remember(machines) {
             machines.mapNotNull { machine ->
-                val configured = machine.quotas.orEmpty().filterNot { it.notConfigured }
+                val configured = prioritizedConfiguredQuotas(machine.quotas)
                 configured.takeIf { it.isNotEmpty() }?.let { machine to it }
             }
         }
@@ -174,9 +187,7 @@ fun HostQuotasInlineStrip(
         remember(machines, selectedMachineId) {
             machines.mapNotNull { m ->
                 val quotas =
-                    m.quotas
-                        .orEmpty()
-                        .filterNot { it.notConfigured }
+                    prioritizedConfiguredQuotas(m.quotas)
                         .takeIf { it.isNotEmpty() }
                         ?: return@mapNotNull null
                 if (selectedMachineId != null && m.machineId != selectedMachineId) return@mapNotNull null
@@ -236,11 +247,11 @@ fun HostQuotaMicroDots(
 ) {
     val quotas =
         remember(machines, selectedMachineId) {
-            machines
-                .filter { selectedMachineId == null || it.machineId == selectedMachineId }
-                .flatMap { it.quotas.orEmpty() }
-                .filterNot { it.notConfigured }
-                .take(4)
+            prioritizedConfiguredQuotas(
+                machines
+                    .filter { selectedMachineId == null || it.machineId == selectedMachineId }
+                    .flatMap { it.quotas.orEmpty() },
+            ).take(4)
         }
     if (quotas.isEmpty()) return
 

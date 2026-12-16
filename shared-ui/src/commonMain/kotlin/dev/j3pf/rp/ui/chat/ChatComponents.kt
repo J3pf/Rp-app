@@ -837,7 +837,13 @@ fun MessageList(
                     state = listState,
                     reverseLayout = true,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = verticalListPadding),
+                    contentPadding =
+                        PaddingValues(
+                            start = 12.dp,
+                            end = 12.dp,
+                            top = verticalListPadding,
+                            bottom = verticalListPadding + 6.dp,
+                        ),
                     verticalArrangement = Arrangement.spacedBy(itemSpacing, Alignment.Bottom),
                 ) {
                     if (isWorking) {
@@ -1041,23 +1047,25 @@ fun MessageList(
                 fadeOut() + slideOutVertically { it / 2 }
             }
 
-        val fadeBg = MaterialTheme.colorScheme.background
-        Box(
-            modifier =
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(18.dp)
-                    .background(
-                        androidx.compose.ui.graphics.Brush
-                            .verticalGradient(
-                                listOf(
-                                    androidx.compose.ui.graphics.Color.Transparent,
-                                    fadeBg,
+        if (isScrolledUp) {
+            val fadeBg = MaterialTheme.colorScheme.background
+            Box(
+                modifier =
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(18.dp)
+                        .background(
+                            androidx.compose.ui.graphics.Brush
+                                .verticalGradient(
+                                    listOf(
+                                        androidx.compose.ui.graphics.Color.Transparent,
+                                        fadeBg,
+                                    ),
                                 ),
-                            ),
-                    ),
-        )
+                        ),
+            )
+        }
 
         AnimatedVisibility(
             visible = !pinnedToBottom && isScrolledUp,

@@ -49,4 +49,17 @@ class QuotaDynamicIslandTest {
         val firstWindow = firstQuota?.windows?.firstOrNull()
         assertEquals(42.5, firstWindow?.usedPercent)
     }
+
+    @Test
+    fun testPrioritizedConfiguredQuotasPlacesHealthyProvidersBeforeErrors() {
+        val win = QuotaWindow(id = "5h", label = "5h", usedPercent = 18.0, remainingPercent = 82.0)
+        val claudeErr = MachineQuota(family = "claude", label = "Claude (Pi)", ok = false, error = "missing")
+        val codexErr = MachineQuota(family = "codex", label = "Codex (Pi)", ok = false, error = "expired")
+        val agyOk = MachineQuota(family = "antigravity", label = "Antigravity (agy CLI)", ok = true, windows = listOf(win))
+        val unconfigured = MachineQuota(family = "copilot", label = "Copilot", ok = true, notConfigured = true)
+        val okEmpty = MachineQuota(family = "github", label = "GitHub", ok = true, windows = emptyList())
+
+        val ordered = prioritizedConfiguredQuotas(listOf(claudeErr, unconfigured, codexErr, okEmpty, agyOk))
+        assertEquals(listOf("antigravity", "github", "claude", "codex"), ordered.map { it.family })
+    }
 }
