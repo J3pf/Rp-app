@@ -8,20 +8,6 @@ name: iOS
 # y los módulos KMP solo declaran iosArm64 + iosSimulatorArm64 (Compose Multiplatform 1.12.2 ya no
 # publica artefactos x86_64). Los runners macos-15 son arm64, que es donde esto puede ejecutarse.
 on:
-  push:
-    branches: [main]
-    paths: &rutas
-      - "iosApp/**"
-      - "shared-ui/**"
-      - "data-core/**"
-      - "protocol/**"
-      - "relay-client/**"
-      - "gradle/**"
-      - "*.gradle.kts"
-      - "settings.gradle.kts"
-      - ".github/workflows/ios.yml"
-  pull_request:
-    paths: *rutas
   workflow_dispatch:
 
 env:

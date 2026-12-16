@@ -18,6 +18,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Verificar notas del release (fail-fast)
+        run: |
+          set -euo pipefail
+          notes="docs/RELEASE_NOTES_${GITHUB_REF_NAME}.md"
+          if [ ! -f "$notes" ]; then
+            echo "::error::Falta $notes para la etiqueta ${GITHUB_REF_NAME}. Escribe las notas antes de etiquetar."
+            exit 1
+          fi
+          echo "Notas verificadas: $notes"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -40,7 +49,7 @@ jobs:
           done
           [ "$missing" -eq 0 ] || exit 1
       - name: Tests y lint (antes de escribir secretos de firma)
-        run: ./gradlew :protocol:test :data-core:jvmTest :relay-client:compileCommonMainKotlinMetadata :relay-client:jvmTest :shared-ui:jvmTest :app:testDirectDebugUnitTest :app:lintDirectDebug --no-daemon
+        run: ./gradlew :protocol:test :data-core:jvmTest :relay-client:compileCommonMainKotlinMetadata :relay-client:jvmTest :shared-ui:jvmTest :app:testDirectDebugUnitTest :app:lintDirectDebug
       - name: Escribir secretos de firma y construir APK firmado (sabor direct)
         env:
           KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
@@ -66,7 +75,7 @@ jobs:
             printf 'keyPassword=%s\n' "$KEY_PASSWORD"
           } > keystore.properties
           chmod 600 release.jks keystore.properties
-          ./gradlew :app:assembleDirectRelease --no-daemon
+          ./gradlew :app:assembleDirectRelease
           cleanup
           trap - EXIT
       - name: Limpiar secretos de firma

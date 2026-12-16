@@ -99,6 +99,7 @@ android {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
             it.jvmArgs("-Xmx2g")
+            it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 3)
             it.timeout.set(Duration.ofMinutes(30))
             // Test-jvm forwarding for the parity fixture exporters (additive, ODD unified-kmp T3):
             providers

@@ -8,11 +8,9 @@ name: TestFlight status
 #   exit 3  no hay app o no hay builds
 #   exit 4  error de la API (401/403 se imprimen tal cual, sin adivinar alcances)
 #
-# Programado cada 15 minutos para poder dejarlo corriendo; `workflow_dispatch` para consultar a mano.
+# Solo manual (`workflow_dispatch`) para consultar el estado a pedido sin consumir runners en cron.
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "*/15 * * * *"
 
 permissions:
   contents: read
