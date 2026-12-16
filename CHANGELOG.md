@@ -3,6 +3,15 @@
 All notable changes to **Rp-app** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.2] - 2026-12-16
+
+### Added
+- **Live Voice Recording Waveform & Feedback**: Exposes real-time normalized microphone amplitude (`VoiceInputHost.amplitude`) from Android `SpeechRecognizer.onRmsChanged(rmsdB)`, driving a 7-bar reactive Dark Precision spectrum strip, voice-reactive composer border glow, concentric stop-button pulse halo, and actionable snackbar messages for microphone permissions/network/busy errors.
+- **Dark Precision Hands-Free, Speaking Wave & Working Pulse**: Restyled `HandsFreeControlBar` in Obsidian Dark Precision surfaces with an animated 4-bar `SpeakingWaveBars` indicator in both the bar and `ChatTopBar` while TTS is speaking, and replaced the chat working spinner with a 3-bar Dark Precision pulsing pill (`Pensando…` / `Ejecutando…`).
+
+### Changed
+- **Calm Emerald Breathing for `DONE` Agent Cards**: Replaced the spinning perimeter orbit on recently completed `DONE` cards with a serene emerald breathing glow (`5.2s` inhale/exhale cycle, active for 5 hours before settling to a static emerald border), keeping the 360° perimeter orbit exclusive to active running agents.
+
 ## [0.14.1] - 2026-12-16
 
 ### Fixed
