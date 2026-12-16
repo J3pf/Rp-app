@@ -3,6 +3,11 @@
 All notable changes to **Rp-app** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.1] - 2026-12-16
+
+### Fixed
+- **Chat Composer IME focus on Android**: Replaced `movableContentOf` reparenting in `ChatComposer` with a fixed-slot `AdaptiveComposerLayout` so `BasicTextField` never detaches its focus node or dismisses the soft keyboard when transitioning between the 1-row idle pill and the 2-row expanded composer.
+
 ## [0.14.0] - 2026-12-16
 
 ### Added
