@@ -1,6 +1,8 @@
 package dev.j3pf.rp.ui.chat
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -9,15 +11,18 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
@@ -41,26 +46,30 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -261,14 +270,62 @@ fun ChatComposer(
     var attachMenu by remember { mutableStateOf(false) }
     var choiceMenu by remember { mutableStateOf(false) }
     var showQuickTermBar by remember(agent?.agentId) { mutableStateOf(false) }
+    var isInputFocused by remember { mutableStateOf(false) }
     val canQuickTerm = onSendTerminalCommand != null && supportsQuickTerminalBar(agent)
 
-    val canSendNow = canSend && (text.isNotBlank() || attachments.isNotEmpty())
+    val hasDraft = text.isNotBlank() || attachments.isNotEmpty()
+    val canSendNow = canSend && hasDraft
+    val isExpanded = isInputFocused || hasDraft || isListening || sending || showShortcuts || (showQuickTermBar && canQuickTerm)
     val surfaces = MaterialTheme.colorScheme.rpSurfaces
     val monoFont = LocalRpMonoFontFamily.current
+    val latestText by rememberUpdatedState(text)
+    val latestOnTextChange by rememberUpdatedState(onTextChange)
+    val latestIsListening by rememberUpdatedState(isListening)
+    val latestVoiceListeningText by rememberUpdatedState(voiceListeningText)
+
+    // Keep a single BasicTextField node across 1-row idle and 2-row focused layouts so IME focus never drops.
+    val composerTextField =
+        remember {
+            movableContentOf { fieldModifier: Modifier ->
+                val textColor = MaterialTheme.colorScheme.onSurface
+                val placeholderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                val primaryColor = MaterialTheme.colorScheme.primary
+                val textStyle = MaterialTheme.typography.bodyLarge.copy(color = textColor)
+                BasicTextField(
+                    value = latestText,
+                    onValueChange = { latestOnTextChange(it) },
+                    modifier = fieldModifier.onFocusChanged { isInputFocused = it.isFocused },
+                    textStyle = textStyle,
+                    cursorBrush = SolidColor(primaryColor),
+                    maxLines = 6,
+                    decorationBox = { innerTextField ->
+                        Box(
+                            contentAlignment = Alignment.CenterStart,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            if (latestText.isEmpty()) {
+                                Text(
+                                    text =
+                                        if (latestIsListening) {
+                                            latestVoiceListeningText
+                                        } else {
+                                            "Escribe a tu agente…"
+                                        },
+                                    style = textStyle,
+                                    color = placeholderColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            innerTextField()
+                        }
+                    },
+                )
+            }
+        }
 
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(if (isExpanded) 22.dp else 26.dp),
         color = surfaces.activeCard,
         tonalElevation = 1.dp,
         border =
@@ -277,7 +334,11 @@ fun ChatComposer(
                 brush =
                     Brush.verticalGradient(
                         listOf(
-                            if (canSendNow) MaterialTheme.colorScheme.primary.copy(alpha = 0.42f) else surfaces.topHighlight,
+                            when {
+                                canSendNow -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                isInputFocused -> MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+                                else -> surfaces.topHighlight
+                            },
                             surfaces.hairline,
                         ),
                     ),
@@ -286,9 +347,13 @@ fun ChatComposer(
             Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .animateContentSize(animationSpec = tween(durationMillis = 180)),
     ) {
-        Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(
+            Modifier.padding(horizontal = 8.dp, vertical = if (isExpanded) 8.dp else 5.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             if (state.fileSuggestions.isNotEmpty() && actions.onSelectFileSuggestion != null) {
                 val fileSuggestionsScroll = rememberScrollState()
                 Row(
@@ -407,7 +472,7 @@ fun ChatComposer(
                 normalizedLauncher in setOf("agy", "antigravity", "claude", "claude-code", "codex", "opencode", "gemini", "copilot")
             val isHerdrAgent = agent?.herdr != null || (agent != null && isExternalAgent)
             val showQuickShortcuts = showShortcuts && !isSlashText && attachments.isEmpty()
-            if (!isHerdrAgent || isSlashText || showQuickShortcuts) {
+            if ((!isHerdrAgent && (isExpanded || working)) || isSlashText || showQuickShortcuts) {
                 val composerScrollState = rememberScrollState()
                 Row(
                     Modifier
@@ -608,16 +673,21 @@ fun ChatComposer(
                     }
                 }
             }
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val hasQuickShortcutsAction = onToggleQuickShortcuts != null && catalog.quickShortcuts.isNotEmpty()
-                val plusItems =
-                    resolveComposerPlusItems(
-                        canQuickTerm = canQuickTerm,
-                        hasQuickShortcuts = hasQuickShortcutsAction,
-                        hasPromptSnippets = actions.onOpenPromptSnippets != null,
-                    )
-                val hasActiveComposerTool = (showQuickTermBar && canQuickTerm) || showShortcuts
-                Column {
+            val hasQuickShortcutsAction = onToggleQuickShortcuts != null && catalog.quickShortcuts.isNotEmpty()
+            val plusItems =
+                resolveComposerPlusItems(
+                    canQuickTerm = canQuickTerm,
+                    hasQuickShortcuts = hasQuickShortcutsAction,
+                    hasPromptSnippets = actions.onOpenPromptSnippets != null,
+                )
+            val hasActiveComposerTool = (showQuickTermBar && canQuickTerm) || showShortcuts
+            val isAbortMode = working && !hasDraft && !sending && !isListening
+            val isVoiceMode = !working && !hasDraft && !sending && isVoiceAvailable
+            val showInlineVoiceAction =
+                (isAbortMode && isVoiceAvailable) || (isExpanded && hasDraft && isVoiceAvailable && !isListening && !sending)
+
+            val plusMenuButton: @Composable () -> Unit = {
+                Box {
                     Surface(
                         shape = CircleShape,
                         color =
@@ -638,7 +708,7 @@ fun ChatComposer(
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 attachMenu = true
                             },
-                            modifier = Modifier.size(40.dp),
+                            modifier = Modifier.size(38.dp),
                         ) {
                             Icon(
                                 Icons.Filled.Add,
@@ -765,143 +835,256 @@ fun ChatComposer(
                         }
                     }
                 }
-                val hasDraft = text.isNotBlank() || attachments.isNotEmpty()
-                val isAbortMode = working && !hasDraft && !sending && !isListening
-                val isVoiceMode = !working && !hasDraft && !sending && isVoiceAvailable
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = onTextChange,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(18.dp),
-                    colors =
-                        OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = Color.Transparent,
-                            unfocusedContainerColor = Color.Transparent,
-                            disabledContainerColor = Color.Transparent,
-                            focusedBorderColor = Color.Transparent,
-                            unfocusedBorderColor = Color.Transparent,
-                            disabledBorderColor = Color.Transparent,
-                            focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                            unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                        ),
-                    placeholder = {
-                        Text(
-                            if (isListening) {
-                                voiceListeningText
-                            } else {
-                                "Escribe a tu agente…"
+            }
+
+            val trailingActions: @Composable () -> Unit = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (showInlineVoiceAction) {
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onVoiceToggle()
                             },
-                        )
-                    },
-                    trailingIcon =
-                        if (isAbortMode && isVoiceAvailable) {
-                            {
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.Mic,
+                                contentDescription = voiceInputDescription,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color =
+                            when {
+                                isListening || isAbortMode -> MaterialTheme.colorScheme.errorContainer
+                                canSendNow -> MaterialTheme.colorScheme.primary
+                                else -> Color.Transparent
+                            },
+                        contentColor =
+                            when {
+                                isListening || isAbortMode -> MaterialTheme.colorScheme.onErrorContainer
+                                canSendNow -> MaterialTheme.colorScheme.onPrimary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        border =
+                            if (canSendNow) {
+                                BorderStroke(1.dp, Color.White.copy(alpha = 0.25f))
+                            } else {
+                                null
+                            },
+                    ) {
+                        when {
+                            isListening -> {
+                                IconButton(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onVoiceStop()
+                                    },
+                                    modifier = Modifier.size(38.dp),
+                                ) {
+                                    Icon(Icons.Filled.MicOff, contentDescription = voiceInputDescription, modifier = Modifier.size(19.dp))
+                                }
+                            }
+                            hasDraft || sending -> {
+                                IconButton(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSend()
+                                    },
+                                    enabled = canSendNow && !sending,
+                                    modifier = Modifier.size(38.dp),
+                                ) {
+                                    if (sending) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(17.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                        )
+                                    } else {
+                                        Icon(Icons.AutoMirrored.Filled.Send, "Enviar", modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                            isAbortMode -> {
+                                IconButton(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onAbort()
+                                    },
+                                    modifier = Modifier.size(38.dp),
+                                ) {
+                                    Icon(Icons.Filled.Stop, contentDescription = "Interrumpir", modifier = Modifier.size(18.dp))
+                                }
+                            }
+                            isVoiceMode -> {
                                 IconButton(
                                     onClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onVoiceToggle()
                                     },
+                                    modifier = Modifier.size(38.dp),
                                 ) {
-                                    Icon(
-                                        Icons.Filled.Mic,
-                                        contentDescription = voiceInputDescription,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp),
-                                    )
+                                    Icon(Icons.Filled.Mic, contentDescription = voiceInputDescription, modifier = Modifier.size(19.dp))
                                 }
                             }
-                        } else {
-                            null
-                        },
-                    maxLines = 6,
-                )
-                Surface(
-                    shape = CircleShape,
-                    color =
-                        when {
-                            isListening || isAbortMode -> MaterialTheme.colorScheme.errorContainer
-                            canSendNow -> MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                        },
-                    contentColor =
-                        when {
-                            isListening || isAbortMode -> MaterialTheme.colorScheme.onErrorContainer
-                            canSendNow -> MaterialTheme.colorScheme.onPrimary
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    border =
-                        if (canSendNow) {
-                            BorderStroke(1.dp, Color.White.copy(alpha = 0.25f))
-                        } else {
-                            null
-                        },
-                ) {
-                    when {
-                        isListening -> {
-                            IconButton(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onVoiceStop()
-                                },
-                                modifier = Modifier.size(44.dp),
-                            ) {
-                                Icon(Icons.Filled.MicOff, contentDescription = voiceInputDescription, modifier = Modifier.size(20.dp))
-                            }
-                        }
-                        hasDraft || sending -> {
-                            IconButton(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSend()
-                                },
-                                enabled = canSendNow && !sending,
-                                modifier = Modifier.size(44.dp),
-                            ) {
-                                if (sending) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                    )
-                                } else {
-                                    Icon(Icons.AutoMirrored.Filled.Send, "Enviar", modifier = Modifier.size(20.dp))
+                            else -> {
+                                IconButton(
+                                    onClick = {},
+                                    enabled = false,
+                                    modifier = Modifier.size(38.dp),
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.Send, "Enviar", modifier = Modifier.size(18.dp))
                                 }
-                            }
-                        }
-                        isAbortMode -> {
-                            IconButton(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onAbort()
-                                },
-                                modifier = Modifier.size(44.dp),
-                            ) {
-                                Icon(Icons.Filled.Stop, contentDescription = "Interrumpir", modifier = Modifier.size(20.dp))
-                            }
-                        }
-                        isVoiceMode -> {
-                            IconButton(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onVoiceToggle()
-                                },
-                                modifier = Modifier.size(44.dp),
-                            ) {
-                                Icon(Icons.Filled.Mic, contentDescription = voiceInputDescription, modifier = Modifier.size(20.dp))
-                            }
-                        }
-                        else -> {
-                            IconButton(
-                                onClick = {},
-                                enabled = false,
-                                modifier = Modifier.size(44.dp),
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.Send, "Enviar", modifier = Modifier.size(20.dp))
                             }
                         }
                     }
                 }
             }
+
+            if (isExpanded) {
+                composerTextField(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .heightIn(min = 28.dp),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    plusMenuButton()
+                    val toolbarScroll = rememberScrollState()
+                    Row(
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .horizontalEdgeFade(toolbarScroll, edgeColor = surfaces.activeCard, length = 12.dp)
+                                .horizontalScroll(toolbarScroll),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (actions.onOpenPromptSnippets != null) {
+                            ComposerToolbarChip(
+                                icon = Icons.Filled.BookmarkBorder,
+                                label = "Plantillas",
+                                active = false,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    actions.onOpenPromptSnippets.invoke()
+                                },
+                            )
+                        }
+                        if (hasQuickShortcutsAction) {
+                            ComposerToolbarChip(
+                                icon = Icons.Filled.Bolt,
+                                label = "/",
+                                active = showShortcuts,
+                                monospace = true,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleQuickShortcuts?.invoke()
+                                },
+                            )
+                        }
+                        if (canQuickTerm) {
+                            ComposerToolbarChip(
+                                icon = Icons.Filled.Terminal,
+                                label = ">_",
+                                active = showQuickTermBar,
+                                monospace = true,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showQuickTermBar = !showQuickTermBar
+                                },
+                            )
+                        }
+                    }
+                    trailingActions()
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    plusMenuButton()
+                    composerTextField(
+                        Modifier
+                            .weight(1f)
+                            .padding(horizontal = 2.dp, vertical = 6.dp),
+                    )
+                    trailingActions()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComposerToolbarChip(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    monospace: Boolean = false,
+) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val monoFont = LocalRpMonoFontFamily.current
+    Surface(
+        onClick = onClick,
+        shape = RpShapes.pill,
+        color =
+            if (active) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f)
+            } else {
+                surfaces.insetBlock
+            },
+        border =
+            BorderStroke(
+                1.dp,
+                if (active) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                } else {
+                    surfaces.hairline
+                },
+            ),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint =
+                    if (active) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = if (monospace) monoFont else null,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                color =
+                    if (active) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                maxLines = 1,
+            )
         }
     }
 }
