@@ -776,6 +776,211 @@ class E2eOutboundTest {
         assertTrue(pinned.sealForAgentChecked("m:clear", "must seal", MsgType.USER_MESSAGE, "c3") is SealResult.Sealed)
     }
 
+    @Test
+    fun `JD-01 clears stale agentCaps when caps is omitted, agent is removed, or app welcome arrives`() {
+        val content = E2eContent(identity())
+        content.observe(MsgType.MACHINES_UPDATE, machinesDirectory())
+
+        // 1. Live agent reports caps: [] -> unpinned falls back to Clear.
+        content.observe(
+            MsgType.AGENTS_UPDATE,
+            buildJsonObject {
+                put(
+                    "upsert",
+                    buildJsonArray {
+                        add(
+                            buildJsonObject {
+                                put("agentId", JsonPrimitive("m:a1"))
+                                put("machineId", JsonPrimitive("m"))
+                                put("caps", buildJsonArray {})
+                            },
+                        )
+                    },
+                )
+            },
+        )
+        assertEquals(
+            SealResult.Clear(TextOrSealed.Clear("clear while explicit")),
+            content.sealForAgentChecked("m:a1", "clear while explicit", MsgType.USER_MESSAGE, "c1"),
+        )
+
+        // Later AGENTS_UPDATE omits caps (offline agent or legacy E2E plugin) -> clears stale caps and resumes sealing.
+        content.observe(
+            MsgType.AGENTS_UPDATE,
+            buildJsonObject {
+                put(
+                    "upsert",
+                    buildJsonArray {
+                        add(
+                            buildJsonObject {
+                                put("agentId", JsonPrimitive("m:a1"))
+                                put("machineId", JsonPrimitive("m"))
+                            },
+                        )
+                    },
+                )
+            },
+        )
+        assertTrue(content.sealForAgentChecked("m:a1", "sealed again", MsgType.USER_MESSAGE, "c2") is SealResult.Sealed)
+
+        // 2. AGENTS_UPDATE.remove prunes stale caps and agent mapping.
+        content.observe(
+            MsgType.AGENTS_UPDATE,
+            buildJsonObject {
+                put(
+                    "upsert",
+                    buildJsonArray {
+                        add(
+                            buildJsonObject {
+                                put("agentId", JsonPrimitive("m:a2"))
+                                put("machineId", JsonPrimitive("m"))
+                                put("caps", buildJsonArray {})
+                            },
+                        )
+                    },
+                )
+            },
+        )
+        assertEquals(
+            SealResult.Clear(TextOrSealed.Clear("clear before remove")),
+            content.sealForAgentChecked("m:a2", "clear before remove", MsgType.USER_MESSAGE, "c3"),
+        )
+        content.observe(
+            MsgType.AGENTS_UPDATE,
+            buildJsonObject {
+                put("remove", buildJsonArray { add(JsonPrimitive("m:a2")) })
+            },
+        )
+        assertNull(content.machineOfAgent("m:a2"))
+        assertTrue(
+            content.sealForAgentChecked("m:a2", "sealed after remove", MsgType.USER_MESSAGE, "c4", machineId = "m") is SealResult.Sealed,
+        )
+
+        // 3. APP_WELCOME clears stale agentCaps from previous session/reconnect.
+        content.observe(
+            MsgType.AGENTS_UPDATE,
+            buildJsonObject {
+                put(
+                    "upsert",
+                    buildJsonArray {
+                        add(
+                            buildJsonObject {
+                                put("agentId", JsonPrimitive("m:a3"))
+                                put("machineId", JsonPrimitive("m"))
+                                put("caps", buildJsonArray {})
+                            },
+                        )
+                    },
+                )
+            },
+        )
+        assertEquals(
+            SealResult.Clear(TextOrSealed.Clear("clear before welcome")),
+            content.sealForAgentChecked("m:a3", "clear before welcome", MsgType.USER_MESSAGE, "c5"),
+        )
+        content.observe(
+            MsgType.APP_WELCOME,
+            buildJsonObject {
+                put(
+                    "machines",
+                    buildJsonArray {
+                        add(
+                            buildJsonObject {
+                                put("machineId", JsonPrimitive("m"))
+                                put("pubkey", JsonPrimitive(machinePubkey))
+                                put("online", JsonPrimitive(true))
+                                put("caps", buildJsonArray { add(JsonPrimitive(E2eContentHub.CAP_ENC)) })
+                            },
+                        )
+                    },
+                )
+                put("agents", buildJsonArray {})
+            },
+        )
+        assertNull(content.machineOfAgent("m:a3"))
+        assertTrue(
+            content.sealForAgentChecked("m:a3", "sealed after welcome", MsgType.USER_MESSAGE, "c6", machineId = "m") is SealResult.Sealed,
+        )
+    }
+
+    @Test
+    fun `JD-S1 drops machineId mapping from persisted cache for online non-enc1 machine while preserving keyId decryption`() {
+        var latestSnapshot: Map<String, String> = emptyMap()
+        val live =
+            E2eContent(
+                identity(),
+                onMachinePubkeysChanged = { latestSnapshot = it },
+            )
+
+        // 1. Machine initially online with enc1 -> machineId -> pubkey is persisted.
+        live.observe(
+            MsgType.APP_WELCOME,
+            buildJsonObject {
+                put(
+                    "machines",
+                    buildJsonArray {
+                        add(
+                            buildJsonObject {
+                                put("machineId", JsonPrimitive("m"))
+                                put("pubkey", JsonPrimitive(machinePubkey))
+                                put("online", JsonPrimitive(true))
+                                put("caps", buildJsonArray { add(JsonPrimitive(E2eContentHub.CAP_ENC)) })
+                            },
+                        )
+                    },
+                )
+                put("agents", buildJsonArray {})
+            },
+        )
+        assertEquals(machinePubkey, latestSnapshot["m"])
+
+        val coldEnc1 = E2eContent(identity())
+        coldEnc1.preloadMachinePubkeys(latestSnapshot)
+        assertTrue(
+            coldEnc1.sealForAgentChecked("m:s", "reply enc1", MsgType.PROMPT_ANSWER, "p1", machineId = "m") is SealResult.Sealed,
+        )
+
+        // 2. Machine switches to e2e: false (online: true, pubkey still in DB, caps omitted) ->
+        // machineId mapping is dropped from persisted snapshot while keyId -> pubkey remains cached.
+        live.observe(
+            MsgType.MACHINES_UPDATE,
+            buildJsonObject {
+                put(
+                    "upsert",
+                    buildJsonArray {
+                        add(
+                            buildJsonObject {
+                                put("machineId", JsonPrimitive("m"))
+                                put("pubkey", JsonPrimitive(machinePubkey))
+                                put("online", JsonPrimitive(true))
+                            },
+                        )
+                    },
+                )
+            },
+        )
+        assertNull(latestSnapshot["m"])
+        assertEquals(machinePubkey, latestSnapshot[machineKeyId])
+
+        // 3. Cold-start quick-reply preloads snapshot: sends Clear (not sealed with stale historical key),
+        // yet can still decrypt historical sealed pushes keyed by keyId.
+        val coldClear = E2eContent(identity())
+        coldClear.preloadMachinePubkeys(latestSnapshot)
+        assertEquals(
+            SealResult.Clear(TextOrSealed.Clear("reply clear")),
+            coldClear.sealForAgentChecked("m:s", "reply clear", MsgType.PROMPT_ANSWER, "p2", machineId = "m"),
+        )
+        val historicalPrompt =
+            buildJsonObject {
+                put("promptId", JsonPrimitive("P-HIST"))
+                put("title", sealedFieldFor("prompt.open", "P-HIST", "historical secret"))
+            }
+        assertEquals(
+            "historical secret",
+            coldClear.unsealEnvelope(MsgType.PROMPT_OPENED, historicalPrompt)["title"]!!.jsonPrimitive.content,
+        )
+    }
+
     private fun machinesDirectory() =
         buildJsonObject {
             put(

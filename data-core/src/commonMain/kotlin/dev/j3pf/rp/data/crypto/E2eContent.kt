@@ -246,6 +246,8 @@ class E2eContent(
             when (type) {
                 MsgType.APP_WELCOME -> {
                     lock.withLock {
+                        agentCaps.clear()
+                        agents.clear()
                         val mChanged = harvestMachinesLocked(body["machines"])
                         val aChanged = harvestAgentsLocked(body["agents"])
                         if (mChanged || aChanged) snapshotMachinePubkeysLocked() else null
@@ -259,6 +261,7 @@ class E2eContent(
 
                 MsgType.AGENTS_UPDATE ->
                     lock.withLock {
+                        pruneRemovedAgentsLocked(body["remove"])
                         if (harvestAgentsLocked(body["upsert"])) snapshotMachinePubkeysLocked() else null
                     }
 
@@ -310,16 +313,47 @@ class E2eContent(
         for (item in items) {
             val obj = item as? JsonObject ?: continue
             val machineId = (obj["machineId"] as? JsonPrimitive)?.contentOrNull ?: continue
-            if (hasEnc1Cap(obj["caps"])) {
+            val isOnline = (obj["online"] as? JsonPrimitive)?.contentOrNull == "true"
+            val hasEnc1 = hasEnc1Cap(obj["caps"])
+            val pubkey = (obj["pubkey"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            if (isOnline && !hasEnc1) {
+                val removedEnc1 = enc1Machines.remove(machineId)
+                val removedMachineKey = machineKeys.remove(machineId) != null
+                if (removedEnc1 || removedMachineKey) {
+                    changed = true
+                }
+                if (pubkey.isNotEmpty()) {
+                    val keyId = EndpointIdentity.keyIdOfPubkey(pubkey)
+                    if (keyId != null) {
+                        val previous = keys.put(keyId, pubkey)
+                        if (previous != pubkey || keyCache[keyId] == null) {
+                            keyCache.remove(keyId)
+                        }
+                        if (previous != pubkey) {
+                            changed = true
+                        }
+                    }
+                }
+                continue
+            }
+            if (hasEnc1) {
                 enc1Machines.add(machineId)
             }
-            val pubkey = (obj["pubkey"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
             if (pubkey.isEmpty()) continue
             if (recordMachineKeyLocked(machineId, pubkey)) {
                 changed = true
             }
         }
         return changed
+    }
+
+    private fun pruneRemovedAgentsLocked(list: JsonElement?) {
+        val items = list as? JsonArray ?: return
+        for (item in items) {
+            val agentId = (item as? JsonPrimitive)?.contentOrNull ?: continue
+            agentCaps.remove(agentId)
+            agents.remove(agentId)
+        }
     }
 
     private fun harvestAgentsLocked(list: JsonElement?): Boolean {
@@ -337,8 +371,8 @@ class E2eContent(
                 if (E2eContentHub.CAP_ENC in parsedCaps) {
                     enc1Machines.add(machineId)
                 }
-            } else if (hasEnc1Cap(obj["caps"])) {
-                enc1Machines.add(machineId)
+            } else {
+                agentCaps.remove(agentId)
             }
             val pubkey = (obj["pubkey"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
             if (pubkey.isEmpty()) continue
