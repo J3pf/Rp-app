@@ -55,6 +55,7 @@ import dev.j3pf.rp.R
 import dev.j3pf.rp.chat.UserMsg
 import dev.j3pf.rp.data.net.ConnState
 import dev.j3pf.rp.data.ports.CloseOutcome
+import dev.j3pf.rp.data.ports.VoiceErrorCode
 import dev.j3pf.rp.data.ports.VoiceInputHost
 import dev.j3pf.rp.data.ports.VoiceListener
 import dev.j3pf.rp.data.repo.UploadState
@@ -584,6 +585,9 @@ fun ChatContent(
                         ) {
                             pendingAutoSendText = combined
                         }
+                    },
+                    onVoiceError = { message ->
+                        mediaScope.launch { snackbarHostState.showSnackbar(message) }
                     },
                 )
             }
@@ -1184,6 +1188,7 @@ internal fun Composer(
     requestVoiceDictateSignal: Int = 0,
     onVoiceInteraction: () -> Unit = {},
     onVoiceFinalResult: (String) -> Unit = {},
+    onVoiceError: (String) -> Unit = {},
 ) {
     var cameraTarget by remember { mutableStateOf<Uri?>(null) }
     var previewTarget by remember { mutableStateOf<ImagePreviewTarget?>(null) }
@@ -1240,6 +1245,7 @@ internal fun Composer(
             hostKey = voiceInputHost,
             isAvailable = isVoiceInputAvailable,
             listeningFlow = voiceInputHost?.listening,
+            amplitudeFlow = voiceInputHost?.amplitude,
             start = { onPartial, onFinal, onError ->
                 voiceInputHost?.start(
                     object : VoiceListener {
@@ -1247,7 +1253,10 @@ internal fun Composer(
 
                         override fun onFinal(text: String) = onFinal(text)
 
-                        override fun onError(code: Int) = onError()
+                        override fun onError(code: Int) {
+                            onError()
+                            formatVoiceErrorMessage(code)?.let(onVoiceError)
+                        }
                     },
                 )
             },
@@ -1269,6 +1278,8 @@ internal fun Composer(
             if (granted) {
                 baseVoiceText = text
                 voiceInput.startListening()
+            } else {
+                onVoiceError("Permiso de micrófono requerido para dictar")
             }
         }
     LaunchedEffect(autoListenSignal) {
@@ -1332,6 +1343,7 @@ internal fun Composer(
                 workingDelivery = ui.workingDelivery,
                 isVoiceAvailable = isVoiceInputAvailable,
                 isListening = voiceInput.isListening,
+                voiceAmplitude = voiceInput.amplitude,
                 voiceListeningText = stringResource(R.string.voice_listening),
                 voiceInputDescription = stringResource(R.string.action_voice_input),
                 showShortcuts = showShortcuts,
@@ -1425,6 +1437,16 @@ internal fun Composer(
         )
     }
 }
+
+internal fun formatVoiceErrorMessage(code: Int): String? =
+    when (code) {
+        VoiceErrorCode.NO_PERMISSIONS -> "Permiso de micrófono requerido para dictar"
+        VoiceErrorCode.NETWORK -> "Sin conexión para reconocimiento de voz"
+        VoiceErrorCode.NO_RECOGNIZER -> "Reconocimiento de voz no disponible en este dispositivo"
+        VoiceErrorCode.BUSY -> "Micrófono ocupado, intenta de nuevo"
+        VoiceErrorCode.RECOGNIZER_BANNED -> "Servicio de voz temporalmente no disponible"
+        else -> null
+    }
 
 @EntryPoint
 @InstallIn(SingletonComponent::class)

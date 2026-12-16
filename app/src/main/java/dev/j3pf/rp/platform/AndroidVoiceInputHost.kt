@@ -32,11 +32,13 @@ class AndroidVoiceInputHost internal constructor(
     )
 
     private val mutableListening = MutableStateFlow(false)
+    private val mutableAmplitude = MutableStateFlow(0f)
     private var activeListener: VoiceListener? = null
     private var engine: SpeechRecognizerEngine? = null
     private var generation = 0L
 
     override val listening: StateFlow<Boolean> = mutableListening.asStateFlow()
+    override val amplitude: StateFlow<Float> = mutableAmplitude.asStateFlow()
 
     val isAvailable: Boolean
         get() = recognitionAvailable()
@@ -58,6 +60,7 @@ class AndroidVoiceInputHost internal constructor(
                 return
             }
         engine = recognizer
+        mutableAmplitude.value = 0f
         mutableListening.value = true
 
         try {
@@ -71,6 +74,7 @@ class AndroidVoiceInputHost internal constructor(
                         if (!isCurrent(session)) return
                         val callback = activeListener ?: return
                         activeListener = null
+                        mutableAmplitude.value = 0f
                         mutableListening.value = false
                         callback.onFinal(text)
                     }
@@ -79,12 +83,22 @@ class AndroidVoiceInputHost internal constructor(
                         if (!isCurrent(session)) return
                         val callback = activeListener ?: return
                         activeListener = null
+                        mutableAmplitude.value = 0f
                         mutableListening.value = false
                         callback.onError(mapSpeechError(error))
                     }
 
                     override fun onListeningChanged(listening: Boolean) {
-                        if (isCurrent(session) && activeListener != null) mutableListening.value = listening
+                        if (isCurrent(session) && activeListener != null) {
+                            mutableListening.value = listening
+                            if (!listening) mutableAmplitude.value = 0f
+                        }
+                    }
+
+                    override fun onRmsChanged(rmsdB: Float) {
+                        if (isCurrent(session) && activeListener != null) {
+                            mutableAmplitude.value = normalizeVoiceRmsDb(rmsdB)
+                        }
                     }
                 },
             )
@@ -96,6 +110,7 @@ class AndroidVoiceInputHost internal constructor(
     override fun stop() {
         generation++
         activeListener = null
+        mutableAmplitude.value = 0f
         mutableListening.value = false
         val previous = engine
         engine = null
@@ -118,6 +133,7 @@ class AndroidVoiceInputHost internal constructor(
         if (session != generation) return
         val callback = activeListener
         activeListener = null
+        mutableAmplitude.value = 0f
         mutableListening.value = false
         val failedEngine = engine
         engine = null
@@ -142,6 +158,13 @@ class AndroidVoiceInputHost internal constructor(
         }
 }
 
+internal fun normalizeVoiceRmsDb(rmsdB: Float): Float =
+    if (!rmsdB.isFinite()) {
+        0f
+    } else {
+        ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+    }
+
 internal fun interface SpeechRecognizerEngineFactory {
     fun create(): SpeechRecognizerEngine
 }
@@ -162,6 +185,8 @@ internal interface SpeechRecognitionEvents {
     fun onError(error: Int)
 
     fun onListeningChanged(listening: Boolean) {}
+
+    fun onRmsChanged(rmsdB: Float) {}
 }
 
 private class AndroidSpeechRecognizerEngine(
@@ -176,7 +201,7 @@ private class AndroidSpeechRecognizerEngine(
 
                 override fun onBeginningOfSpeech() = events.onListeningChanged(true)
 
-                override fun onRmsChanged(rmsdB: Float) = Unit
+                override fun onRmsChanged(rmsdB: Float) = events.onRmsChanged(rmsdB)
 
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
 

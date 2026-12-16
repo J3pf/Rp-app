@@ -58,6 +58,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -434,21 +436,19 @@ fun ChatTopBar(
                             }
                         },
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                            contentDescription =
-                                if (isSpeaking) {
-                                    "Detener lectura en voz alta"
-                                } else {
-                                    "Desactivar modo manos libres (voz)"
-                                },
-                            tint =
-                                if (isSpeaking) {
-                                    MaterialTheme.colorScheme.tertiary
-                                } else {
-                                    MaterialTheme.colorScheme.primary
-                                },
-                        )
+                        if (isSpeaking) {
+                            SpeakingWaveBars(
+                                color = MaterialTheme.colorScheme.tertiary,
+                                maxHeight = 16.dp,
+                                modifier = Modifier.semantics { contentDescription = "Detener lectura en voz alta" },
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                                contentDescription = "Desactivar modo manos libres (voz)",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
                 }
                 if (onOpenMultitaskSwitcher != null) {

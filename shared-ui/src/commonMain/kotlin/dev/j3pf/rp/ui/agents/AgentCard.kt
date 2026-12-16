@@ -97,7 +97,7 @@ internal const val WORKING_ORBIT_PERIOD_MS = 4_200L
 internal const val WORKING_PULSE_PERIOD_MS = 3_400L
 internal const val WAITING_PULSE_PERIOD_MS = 2_400L
 internal const val DONE_BREATH_PERIOD_MS = 5_200L
-internal const val RECENT_DONE_ORBIT_WINDOW_MS = 10 * 60 * 1000L
+internal const val RECENT_DONE_ORBIT_WINDOW_MS = 5 * 60 * 60 * 1000L
 internal const val DONE_FRESHNESS_REFRESH_MS = 60_000L
 
 private val StaticZeroCardClock: State<Long> =
@@ -449,18 +449,29 @@ fun AgentCard(
             }
 
             isDone ->
-                Modifier.perimeterOrbitBorder(
-                    clockState = cardClockState,
-                    accent = doneAccent,
-                    tipColor = Color(0xFFECFDF5),
-                    baseStrokeColor = doneAccent.copy(alpha = 0.30f),
-                    periodMs = 10_000L,
-                    preferredFps = DONE_CARD_PREFERRED_FPS,
-                    coreWidthDp = 1.4f,
-                    haloWidthDp = 2.8f,
-                    haloAlpha = 0.22f,
-                    beamFraction = 0.26f,
-                )
+                Modifier
+                    .preferredFrameRate(DONE_CARD_PREFERRED_FPS)
+                    .drawWithCache {
+                        val cornerPx = RpShapes.cardCornerRadius.toPx()
+                        val cornerRadius = CornerRadius(cornerPx, cornerPx)
+                        val haloStroke = Stroke(width = 3.2.dp.toPx())
+                        val borderStroke = Stroke(width = 1.3.dp.toPx())
+                        onDrawWithContent {
+                            drawContent()
+                            if (size.minDimension <= 0f) return@onDrawWithContent
+                            val pulse = cardBreathPhase(cardClockState.value, DONE_BREATH_PERIOD_MS)
+                            drawRoundRect(
+                                color = doneAccent.copy(alpha = 0.08f + 0.16f * pulse),
+                                cornerRadius = cornerRadius,
+                                style = haloStroke,
+                            )
+                            drawRoundRect(
+                                color = doneAccent.copy(alpha = 0.28f + 0.44f * pulse),
+                                cornerRadius = cornerRadius,
+                                style = borderStroke,
+                            )
+                        }
+                    }
 
             else -> Modifier
         }

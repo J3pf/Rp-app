@@ -3,6 +3,12 @@ package dev.j3pf.rp.ui.chat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -22,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -62,6 +69,8 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -91,6 +100,7 @@ import dev.j3pf.rp.protocol.parseHerdrTabMeta
 import dev.j3pf.rp.ui.agents.cleanHerdrTabId
 import dev.j3pf.rp.ui.components.TagChip
 import dev.j3pf.rp.ui.theme.LocalReducedMotion
+import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
 import dev.j3pf.rp.ui.theme.RpShapes
 import dev.j3pf.rp.ui.theme.rpSemantic
 import dev.j3pf.rp.ui.theme.rpSurfaces
@@ -101,6 +111,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.ensureActive
 import kotlin.coroutines.coroutineContext
+import kotlin.math.PI
+import kotlin.math.sin
 
 @Composable
 fun AttachmentChip(
@@ -1017,31 +1029,34 @@ fun MessageList(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
+                                val surfaces = MaterialTheme.colorScheme.rpSurfaces
+                                val monoFont = LocalRpMonoFontFamily.current
+                                val primaryAccent = MaterialTheme.colorScheme.primary
                                 Surface(
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                                    shape = RpShapes.bubbleAgent,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                                    color = surfaces.activeCard,
+                                    shape = RpShapes.pill,
+                                    border =
+                                        BorderStroke(
+                                            width = 1.dp,
+                                            brush =
+                                                Brush.verticalGradient(
+                                                    listOf(
+                                                        primaryAccent.copy(alpha = 0.42f),
+                                                        surfaces.hairline,
+                                                    ),
+                                                ),
+                                        ),
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = indHPad, vertical = indVPad),
+                                        modifier = Modifier.padding(horizontal = indHPad + 2.dp, vertical = indVPad + 1.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         val reducedMotion = LocalReducedMotion.current
-                                        if (reducedMotion) {
-                                            CircularProgressIndicator(
-                                                progress = { 0.75f },
-                                                modifier = Modifier.size(16.dp),
-                                                strokeWidth = 2.dp,
-                                                color = MaterialTheme.colorScheme.primary,
-                                            )
-                                        } else {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(16.dp),
-                                                strokeWidth = 2.dp,
-                                                color = MaterialTheme.colorScheme.primary,
-                                            )
-                                        }
+                                        DarkPrecisionWorkingPulse(
+                                            color = primaryAccent,
+                                            reducedMotion = reducedMotion,
+                                        )
                                         val runningTool = currentToolsState.value.values.lastOrNull { it.status == ToolStatus.RUNNING }
                                         val statusText =
                                             when {
@@ -1051,7 +1066,10 @@ fun MessageList(
                                             }
                                         Text(
                                             text = statusText,
-                                            style = MaterialTheme.typography.bodySmall,
+                                            style =
+                                                MaterialTheme.typography.labelMedium.copy(
+                                                    fontFamily = monoFont,
+                                                ),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             fontWeight = FontWeight.Medium,
                                         )
@@ -1258,6 +1276,48 @@ fun MessageList(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DarkPrecisionWorkingPulse(
+    color: Color,
+    reducedMotion: Boolean,
+) {
+    val phase =
+        if (reducedMotion) {
+            1.2f
+        } else {
+            val transition = rememberInfiniteTransition(label = "chatWorkingPulse")
+            transition
+                .animateFloat(
+                    initialValue = 0f,
+                    targetValue = (2.0 * PI).toFloat(),
+                    animationSpec =
+                        infiniteRepeatable(
+                            animation = tween(durationMillis = 1050, easing = LinearEasing),
+                            repeatMode = RepeatMode.Restart,
+                        ),
+                    label = "chatWorkingPhase",
+                ).value
+        }
+    Row(
+        modifier = Modifier.height(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+    ) {
+        for (i in 0 until 3) {
+            val wave = (sin(phase - i * 1.1f) + 1f) * 0.5f
+            val barHeight = (5f + wave * 9f).dp
+            Box(
+                modifier =
+                    Modifier
+                        .width(2.5.dp)
+                        .height(barHeight)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(color.copy(alpha = 0.42f + wave * 0.56f)),
+            )
         }
     }
 }

@@ -1,16 +1,28 @@
 package dev.j3pf.rp.ui.chat
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -27,12 +39,23 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.j3pf.rp.chat.AssistantMsg
 import dev.j3pf.rp.chat.ChatItem
 import dev.j3pf.rp.chat.PromptCard
+import dev.j3pf.rp.ui.theme.LocalReducedMotion
+import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
+import dev.j3pf.rp.ui.theme.RpShapes
+import dev.j3pf.rp.ui.theme.rpSurfaces
 import kotlinx.coroutines.flow.StateFlow
+import kotlin.math.PI
+import kotlin.math.sin
 
 /** Platform text-to-speech bridge used by Hands-Free Voice Mode. */
 interface PlatformTtsSpeaker {
@@ -78,13 +101,23 @@ fun HandsFreeControlBar(
     onSendVoiceBuffer: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val monoFont = LocalRpMonoFontFamily.current
+    val speakingTint = MaterialTheme.colorScheme.tertiary
+    val activeChipColors =
+        FilterChipDefaults.filterChipColors(
+            containerColor = surfaces.insetBlock,
+            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        )
     Surface(
-        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+        color = surfaces.activeCard,
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -95,10 +128,26 @@ fun HandsFreeControlBar(
                         voiceBufferEnabled -> "Borrador voz"
                         else -> "Manos libres"
                     }
+                if (isSpeaking) {
+                    SpeakingWaveBars(
+                        color = speakingTint,
+                        maxHeight = 14.dp,
+                    )
+                }
                 Text(
                     text = statusLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    style =
+                        MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = monoFont,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                    color =
+                        if (isSpeaking) {
+                            speakingTint
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
@@ -117,15 +166,22 @@ fun HandsFreeControlBar(
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                         modifier = Modifier.height(30.dp),
                     ) {
-                        Text("Parar", style = MaterialTheme.typography.labelMedium)
+                        Text("Parar", style = MaterialTheme.typography.labelMedium, color = speakingTint)
                     }
                 }
                 AssistChip(
                     onClick = onCycleSpeechRate,
+                    shape = RpShapes.pill,
+                    colors =
+                        AssistChipDefaults.assistChipColors(
+                            containerColor = surfaces.insetBlock,
+                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
+                    border = BorderStroke(1.dp, surfaces.hairline),
                     label = {
                         Text(
                             text = formatHandsFreeSpeechRate(speechRate),
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
                         )
                     },
                     modifier = Modifier.height(28.dp),
@@ -134,6 +190,15 @@ fun HandsFreeControlBar(
                     FilterChip(
                         selected = voiceBufferEnabled,
                         onClick = onToggleVoiceBuffer,
+                        shape = RpShapes.pill,
+                        colors = activeChipColors,
+                        border =
+                            FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = voiceBufferEnabled,
+                                borderColor = surfaces.hairline,
+                                selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                            ),
                         label = {
                             Text(
                                 text = "Borrador",
@@ -147,6 +212,15 @@ fun HandsFreeControlBar(
                     FilterChip(
                         selected = autoSendEnabled,
                         onClick = onToggleAutoSend,
+                        shape = RpShapes.pill,
+                        colors = activeChipColors,
+                        border =
+                            FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = autoSendEnabled,
+                                borderColor = surfaces.hairline,
+                                selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                            ),
                         label = {
                             Text(
                                 text = "Auto",
@@ -158,7 +232,7 @@ fun HandsFreeControlBar(
                 }
             }
             if (voiceBufferEnabled && voiceBufferDraft.isBlank() && onDictateMoreVoiceBuffer != null) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                HorizontalDivider(color = surfaces.hairline)
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -167,7 +241,7 @@ fun HandsFreeControlBar(
                     Text(
                         text = "Dicta varias ideas y edítalas antes de enviar",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
@@ -182,7 +256,7 @@ fun HandsFreeControlBar(
                 }
             }
             if (voiceBufferEnabled && voiceBufferDraft.isNotBlank()) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                HorizontalDivider(color = surfaces.hairline)
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -247,6 +321,52 @@ fun HandsFreeControlBar(
                     }
                 }
             }
+            HorizontalDivider(color = surfaces.hairline)
+        }
+    }
+}
+
+/** Compact 4-bar Dark Precision audio wave rendered while TTS is speaking. */
+@Composable
+internal fun SpeakingWaveBars(
+    color: Color,
+    maxHeight: Dp = 16.dp,
+    modifier: Modifier = Modifier,
+) {
+    val reducedMotion = LocalReducedMotion.current
+    val phase =
+        if (reducedMotion) {
+            0.8f
+        } else {
+            val transition = rememberInfiniteTransition(label = "ttsSpeakingWave")
+            transition
+                .animateFloat(
+                    initialValue = 0f,
+                    targetValue = (2.0 * PI).toFloat(),
+                    animationSpec =
+                        infiniteRepeatable(
+                            animation = tween(durationMillis = 920, easing = LinearEasing),
+                            repeatMode = RepeatMode.Restart,
+                        ),
+                    label = "ttsSpeakingPhase",
+                ).value
+        }
+    Row(
+        modifier = modifier.height(maxHeight),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        for (i in 0 until 4) {
+            val wave = (sin(phase + i * 1.15f) + 1f) * 0.5f
+            val fraction = (0.28f + wave * 0.72f).coerceIn(0.28f, 1f)
+            Box(
+                modifier =
+                    Modifier
+                        .width(2.5.dp)
+                        .height(maxHeight * fraction)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(color.copy(alpha = if (i == 1 || i == 2) 0.95f else 0.72f)),
+            )
         }
     }
 }

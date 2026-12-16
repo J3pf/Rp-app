@@ -1,7 +1,9 @@
 package dev.j3pf.rp.data.ports
 
 import dev.j3pf.rp.protocol.AttachmentRef
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Background work scheduling port (CH-06/PR-02 semantics).
@@ -123,6 +125,8 @@ interface VoiceListener {
     fun onError(code: Int)
 }
 
+private val ZERO_VOICE_AMPLITUDE: StateFlow<Float> = MutableStateFlow(0f).asStateFlow()
+
 /**
  * Speech-input port for the composer, negotiated with O3 (2026-11-06). Error codes MUST come from
  * [VoiceErrorCode]; consumers map codes to the existing placeholder/stop behavior without naming
@@ -137,4 +141,8 @@ interface VoiceInputHost {
     fun stop()
 
     val listening: StateFlow<Boolean>
+
+    /** Normalized real-time microphone amplitude in [0f, 1f] while listening (0f when idle). */
+    val amplitude: StateFlow<Float>
+        get() = ZERO_VOICE_AMPLITUDE
 }

@@ -2,12 +2,20 @@ package dev.j3pf.rp.ui.chat
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -15,9 +23,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -62,6 +72,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.Layout
@@ -79,6 +90,9 @@ import dev.j3pf.rp.ui.components.horizontalEdgeFade
 import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
 import dev.j3pf.rp.ui.theme.RpShapes
 import dev.j3pf.rp.ui.theme.rpSurfaces
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.sin
 
 /** Platform-neutral attachment state shown by the shared composer. */
 data class ComposerAttachment(
@@ -113,6 +127,7 @@ data class ChatComposerState(
     val workingDelivery: String,
     val isVoiceAvailable: Boolean,
     val isListening: Boolean,
+    val voiceAmplitude: Float = 0f,
     val voiceListeningText: String,
     val voiceInputDescription: String,
     val showShortcuts: Boolean = false,
@@ -277,6 +292,11 @@ fun ChatComposer(
     val isExpanded = isInputFocused || hasDraft || isListening || sending || showShortcuts || (showQuickTermBar && canQuickTerm)
     val surfaces = MaterialTheme.colorScheme.rpSurfaces
     val monoFont = LocalRpMonoFontFamily.current
+    val smoothVoiceAmplitude by animateFloatAsState(
+        targetValue = if (isListening) state.voiceAmplitude.coerceIn(0f, 1f) else 0f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        label = "voiceAmplitude",
+    )
 
     Surface(
         shape = RoundedCornerShape(if (isExpanded) 22.dp else 26.dp),
@@ -289,11 +309,16 @@ fun ChatComposer(
                     Brush.verticalGradient(
                         listOf(
                             when {
+                                isListening -> MaterialTheme.colorScheme.error.copy(alpha = 0.42f + 0.38f * smoothVoiceAmplitude)
                                 canSendNow -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
                                 isInputFocused -> MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
                                 else -> surfaces.topHighlight
                             },
-                            surfaces.hairline,
+                            if (isListening) {
+                                MaterialTheme.colorScheme.error.copy(alpha = 0.14f)
+                            } else {
+                                surfaces.hairline
+                            },
                         ),
                     ),
             ),
@@ -812,88 +837,97 @@ fun ChatComposer(
                             )
                         }
                     }
-                    Surface(
-                        shape = CircleShape,
-                        color =
+                    Box(contentAlignment = Alignment.Center) {
+                        if (isListening) {
+                            VoiceStopPulseHalo(amplitude = smoothVoiceAmplitude)
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color =
+                                when {
+                                    isListening || isAbortMode -> MaterialTheme.colorScheme.errorContainer
+                                    canSendNow -> MaterialTheme.colorScheme.primary
+                                    else -> Color.Transparent
+                                },
+                            contentColor =
+                                when {
+                                    isListening || isAbortMode -> MaterialTheme.colorScheme.onErrorContainer
+                                    canSendNow -> MaterialTheme.colorScheme.onPrimary
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            border =
+                                when {
+                                    isListening -> BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f))
+                                    canSendNow -> BorderStroke(1.dp, Color.White.copy(alpha = 0.25f))
+                                    else -> null
+                                },
+                        ) {
                             when {
-                                isListening || isAbortMode -> MaterialTheme.colorScheme.errorContainer
-                                canSendNow -> MaterialTheme.colorScheme.primary
-                                else -> Color.Transparent
-                            },
-                        contentColor =
-                            when {
-                                isListening || isAbortMode -> MaterialTheme.colorScheme.onErrorContainer
-                                canSendNow -> MaterialTheme.colorScheme.onPrimary
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        border =
-                            if (canSendNow) {
-                                BorderStroke(1.dp, Color.White.copy(alpha = 0.25f))
-                            } else {
-                                null
-                            },
-                    ) {
-                        when {
-                            isListening -> {
-                                IconButton(
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onVoiceStop()
-                                    },
-                                    modifier = Modifier.size(38.dp),
-                                ) {
-                                    Icon(Icons.Filled.MicOff, contentDescription = voiceInputDescription, modifier = Modifier.size(19.dp))
-                                }
-                            }
-                            hasDraft || sending -> {
-                                IconButton(
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSend()
-                                    },
-                                    enabled = canSendNow && !sending,
-                                    modifier = Modifier.size(38.dp),
-                                ) {
-                                    if (sending) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(17.dp),
-                                            strokeWidth = 2.dp,
-                                            color = MaterialTheme.colorScheme.onPrimary,
+                                isListening -> {
+                                    IconButton(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onVoiceStop()
+                                        },
+                                        modifier = Modifier.size(38.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.MicOff,
+                                            contentDescription = voiceInputDescription,
+                                            modifier = Modifier.size(19.dp),
                                         )
-                                    } else {
-                                        Icon(Icons.AutoMirrored.Filled.Send, "Enviar", modifier = Modifier.size(18.dp))
                                     }
                                 }
-                            }
-                            isAbortMode -> {
-                                IconButton(
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onAbort()
-                                    },
-                                    modifier = Modifier.size(38.dp),
-                                ) {
-                                    Icon(Icons.Filled.Stop, contentDescription = "Interrumpir", modifier = Modifier.size(18.dp))
+                                hasDraft || sending -> {
+                                    IconButton(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSend()
+                                        },
+                                        enabled = canSendNow && !sending,
+                                        modifier = Modifier.size(38.dp),
+                                    ) {
+                                        if (sending) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(17.dp),
+                                                strokeWidth = 2.dp,
+                                                color = MaterialTheme.colorScheme.onPrimary,
+                                            )
+                                        } else {
+                                            Icon(Icons.AutoMirrored.Filled.Send, "Enviar", modifier = Modifier.size(18.dp))
+                                        }
+                                    }
                                 }
-                            }
-                            isVoiceMode -> {
-                                IconButton(
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onVoiceToggle()
-                                    },
-                                    modifier = Modifier.size(38.dp),
-                                ) {
-                                    Icon(Icons.Filled.Mic, contentDescription = voiceInputDescription, modifier = Modifier.size(19.dp))
+                                isAbortMode -> {
+                                    IconButton(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            onAbort()
+                                        },
+                                        modifier = Modifier.size(38.dp),
+                                    ) {
+                                        Icon(Icons.Filled.Stop, contentDescription = "Interrumpir", modifier = Modifier.size(18.dp))
+                                    }
                                 }
-                            }
-                            else -> {
-                                IconButton(
-                                    onClick = {},
-                                    enabled = false,
-                                    modifier = Modifier.size(38.dp),
-                                ) {
-                                    Icon(Icons.AutoMirrored.Filled.Send, "Enviar", modifier = Modifier.size(18.dp))
+                                isVoiceMode -> {
+                                    IconButton(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onVoiceToggle()
+                                        },
+                                        modifier = Modifier.size(38.dp),
+                                    ) {
+                                        Icon(Icons.Filled.Mic, contentDescription = voiceInputDescription, modifier = Modifier.size(19.dp))
+                                    }
+                                }
+                                else -> {
+                                    IconButton(
+                                        onClick = {},
+                                        enabled = false,
+                                        modifier = Modifier.size(38.dp),
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Filled.Send, "Enviar", modifier = Modifier.size(18.dp))
+                                    }
                                 }
                             }
                         }
@@ -944,50 +978,57 @@ fun ChatComposer(
                     )
                 },
                 toolbar = {
-                    val toolbarScroll = rememberScrollState()
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .horizontalEdgeFade(toolbarScroll, edgeColor = surfaces.activeCard, length = 12.dp)
-                                .horizontalScroll(toolbarScroll),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        if (actions.onOpenPromptSnippets != null) {
-                            ComposerToolbarChip(
-                                icon = Icons.Filled.BookmarkBorder,
-                                label = "Plantillas",
-                                active = false,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    actions.onOpenPromptSnippets.invoke()
-                                },
-                            )
-                        }
-                        if (hasQuickShortcutsAction) {
-                            ComposerToolbarChip(
-                                icon = Icons.Filled.Bolt,
-                                label = "/",
-                                active = showShortcuts,
-                                monospace = true,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onToggleQuickShortcuts?.invoke()
-                                },
-                            )
-                        }
-                        if (canQuickTerm) {
-                            ComposerToolbarChip(
-                                icon = Icons.Filled.Terminal,
-                                label = ">_",
-                                active = showQuickTermBar,
-                                monospace = true,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    showQuickTermBar = !showQuickTermBar
-                                },
-                            )
+                    if (isListening) {
+                        VoiceRecordingStrip(
+                            amplitude = smoothVoiceAmplitude,
+                            label = voiceListeningText.trimEnd('…', '.').ifBlank { "Escuchando" },
+                        )
+                    } else {
+                        val toolbarScroll = rememberScrollState()
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .horizontalEdgeFade(toolbarScroll, edgeColor = surfaces.activeCard, length = 12.dp)
+                                    .horizontalScroll(toolbarScroll),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (actions.onOpenPromptSnippets != null) {
+                                ComposerToolbarChip(
+                                    icon = Icons.Filled.BookmarkBorder,
+                                    label = "Plantillas",
+                                    active = false,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        actions.onOpenPromptSnippets.invoke()
+                                    },
+                                )
+                            }
+                            if (hasQuickShortcutsAction) {
+                                ComposerToolbarChip(
+                                    icon = Icons.Filled.Bolt,
+                                    label = "/",
+                                    active = showShortcuts,
+                                    monospace = true,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onToggleQuickShortcuts?.invoke()
+                                    },
+                                )
+                            }
+                            if (canQuickTerm) {
+                                ComposerToolbarChip(
+                                    icon = Icons.Filled.Terminal,
+                                    label = ">_",
+                                    active = showQuickTermBar,
+                                    monospace = true,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        showQuickTermBar = !showQuickTermBar
+                                    },
+                                )
+                            }
                         }
                     }
                 },
@@ -995,6 +1036,140 @@ fun ChatComposer(
             )
         }
     }
+}
+
+private const val VOICE_WAVE_BAR_COUNT = 7
+
+internal fun computeVoiceWaveBarFraction(
+    barIndex: Int,
+    barCount: Int,
+    amplitude: Float,
+    phase: Float,
+): Float {
+    val safeCount = barCount.coerceAtLeast(1)
+    val clampedAmp = if (amplitude.isFinite()) amplitude.coerceIn(0f, 1f) else 0f
+    val center = (safeCount - 1) / 2f
+    val normalizedDist = if (center > 0f) abs(barIndex - center) / center else 0f
+    val envelope = 1f - normalizedDist * 0.42f
+    val wave = (sin(phase + barIndex * 0.92f) + 1f) * 0.5f
+    val idleBreath = 0.18f + wave * 0.16f * envelope
+    val reactiveLift = clampedAmp * (0.48f + wave * 0.34f) * envelope
+    return (idleBreath + reactiveLift).coerceIn(0.18f, 1f)
+}
+
+@Composable
+private fun VoiceRecordingStrip(
+    amplitude: Float,
+    label: String,
+) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val monoFont = LocalRpMonoFontFamily.current
+    val errorColor = MaterialTheme.colorScheme.error
+    val transition = rememberInfiniteTransition(label = "voiceWaveform")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec =
+            infiniteRepeatable(
+                animation = tween(durationMillis = 1050, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+        label = "voiceWavePhase",
+    )
+    val dotPulse by transition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 1f,
+        animationSpec =
+            infiniteRepeatable(
+                animation = tween(durationMillis = 650, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+        label = "voiceDotPulse",
+    )
+
+    Surface(
+        shape = RpShapes.pill,
+        color = surfaces.insetBlock,
+        border = BorderStroke(1.dp, errorColor.copy(alpha = 0.28f + 0.22f * amplitude)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier =
+                    Modifier
+                        .size(7.dp)
+                        .graphicsLayer { alpha = dotPulse }
+                        .clip(CircleShape)
+                        .background(errorColor),
+            )
+            Row(
+                modifier = Modifier.height(18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+            ) {
+                for (barIndex in 0 until VOICE_WAVE_BAR_COUNT) {
+                    val fraction = computeVoiceWaveBarFraction(barIndex, VOICE_WAVE_BAR_COUNT, amplitude, phase)
+                    val isCenter = abs(barIndex - VOICE_WAVE_BAR_COUNT / 2) <= 1
+                    Box(
+                        modifier =
+                            Modifier
+                                .width(2.5.dp)
+                                .height((18f * fraction).dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    errorColor.copy(
+                                        alpha = if (isCenter) 0.92f else 0.62f + 0.28f * amplitude,
+                                    ),
+                                ),
+                    )
+                }
+            }
+            Text(
+                text = label,
+                style =
+                    MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = monoFont,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                color = errorColor.copy(alpha = 0.92f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun VoiceStopPulseHalo(amplitude: Float) {
+    val errorColor = MaterialTheme.colorScheme.error
+    val transition = rememberInfiniteTransition(label = "voiceStopHalo")
+    val pulse by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec =
+            infiniteRepeatable(
+                animation = tween(durationMillis = 900, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+        label = "voiceHaloPulse",
+    )
+    val scale = 1.04f + 0.14f * pulse + 0.14f * amplitude
+    val haloAlpha = (0.16f + 0.18f * amplitude) * (1f - 0.35f * pulse)
+    Box(
+        modifier =
+            Modifier
+                .size(38.dp)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = haloAlpha
+                }.clip(CircleShape)
+                .background(errorColor),
+    )
 }
 
 internal data class AdaptiveComposerGeometry(

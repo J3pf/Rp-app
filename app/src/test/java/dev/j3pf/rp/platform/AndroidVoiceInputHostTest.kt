@@ -5,6 +5,7 @@ import android.speech.SpeechRecognizer
 import androidx.test.core.app.ApplicationProvider
 import dev.j3pf.rp.data.ports.VoiceErrorCode
 import dev.j3pf.rp.data.ports.VoiceListener
+import dev.j3pf.rp.ui.chat.formatVoiceErrorMessage
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -134,6 +135,47 @@ class AndroidVoiceInputHostTest {
             assertEquals(listOf(expectedCode), errors)
             assertFalse(host.listening.value)
         }
+    }
+
+    @Test
+    fun rmsChangesUpdateNormalizedAmplitudeAndResetOnStopOrFinal() {
+        val engine = FakeSpeechRecognizerEngine()
+        val host = host(engine)
+        host.start(listener())
+
+        assertEquals(0f, host.amplitude.value)
+        engine.events.onRmsChanged(-2f)
+        assertEquals(0f, host.amplitude.value)
+        engine.events.onRmsChanged(4f)
+        assertEquals(0.5f, host.amplitude.value, 0.001f)
+        engine.events.onRmsChanged(15f)
+        assertEquals(1f, host.amplitude.value)
+        engine.events.onRmsChanged(Float.NaN)
+        assertEquals(0f, host.amplitude.value)
+
+        engine.events.onRmsChanged(10f)
+        assertEquals(1f, host.amplitude.value)
+        engine.events.onFinal("hola")
+        assertEquals(0f, host.amplitude.value)
+
+        host.start(listener())
+        engine.events.onRmsChanged(8f)
+        assertTrue(host.amplitude.value > 0.5f)
+        host.stop()
+        assertEquals(0f, host.amplitude.value)
+    }
+
+    @Test
+    fun formatVoiceErrorMessageMapsActionableCodesAndIgnoresClientCancel() {
+        assertEquals("Permiso de micrófono requerido para dictar", formatVoiceErrorMessage(VoiceErrorCode.NO_PERMISSIONS))
+        assertEquals("Sin conexión para reconocimiento de voz", formatVoiceErrorMessage(VoiceErrorCode.NETWORK))
+        assertEquals(
+            "Reconocimiento de voz no disponible en este dispositivo",
+            formatVoiceErrorMessage(VoiceErrorCode.NO_RECOGNIZER),
+        )
+        assertEquals("Micrófono ocupado, intenta de nuevo", formatVoiceErrorMessage(VoiceErrorCode.BUSY))
+        assertEquals("Servicio de voz temporalmente no disponible", formatVoiceErrorMessage(VoiceErrorCode.RECOGNIZER_BANNED))
+        assertEquals(null, formatVoiceErrorMessage(VoiceErrorCode.CLIENT))
     }
 
     private fun host(engine: FakeSpeechRecognizerEngine) =

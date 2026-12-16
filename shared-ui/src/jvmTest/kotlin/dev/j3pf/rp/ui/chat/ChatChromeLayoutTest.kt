@@ -180,4 +180,18 @@ class ChatChromeLayoutTest {
         assertEquals(0, cramped.fieldWidth)
         assertEquals(0, cramped.toolbarWidth)
     }
+
+    @Test
+    fun `computeVoiceWaveBarFraction stays bounded, lifts with amplitude, and peaks near center`() {
+        val quietCenter = computeVoiceWaveBarFraction(barIndex = 3, barCount = 7, amplitude = 0f, phase = 0f)
+        val loudCenter = computeVoiceWaveBarFraction(barIndex = 3, barCount = 7, amplitude = 1f, phase = 0f)
+        val loudEdge = computeVoiceWaveBarFraction(barIndex = 0, barCount = 7, amplitude = 1f, phase = 0f)
+        val nanAmp = computeVoiceWaveBarFraction(barIndex = 3, barCount = 7, amplitude = Float.NaN, phase = 0f)
+
+        assertTrue(quietCenter in 0.18f..0.4f)
+        assertTrue(loudCenter > quietCenter)
+        assertTrue(loudCenter in 0.18f..1f)
+        assertTrue(loudCenter > loudEdge)
+        assertEquals(quietCenter, nanAmp)
+    }
 }

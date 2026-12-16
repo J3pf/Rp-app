@@ -104,6 +104,7 @@ class AgentCardTest {
                 online = true,
                 lastSeenAt = now - 60_000L,
             )
+        assertEquals(5 * 60 * 60 * 1000L, RECENT_DONE_ORBIT_WINDOW_MS)
         assertTrue(isRecentlyDoneAgent(base, now))
         assertTrue(isRecentlyDoneAgent(base.copy(lastSeenAt = now - RECENT_DONE_ORBIT_WINDOW_MS), now))
         assertFalse(isRecentlyDoneAgent(base.copy(lastSeenAt = now - RECENT_DONE_ORBIT_WINDOW_MS - 1L), now))

@@ -5,6 +5,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -20,6 +21,9 @@ class VoiceInputHostState(
     private val onFinalResult: (String) -> Unit,
 ) {
     var isListening by mutableStateOf(false)
+        private set
+
+    var amplitude by mutableFloatStateOf(0f)
         private set
 
     private var active = false
@@ -61,7 +65,17 @@ class VoiceInputHostState(
 
     /** Mirrors the host's StateFlow when platform recognition changes outside a composer action. */
     fun updateListening(listening: Boolean) {
-        if (!disposed) isListening = listening
+        if (!disposed) {
+            isListening = listening
+            if (!listening) amplitude = 0f
+        }
+    }
+
+    /** Mirrors the host's real-time normalized microphone amplitude [0f, 1f] while listening. */
+    fun updateAmplitude(level: Float) {
+        if (!disposed) {
+            amplitude = if (isListening && level.isFinite()) level.coerceIn(0f, 1f) else 0f
+        }
     }
 
     fun dispose() {
@@ -69,6 +83,7 @@ class VoiceInputHostState(
         active = false
         disposed = true
         isListening = false
+        amplitude = 0f
         stop()
     }
 }
@@ -83,6 +98,7 @@ fun rememberVoiceInputHostState(
     stop: () -> Unit,
     onPartialResult: (String) -> Unit,
     onFinalResult: (String) -> Unit,
+    amplitudeFlow: StateFlow<Float>? = null,
 ): VoiceInputHostState {
     val currentOnPartial by rememberUpdatedState(onPartialResult)
     val currentOnFinal by rememberUpdatedState(onFinalResult)
@@ -101,6 +117,13 @@ fun rememberVoiceInputHostState(
         val listening by listeningFlow.collectAsState()
         LaunchedEffect(state, listening) {
             state.updateListening(listening)
+        }
+    }
+
+    if (amplitudeFlow != null) {
+        val amplitude by amplitudeFlow.collectAsState()
+        LaunchedEffect(state, amplitude) {
+            state.updateAmplitude(amplitude)
         }
     }
 
