@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,8 +24,9 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -38,7 +40,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,6 +51,7 @@ import dev.j3pf.rp.protocol.MachineQuota
 import dev.j3pf.rp.protocol.MachineSummary
 import dev.j3pf.rp.protocol.QuotaWindow
 import dev.j3pf.rp.ui.theme.LocalReducedMotion
+import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
 import dev.j3pf.rp.ui.theme.RpMotion
 import dev.j3pf.rp.ui.theme.RpShapes
 import dev.j3pf.rp.ui.theme.rpSemantic
@@ -223,6 +228,7 @@ fun HostQuotasInlineStrip(
             quotas.forEach { quota ->
                 QuotaProviderPill(
                     quota = quota,
+                    compact = true,
                     onClick = { selectedQuota = SelectedQuota(machine, quota) },
                 )
             }
@@ -331,9 +337,14 @@ private fun QuotaMachinePill(
 private fun QuotaProviderPill(
     quota: MachineQuota,
     onClick: () -> Unit,
+    compact: Boolean = false,
 ) {
     val primaryWindow = quota.primaryWindow()
     val statusColor = quota.statusColor(primaryWindow?.usedPercent)
+    val semantic = MaterialTheme.colorScheme.rpSemantic
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val monoFont = LocalRpMonoFontFamily.current
+    val hasDeficit = quota.ok && primaryWindow?.note?.contains("Runs out in", ignoreCase = true) == true
     val targetProgress = ((primaryWindow?.usedPercent ?: 0.0) / 100.0).toFloat().coerceIn(0f, 1f)
     val reducedMotion = LocalReducedMotion.current
     val animatedProgress by animateFloatAsState(
@@ -341,13 +352,28 @@ private fun QuotaProviderPill(
         animationSpec = RpMotion.adaptiveSpec(reducedMotion, tween(durationMillis = 350)),
         label = "quotaProgress",
     )
+    val borderColor =
+        when {
+            !quota.ok -> surfaces.hairline
+            hasDeficit -> semantic.warning.copy(alpha = 0.55f)
+            else -> statusColor.copy(alpha = 0.30f)
+        }
+    val valueText =
+        when {
+            !quota.ok -> "!"
+            primaryWindow != null -> formatPercent(primaryWindow.usedPercent)
+            else -> "—"
+        }
 
     Surface(
         onClick = onClick,
-        modifier = Modifier.defaultMinSize(minHeight = 32.dp),
+        modifier =
+            Modifier
+                .defaultMinSize(minHeight = 32.dp)
+                .alpha(if (quota.ok) 1f else 0.58f),
         shape = RpShapes.pill,
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.30f)),
+        border = BorderStroke(1.dp, borderColor),
     ) {
         Column(
             modifier =
@@ -367,18 +393,25 @@ private fun QuotaProviderPill(
                         .background(statusColor),
                 )
                 Text(
-                    text = quota.displayLabel(),
+                    text = if (compact) quota.compactDisplayLabel() else quota.displayLabel(),
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = primaryWindow?.let { formatPercent(it.usedPercent) } ?: "—",
-                    style = MaterialTheme.typography.labelSmall,
+                    text = valueText,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
                     color = statusColor,
                     fontWeight = FontWeight.ExtraBold,
                 )
+                if (hasDeficit) {
+                    Text(
+                        text = "⚡",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = semantic.warning,
+                    )
+                }
             }
             Spacer(Modifier.height(3.dp))
             Box(
@@ -409,41 +442,92 @@ private fun QuotaDetailSheet(
     quota: MachineQuota,
     onDismiss: () -> Unit,
 ) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val semantic = MaterialTheme.colorScheme.rpSemantic
+    val monoFont = LocalRpMonoFontFamily.current
+    val primaryWindow = quota.primaryWindow()
+    val headerDotColor = quota.statusColor(primaryWindow?.usedPercent)
+
     RpModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(machine.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                Text(
-                    text =
-                        quota.displayLabel() +
-                            quota.plan
-                                ?.takeIf { it.isNotBlank() }
-                                ?.let { " · $it" }
-                                .orEmpty(),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ColorDot(color = headerDotColor, size = 8)
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = machine.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text =
+                                quota.displayLabel() +
+                                    quota.plan
+                                        ?.takeIf { it.isNotBlank() }
+                                        ?.let { " · $it" }
+                                        .orEmpty(),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (quota.ok && primaryWindow != null) {
+                    Surface(
+                        shape = RpShapes.pill,
+                        color = headerDotColor.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, headerDotColor.copy(alpha = 0.35f)),
+                    ) {
+                        Text(
+                            text = formatPercent(primaryWindow.usedPercent),
+                            style = MaterialTheme.typography.labelLarge.copy(fontFamily = monoFont),
+                            fontWeight = FontWeight.Bold,
+                            color = headerDotColor,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                }
             }
+
+            HorizontalDivider(color = surfaces.hairline)
 
             val errorMessage = quota.error
             if (!quota.ok && errorMessage != null) {
                 Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
+                    color = semantic.danger.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, semantic.danger.copy(alpha = 0.35f)),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
                         errorMessage,
                         modifier = Modifier.padding(14.dp),
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.bodySmall,
                     )
                 }
             }
@@ -455,7 +539,13 @@ private fun QuotaDetailSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                quota.windows.forEach { window -> QuotaWindowDetail(window, quota) }
+                quota.windows.forEach { window ->
+                    QuotaWindowDetail(
+                        window = window,
+                        quota = quota,
+                        isPrimary = window.id == primaryWindow?.id && quota.windows.size > 1,
+                    )
+                }
             }
         }
     }
@@ -465,16 +555,33 @@ private fun QuotaDetailSheet(
 private fun QuotaWindowDetail(
     window: QuotaWindow,
     quota: MachineQuota,
+    isPrimary: Boolean = false,
 ) {
     val statusColor = quota.statusColor(window.usedPercent)
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val semantic = MaterialTheme.colorScheme.rpSemantic
+    val monoFont = LocalRpMonoFontFamily.current
+    val progress = (window.usedPercent / 100.0).toFloat().coerceIn(0f, 1f)
+    val actionableNotes = remember(window.note) { extractActionableQuotaNotes(window.note) }
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        color = surfaces.elevatedDeck,
+        border =
+            BorderStroke(
+                width = 1.dp,
+                brush =
+                    Brush.verticalGradient(
+                        listOf(
+                            if (isPrimary) statusColor.copy(alpha = 0.40f) else surfaces.topHighlight,
+                            surfaces.hairline,
+                        ),
+                    ),
+            ),
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
@@ -482,39 +589,145 @@ private fun QuotaWindowDetail(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(window.displayLabel(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = window.displayLabel(),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (isPrimary) {
+                        Surface(
+                            shape = RpShapes.extraSmall,
+                            color = statusColor.copy(alpha = 0.14f),
+                        ) {
+                            Text(
+                                text = "Principal",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = statusColor,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
+                }
                 Text(
-                    formatPercent(window.usedPercent),
-                    style = MaterialTheme.typography.labelLarge,
+                    text = formatPercent(window.usedPercent),
+                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = monoFont),
                     color = statusColor,
                     fontWeight = FontWeight.Bold,
                 )
             }
-            LinearProgressIndicator(
-                progress = { (window.usedPercent / 100.0).toFloat().coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth().height(5.dp).clip(RpShapes.pill),
-                color = statusColor,
-                trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                gapSize = 0.dp,
-                drawStopIndicator = {},
-            )
-            Text(
-                text = "Usado ${formatPercent(window.usedPercent)} · Disponible ${formatPercent(window.remainingPercent)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            formatResetCountdown(window)?.let { countdown ->
-                Text(
-                    "Resetea en $countdown",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RpShapes.pill)
+                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)),
+            ) {
+                if (progress > 0f) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(progress.coerceAtLeast(0.02f))
+                                .clip(RpShapes.pill)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(statusColor.copy(alpha = 0.72f), statusColor),
+                                    ),
+                                ),
+                    )
+                }
             }
-            window.note?.takeIf { it.isNotBlank() }?.let { note ->
-                Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Usado ${formatPercent(window.usedPercent)} · Disponible ${formatPercent(window.remainingPercent)}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                formatResetCountdown(window)?.let { countdown ->
+                    Spacer(Modifier.width(8.dp))
+                    Surface(
+                        shape = RpShapes.extraSmall,
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.75f),
+                        border = BorderStroke(1.dp, surfaces.hairline),
+                    ) {
+                        Text(
+                            text = "Resetea en $countdown",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+            }
+
+            if (actionableNotes.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    actionableNotes.forEach { badge ->
+                        val isAlert =
+                            badge.startsWith("Runs out in", ignoreCase = true) ||
+                                badge.startsWith("Incident:", ignoreCase = true)
+                        val tint = if (isAlert) semantic.warning else MaterialTheme.colorScheme.onSurfaceVariant
+                        Surface(
+                            shape = RpShapes.extraSmall,
+                            color =
+                                if (isAlert) {
+                                    semantic.warning.copy(alpha = 0.14f)
+                                } else {
+                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)
+                                },
+                            border =
+                                BorderStroke(
+                                    1.dp,
+                                    if (isAlert) semantic.warning.copy(alpha = 0.40f) else surfaces.hairline,
+                                ),
+                        ) {
+                            Text(
+                                text = badge,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                                color = tint,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
     }
+}
+
+private fun extractActionableQuotaNotes(rawNote: String?): List<String> {
+    if (rawNote.isNullOrBlank()) return emptyList()
+    return rawNote
+        .split(" · ")
+        .map { it.trim() }
+        .filter { part ->
+            part.isNotEmpty() &&
+                !part.startsWith("Weekly Limit Remaining", ignoreCase = true) &&
+                !part.startsWith("Five Hour Limit Remaining", ignoreCase = true)
+        }
 }
 
 private data class SelectedQuota(
@@ -533,6 +746,19 @@ private fun MachineQuota.displayLabel(): String =
         "github" -> "GitHub"
         else -> family.replace('-', ' ').replace('_', ' ').replaceFirstChar { it.uppercase() }
     }
+
+internal fun MachineQuota.compactDisplayLabel(): String {
+    val normalizedFamily = family.lowercase()
+    return when {
+        normalizedFamily == "antigravity" -> "Agy"
+        normalizedFamily == "claude" -> "Claude"
+        normalizedFamily == "codex" -> "Codex"
+        normalizedFamily == "github" || normalizedFamily == "copilot" || label.contains("copilot", ignoreCase = true) -> "Copilot"
+        normalizedFamily == "opencode" -> "OpenCode"
+        normalizedFamily == "openrouter" -> "OpenRouter"
+        else -> displayLabel().substringBefore(" (").trim().ifBlank { displayLabel() }
+    }
+}
 
 private fun QuotaWindow.displayLabel(): String =
     label?.takeIf { it.isNotBlank() } ?: id.replace('-', ' ').replace('_', ' ').replaceFirstChar { it.uppercase() }
@@ -567,9 +793,12 @@ private fun formatResetCountdown(window: QuotaWindow): String? {
                 (resetSec - nowSec).coerceAtLeast(0)
             }
         } ?: return null
-    val hours = remainingSeconds / 3600
+    val days = remainingSeconds / 86400
+    val hours = (remainingSeconds % 86400) / 3600
     val minutes = (remainingSeconds % 3600) / 60
     return when {
+        days > 0 && hours > 0 -> "${days}d ${hours}h"
+        days > 0 -> "${days}d"
         hours > 0 && minutes > 0 -> "${hours}h ${minutes}m"
         hours > 0 -> "${hours}h"
         else -> "${minutes}m"

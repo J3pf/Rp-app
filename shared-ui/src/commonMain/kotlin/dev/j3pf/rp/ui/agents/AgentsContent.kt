@@ -339,7 +339,7 @@ private fun AgentsControlDeck(
     modifier: Modifier = Modifier,
 ) {
     var machineMenuExpanded by remember { mutableStateOf(false) }
-    var quotasExpanded by rememberSaveable { mutableStateOf(false) }
+    var quotasExpanded by rememberSaveable { mutableStateOf(true) }
     val singleMachine = machines.singleOrNull()
     val activeMachine =
         when {
