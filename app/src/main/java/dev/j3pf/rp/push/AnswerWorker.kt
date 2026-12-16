@@ -41,7 +41,7 @@ class AnswerWorker
                     ?.let { runCatching { RpJson.decodeFromString(Answer.serializer(), it) }.getOrNull() }
                     ?: return Result.failure()
             val session = secrets.current()
-            val requiresEncryption = session != null && (session.isDirect || !session.fingerprint.isNullOrBlank())
+            val requiresEncryption = !session?.fingerprint.isNullOrBlank()
             val storedPrompt = session?.let { promptDao.get(it.relayId, promptId)?.toModel() }
             val agentId = inputData.getString(KEY_AGENT_ID)?.takeIf { it.isNotBlank() } ?: storedPrompt?.agentId.orEmpty()
             val machineId = inputData.getString(KEY_MACHINE_ID)?.takeIf { it.isNotBlank() }

@@ -706,6 +706,76 @@ class E2eOutboundTest {
         )
     }
 
+    @Test
+    fun `sealForAgentChecked follows live agent caps when unpinned and stays fail-closed when pinned`() {
+        val unpinned = E2eContent(identity())
+        unpinned.observe(MsgType.MACHINES_UPDATE, machinesDirectory())
+        // Live agent connected with e2e: false (caps: []) on a machine with historical SQLite pubkey -> Clear.
+        unpinned.observe(
+            MsgType.AGENTS_UPDATE,
+            buildJsonObject {
+                put(
+                    "upsert",
+                    kotlinx.serialization.json.buildJsonArray {
+                        add(
+                            buildJsonObject {
+                                put("agentId", JsonPrimitive("m:clear"))
+                                put("machineId", JsonPrimitive("m"))
+                                put("caps", kotlinx.serialization.json.buildJsonArray {})
+                            },
+                        )
+                    },
+                )
+            },
+        )
+        assertEquals(
+            SealResult.Clear(TextOrSealed.Clear("hello clear")),
+            unpinned.sealForAgentChecked("m:clear", "hello clear", MsgType.USER_MESSAGE, "c1"),
+        )
+
+        // Same agent reconnects with enc1 enabled -> immediately resumes Sealed.
+        unpinned.observe(
+            MsgType.AGENTS_UPDATE,
+            buildJsonObject {
+                put(
+                    "upsert",
+                    kotlinx.serialization.json.buildJsonArray {
+                        add(
+                            buildJsonObject {
+                                put("agentId", JsonPrimitive("m:clear"))
+                                put("machineId", JsonPrimitive("m"))
+                                put("caps", kotlinx.serialization.json.buildJsonArray { add(JsonPrimitive(E2eContentHub.CAP_ENC)) })
+                            },
+                        )
+                    },
+                )
+            },
+        )
+        assertTrue(unpinned.sealForAgentChecked("m:clear", "hello sealed", MsgType.USER_MESSAGE, "c2") is SealResult.Sealed)
+
+        // Pinned session NEVER downgrades to Clear even if an agent update omits enc1.
+        val pinned = E2eContent(identity(), pinnedFingerprint = { machineKeyId })
+        pinned.observe(MsgType.MACHINES_UPDATE, machinesDirectory())
+        pinned.observe(
+            MsgType.AGENTS_UPDATE,
+            buildJsonObject {
+                put(
+                    "upsert",
+                    kotlinx.serialization.json.buildJsonArray {
+                        add(
+                            buildJsonObject {
+                                put("agentId", JsonPrimitive("m:clear"))
+                                put("machineId", JsonPrimitive("m"))
+                                put("caps", kotlinx.serialization.json.buildJsonArray {})
+                            },
+                        )
+                    },
+                )
+            },
+        )
+        assertTrue(pinned.sealForAgentChecked("m:clear", "must seal", MsgType.USER_MESSAGE, "c3") is SealResult.Sealed)
+    }
+
     private fun machinesDirectory() =
         buildJsonObject {
             put(

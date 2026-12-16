@@ -170,6 +170,7 @@ data class AgentSummary(
     val contextPercent: Int? = null,
     val devPorts: List<DevPort> = emptyList(),
     val progress: Int? = null,
+    val caps: List<String>? = null,
 ) {
     init {
         if (progress != null) {

@@ -407,7 +407,7 @@ class ChatRepository
                 // Direct mode / enc1: fail closed whenever a pinned or enc1 peer cannot derive a valid key.
                 sealTextResult = { agentId, text, clientMsgId ->
                     val session = secrets.current()
-                    val requiresEncryption = session != null && (session.isDirect || !session.fingerprint.isNullOrBlank())
+                    val requiresEncryption = !session?.fingerprint.isNullOrBlank()
                     when (
                         val res =
                             E2eContentHub.sealForAgentChecked(

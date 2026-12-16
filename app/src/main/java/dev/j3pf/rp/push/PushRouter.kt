@@ -131,7 +131,7 @@ class PushRouter
         ): Boolean {
             if (k != PushKind.PROMPT) return false
             val session = secrets.current() ?: return false
-            val strictE2e = session.isDirect || !session.fingerprint.isNullOrBlank()
+            val strictE2e = !session.fingerprint.isNullOrBlank()
             if (!strictE2e) return false
             val isRedacted = (body["redacted"] as? JsonPrimitive)?.contentOrNull == "true"
             if (!isRedacted) return true

@@ -191,7 +191,7 @@ class PromptActionHandler
                     }
                 }
             val session = secrets.current()
-            val requiresEncryption = session != null && (session.isDirect || !session.fingerprint.isNullOrBlank())
+            val requiresEncryption = !session?.fingerprint.isNullOrBlank()
             val storedPrompt = session?.let { promptDao.get(it.relayId, promptId)?.toModel() }
             val agentId =
                 intent.getStringExtra(PromptActionReceiver.EXTRA_AGENT_ID)?.takeIf { it.isNotBlank() }
@@ -267,7 +267,7 @@ class PromptActionHandler
             val s = secrets.current() ?: return
             // Fail closed on pinned or enc1 peers: never downgrade to plaintext or enqueue unsealed text.
             val clientMsgId = Ulid.new()
-            val requiresEncryption = s.isDirect || !s.fingerprint.isNullOrBlank()
+            val requiresEncryption = !s.fingerprint.isNullOrBlank()
             val machineId =
                 intent.getStringExtra(PromptActionReceiver.EXTRA_MACHINE_ID)?.takeIf { it.isNotBlank() }
                     ?: agentDao?.get(s.relayId, agentId)?.machineId

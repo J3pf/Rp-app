@@ -545,7 +545,7 @@ class SharedAppController(
             httpSendMessage = { httpClient.sendMessage(it) },
             sealTextResult = { agentId, text, clientMsgId ->
                 val session = secrets.current()
-                val requiresEncryption = session != null && (session.isDirect || !session.fingerprint.isNullOrBlank())
+                val requiresEncryption = !session?.fingerprint.isNullOrBlank()
                 when (
                     val res =
                         E2eContentHub.sealForAgentChecked(
@@ -1582,7 +1582,7 @@ class SharedAppController(
                     }
                 }
                 val session = secrets.current()
-                val requiresEncryption = session != null && (session.isDirect || !session.fingerprint.isNullOrBlank())
+                val requiresEncryption = !session?.fingerprint.isNullOrBlank()
                 val agentId = prompt?.agentId.orEmpty()
                 val machineId =
                     if (agentId.isNotEmpty()) {
@@ -1710,7 +1710,7 @@ class SharedAppController(
         val snapshot = storeLock.withLock { pendingPromptAnswers.entries.map { it.key to it.value } }
         if (snapshot.isEmpty()) return
         val session = secrets.current()
-        val requiresEncryption = session != null && (session.isDirect || !session.fingerprint.isNullOrBlank())
+        val requiresEncryption = !session?.fingerprint.isNullOrBlank()
         for ((promptId, answer) in snapshot) {
             val prompt = _openPrompts.value.firstOrNull { it.promptId == promptId }
             val agentId = prompt?.agentId.orEmpty()
@@ -1788,6 +1788,11 @@ class SharedAppController(
             "herdr_unavailable" -> {
                 _interactiveUnavailable.value = true
                 _actionMessage.value = "herdr no está disponible en esa PC"
+            }
+
+            "e2e_unseal_failed" -> {
+                _actionMessage.value =
+                    "El agente no pudo descifrar el mensaje (clave E2E desfasada o E2E desactivado en la PC). Revisa /rp e2e o re-empareja."
             }
 
             else -> {

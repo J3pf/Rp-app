@@ -159,6 +159,9 @@ class E2eContent(
     /** `agentId` → `machineId`. */
     private val agents = mutableMapOf<String, String>()
 
+    /** `agentId` → live `caps` announced by the relay for that agent (`[]` means connected without `enc1`). */
+    private val agentCaps = mutableMapOf<String, List<String>>()
+
     /** `machineId` values that advertised `enc1` via `caps` or a non-empty `pubkey`. */
     private val enc1Machines = mutableSetOf<String>()
 
@@ -327,7 +330,14 @@ class E2eContent(
             val agentId = (obj["agentId"] as? JsonPrimitive)?.contentOrNull ?: continue
             val machineId = (obj["machineId"] as? JsonPrimitive)?.contentOrNull ?: continue
             agents[agentId] = machineId
-            if (hasEnc1Cap(obj["caps"])) {
+            val capsArr = obj["caps"] as? JsonArray
+            if (capsArr != null) {
+                val parsedCaps = capsArr.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                agentCaps[agentId] = parsedCaps
+                if (E2eContentHub.CAP_ENC in parsedCaps) {
+                    enc1Machines.add(machineId)
+                }
+            } else if (hasEnc1Cap(obj["caps"])) {
                 enc1Machines.add(machineId)
             }
             val pubkey = (obj["pubkey"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
@@ -435,6 +445,11 @@ class E2eContent(
     ): SealResult =
         lock.withLock {
             val pinned = pinnedFingerprint()?.trim()?.takeIf { it.isNotEmpty() }
+            val liveAgentCaps = agentCaps[agentId]
+            val liveAgentExplicitlyClear = liveAgentCaps != null && E2eContentHub.CAP_ENC !in liveAgentCaps
+            if (pinned == null && !requiresEncryption && liveAgentExplicitlyClear) {
+                return@withLock SealResult.Clear(TextOrSealed.Clear(plain))
+            }
             val resolvedMachineId = agents[agentId] ?: machineId?.trim()?.takeIf { it.isNotEmpty() }
             val keyId =
                 resolvedMachineId?.let { machineKeys[it] }

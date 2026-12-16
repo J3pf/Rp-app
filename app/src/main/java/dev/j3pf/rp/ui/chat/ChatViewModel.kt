@@ -1221,6 +1221,8 @@ class ChatViewModel
                 "agent_blocked" -> "El agente espera un diálogo en la terminal; el mensaje quedó en cola"
                 "interactive_unavailable" -> "No se pudo teclear en la terminal: el mensaje no autoriza acciones en Auto"
                 "herdr_unavailable" -> "herdr no está disponible en esa PC"
+                "e2e_unseal_failed" ->
+                    "El agente no pudo descifrar el mensaje (clave E2E desfasada o E2E desactivado en la PC). Revisa /rp e2e o re-empareja."
                 else -> null
             }
 

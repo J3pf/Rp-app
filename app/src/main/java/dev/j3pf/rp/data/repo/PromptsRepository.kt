@@ -168,7 +168,7 @@ class PromptsRepository
         ): AnswerOutcome {
             val session = secrets.current() ?: return AnswerOutcome.Failed("sin sesión")
             val relayId = session.relayId
-            val requiresEncryption = session.isDirect || !session.fingerprint.isNullOrBlank()
+            val requiresEncryption = !session.fingerprint.isNullOrBlank()
             val prompt = dao.get(relayId, promptId)?.toModel()
             val agentId = prompt?.agentId.orEmpty()
             val machineId =
