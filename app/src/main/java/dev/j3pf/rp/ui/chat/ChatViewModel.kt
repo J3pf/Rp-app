@@ -1024,6 +1024,7 @@ class ChatViewModel
                         it.copy(
                             sending = true,
                             interactiveUnavailable = false,
+                            message = null,
                             attachments = it.attachments.filterNot { a -> a.id in sentIds },
                         )
                     }
@@ -1091,57 +1092,58 @@ class ChatViewModel
                     }
                 }
             viewModelScope.launch {
-                val res =
-                    try {
-                        sendDeferred.await()
-                    } finally {
-                        extra.update { it.copy(sending = false) }
-                    }
-                when (res) {
-                    is SendResult.Delivered -> {
-                        val err = res.ack?.error
-                        val unavailable = err == "interactive_unavailable" || err == "herdr_unavailable"
-                        extra.update {
-                            it.copy(
-                                interactiveUnavailable = unavailable,
-                                message =
-                                    mapDeliveryErrorMessage(err)
-                                        ?: if (res.ack?.disposition == "typed_after_dialog") {
-                                            "Se enviará al cerrarse el diálogo"
+                try {
+                    when (val res = sendDeferred.await()) {
+                        is SendResult.Delivered -> {
+                            val err = res.ack?.error
+                            val unavailable = err == "interactive_unavailable" || err == "herdr_unavailable"
+                            extra.update {
+                                it.copy(
+                                    sending = false,
+                                    interactiveUnavailable = unavailable,
+                                    message =
+                                        mapDeliveryErrorMessage(err)
+                                            ?: if (res.ack?.disposition == "typed_after_dialog") {
+                                                "Se enviará al cerrarse el diálogo"
+                                            } else {
+                                                null
+                                            },
+                                )
+                            }
+                        }
+
+                        SendResult.Queued -> {
+                            extra.update {
+                                it.copy(
+                                    sending = false,
+                                    message = "Sin conexión: se enviará al volver la red",
+                                )
+                            }
+                        }
+
+                        is SendResult.Failed -> {
+                            val unavailable = res.reason == "interactive_unavailable" || res.reason == "herdr_unavailable"
+                            if (body.isNotEmpty() && isActive) {
+                                onRestoreDraft(text)
+                            }
+                            extra.update {
+                                it.copy(
+                                    sending = false,
+                                    attachments =
+                                        if (sentUiAttachments.isEmpty()) {
+                                            it.attachments
                                         } else {
-                                            null
+                                            val existingIds = it.attachments.mapTo(HashSet()) { a -> a.id }
+                                            sentUiAttachments.filterNot { a -> a.id in existingIds } + it.attachments
                                         },
-                            )
+                                    interactiveUnavailable = unavailable,
+                                    message = mapDeliveryErrorMessage(res.reason) ?: res.reason,
+                                )
+                            }
                         }
                     }
-
-                    SendResult.Queued -> {
-                        extra.update {
-                            it.copy(
-                                message = "Sin conexión: se enviará al volver la red",
-                            )
-                        }
-                    }
-
-                    is SendResult.Failed -> {
-                        val unavailable = res.reason == "interactive_unavailable" || res.reason == "herdr_unavailable"
-                        extra.update {
-                            it.copy(
-                                attachments =
-                                    if (sentUiAttachments.isEmpty()) {
-                                        it.attachments
-                                    } else {
-                                        val existingIds = it.attachments.mapTo(HashSet()) { a -> a.id }
-                                        sentUiAttachments.filterNot { a -> a.id in existingIds } + it.attachments
-                                    },
-                                interactiveUnavailable = unavailable,
-                                message = mapDeliveryErrorMessage(res.reason) ?: res.reason,
-                            )
-                        }
-                        if (body.isNotEmpty() && isActive) {
-                            onRestoreDraft(text)
-                        }
-                    }
+                } finally {
+                    extra.update { it.copy(sending = false) }
                 }
             }
         }

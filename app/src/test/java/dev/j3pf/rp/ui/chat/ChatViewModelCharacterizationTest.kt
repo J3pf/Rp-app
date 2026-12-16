@@ -671,7 +671,9 @@ class ChatViewModelCharacterizationTest {
     @Test
     fun `send restores draft and attachments via onRestoreDraft when delivery fails while active`() = runBlocking {
         vm = connectHarness()
+        val failGate = java.util.concurrent.CountDownLatch(1)
         ackReply = { env ->
+            failGate.await(5, TimeUnit.SECONDS)
             Envelope.of(
                 MsgType.ERROR,
                 dev.j3pf.rp.protocol.ErrorBody(code = dev.j3pf.rp.protocol.ErrorCodes.AGENT_OFFLINE, message = "offline"),
@@ -695,13 +697,18 @@ class ChatViewModelCharacterizationTest {
 
         assertEquals(1, clearedCount)
         assertEquals("", vm.getDraft())
-        assertTrue(vm.state.value.attachments.isEmpty())
+        withTimeout(15_000) { vm.state.first { it.sending && it.attachments.isEmpty() } }
 
-        withTimeout(15_000) { vm.state.first { !it.sending && it.message != null } }
+        awaitRequest(MsgType.USER_MESSAGE)
+        failGate.countDown()
+
+        // First !sending emission must already include restored draft, attachments, and error atomically.
+        val failedState = withTimeout(15_000) { vm.state.first { !it.sending } }
+        assertTrue(failedState.message != null)
         assertEquals("mensaje con adjunto", restoredText)
         assertEquals("mensaje con adjunto", vm.getDraft())
-        assertEquals(1, vm.state.value.attachments.size)
-        assertEquals("b-retry", vm.state.value.attachments.first().blobId)
+        assertEquals(1, failedState.attachments.size)
+        assertEquals("b-retry", failedState.attachments.first().blobId)
         Unit
     }
 }
