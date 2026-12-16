@@ -493,12 +493,24 @@ class SessionPolicyTest {
         }
 
     @Test
-    fun pairingWithADirectEndpointRequiresAndStoresTheFingerprint() = runTest {
-        val rejected = Fixture()
-        val failure = rejected.policy.pair("https://direct.example", "ABCD2345", Session.ENDPOINT_DIRECT)
-        assertTrue(failure is PairResult.Failure)
-        assertTrue((failure as PairResult.Failure).message.contains("huella"))
-        assertTrue(rejected.events.none { it.startsWith("pair:") })
+    fun pairingWithADirectEndpointSupportsUnpinnedClearModeAndRejectsMalformedFingerprints() = runTest {
+        val unpinned = Fixture()
+        assertEquals(PairResult.Success, unpinned.policy.pair("https://direct.example", "ABCD2345", Session.ENDPOINT_DIRECT, null))
+        assertEquals(Session.ENDPOINT_DIRECT, unpinned.session?.endpointKind)
+        assertEquals(null, unpinned.session?.fingerprint)
+        assertTrue(unpinned.session?.isDirect == true)
+
+        val rejectedEmpty = Fixture()
+        val emptyFailure = rejectedEmpty.policy.pair("https://direct.example", "ABCD2345", Session.ENDPOINT_DIRECT, "")
+        assertTrue(emptyFailure is PairResult.Failure)
+        assertTrue((emptyFailure as PairResult.Failure).message.contains("huella"))
+        assertTrue(rejectedEmpty.events.none { it.startsWith("pair:") })
+
+        val rejectedShort = Fixture()
+        val shortFailure = rejectedShort.policy.pair("https://direct.example", "ABCD2345", Session.ENDPOINT_DIRECT, "short")
+        assertTrue(shortFailure is PairResult.Failure)
+        assertTrue((shortFailure as PairResult.Failure).message.contains("huella"))
+        assertTrue(rejectedShort.events.none { it.startsWith("pair:") })
 
         val accepted = Fixture()
         assertEquals(PairResult.Success, accepted.policy.pair("https://direct.example", "ABCD2345", Session.ENDPOINT_DIRECT, "qLNV4haRjb3tLsm-JOmlOP"))

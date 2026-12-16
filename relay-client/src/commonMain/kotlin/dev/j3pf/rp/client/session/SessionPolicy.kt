@@ -33,9 +33,12 @@ class SessionPolicy(
         endpointKind: String = Session.ENDPOINT_RELAY,
         fingerprint: String? = null,
     ): PairResult {
-        val pinned = fingerprint?.trim()?.takeIf { it.isNotEmpty() }
-        if (endpointKind == Session.ENDPOINT_DIRECT && pinned == null) {
-            return PairResult.Failure("Este QR no trae la huella del endpoint: vuelve a escanearlo desde /rp serve")
+        val rawFingerprint = fingerprint?.trim()
+        val pinned = rawFingerprint?.takeIf { it.isNotEmpty() }
+        if (endpointKind == Session.ENDPOINT_DIRECT &&
+            ((rawFingerprint != null && pinned == null) || (pinned != null && pinned.length != 22))
+        ) {
+            return PairResult.Failure("La huella del endpoint no es válida: vuelve a escanear el QR desde /rp serve")
         }
         val url = normalizeUrl(rawUrl) ?: return PairResult.Failure("URL del relay no válida (debe ser https://…)")
         val code =
