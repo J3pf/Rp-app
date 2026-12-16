@@ -3,6 +3,19 @@
 All notable changes to **Rp-app** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.0] - 2026-12-15
+
+### Added
+- **Dark Precision design system (full app)**:
+  - Bundled **Plus Jakarta Sans** and **JetBrains Mono** fonts across KMP, Android, and R8 release builds.
+  - Obsidian surfaces (`#0A0C10`), top-specular 1dp hairline cards, living `> ●` RemotePi brand header, `PathMeasure` 360° perimeter orbits on active/recently completed agent cards (retiring stale `DONE` orbits after 10 minutes), unified composer capsule, and Dark Precision alignment across Home, Chat, New Agent, Pending, Archived, Settings, Onboarding, and every sheet/overlay.
+- **2D Project Map in Mesh (`Red`)**: Groups standalone solo sessions (Antigravity/AGY, Claude Code, Codex) by project in a responsive 2D grid ordered by live activity, hiding redundant single-machine / empty-group chrome while keeping the org-chart canvas when Pi groups or edges exist.
+- **In-app `file://` Markdown & code viewer**: Opens tapped `file://` links directly in-app with formatted Markdown and code rendering.
+
+### Fixed
+- **Prioritized healthy quotas**: Orders healthy providers with active windows ahead of errored/expired providers in `QuotaDynamicIsland`, `HostQuotasInlineStrip`, and `HostQuotaMicroDots`.
+- **Chat bottom fade & synchronous message send**: Hides the bottom scroll fade when pinned at the latest message so `"Copiar / Seleccionar"` stays sharp, dispatches outgoing messages synchronously before leaving chat, and serializes foreground push slot updates.
+
 ## [0.12.2] - 2026-12-11
 
 ### Security & Fixed
