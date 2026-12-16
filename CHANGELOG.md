@@ -3,6 +3,21 @@
 All notable changes to **Rp-app** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.0] - 2026-12-16
+
+### Added
+- **Adaptive 1-row / 2-row Dark Precision Chat Composer**: Starts as a compact vertically centered single-row pill when idle and smoothly expands into a full-width multiline composer + bottom contextual toolbar (`+`, `Plantillas`, `/`, `>_`, mic, send/stop) using `movableContentOf` so IME focus never drops on transition.
+- **Refined Chat Chrome & Quota UI**:
+  - Single live `1.5dp` context progress bar in `ChatTopBar` (removing redundant mini bar), Dark Precision inline search and quick-terminal pills, rounded image thumbnail attachment cards with overlaid `×` dismiss, minimal icon-only copy/select message actions with haptic feedback, and `RpModalBottomSheet` text selection sheet.
+  - Home limits strip (`HostQuotasInlineStrip`) expanded by default inside the Host Command Card with compact provider labels (`Agy`, `Claude`, `Codex`, `Copilot`), JetBrains Mono metrics, `piQuota v0.16` deficit pace indicator (`⚡`), dimmed error pills, and a scrollable Dark Precision `QuotaDetailSheet` with day/hour reset formatting and actionable pace/cache/incident badges.
+- **Live E2E (`enc1`) Negotiation & Direct Mode `e2e: false` Support**:
+  - `AgentSummary.caps` + `E2eContent` live per-agent capability negotiation (pruned on `app.welcome`, `agents.update.remove`, and omitted `caps`; persists non-`enc1` online machine state cleanly without breaking cold-start quick replies while preserving strict fail-closed sealing on pinned sessions).
+  - Supports Direct Mode QR codes and `SessionPolicy.pair()` without `f=` when paired against `Rp-plugin` `e2e: false`, while continuing to reject empty or malformed fingerprints.
+  - Surfaces `"e2e_unseal_failed"` rejection acks with clear user-facing guidance in `ChatViewModel` and `SharedAppController`.
+
+### Improved
+- **CI & Release Speed**: Parallelized Gradle unit test forks, warm daemon builds, fail-fast release notes validation, and manual-only iOS workflows.
+
 ## [0.13.0] - 2026-12-15
 
 ### Added
