@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -24,15 +25,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -50,8 +54,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -78,6 +84,7 @@ import dev.j3pf.rp.protocol.AttachmentRef
 import dev.j3pf.rp.protocol.Prompt
 import dev.j3pf.rp.protocol.SubagentInfo
 import dev.j3pf.rp.ui.components.RpMarkdown
+import dev.j3pf.rp.ui.components.RpModalBottomSheet
 import dev.j3pf.rp.ui.components.SurfaceCard
 import dev.j3pf.rp.ui.components.horizontalEdgeFade
 import dev.j3pf.rp.ui.promptsheet.PromptContent
@@ -85,8 +92,10 @@ import dev.j3pf.rp.ui.theme.LocalReducedMotion
 import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
 import dev.j3pf.rp.ui.theme.RpShapes
 import dev.j3pf.rp.ui.theme.rpSemantic
+import dev.j3pf.rp.ui.theme.rpSurfaces
 import dev.j3pf.rp.ui.util.LocalSearchHighlight
 import dev.j3pf.rp.ui.util.highlightSearchQuery
+import kotlinx.coroutines.delay
 
 @Composable
 fun ChatItemView(
@@ -341,6 +350,7 @@ private fun UserBubble(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AssistantBubble(
     m: AssistantMsg,
@@ -363,8 +373,16 @@ private fun AssistantBubble(
             else -> 4.dp
         }
     val clipboard = LocalClipboardManager.current
+    val haptic = LocalHapticFeedback.current
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
     var copied by remember(m.key) { mutableStateOf(false) }
     var showSelectDialog by remember(m.key) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1800)
+            copied = false
+        }
+    }
     val combinedText =
         remember(m.streaming, m.blocks) {
             if (m.streaming) {
@@ -379,24 +397,95 @@ private fun AssistantBubble(
         }
 
     if (showSelectDialog) {
-        AlertDialog(
+        RpModalBottomSheet(
             onDismissRequest = { showSelectDialog = false },
-            confirmButton = {
-                TextButton(onClick = { showSelectDialog = false }) {
-                    Text("Cerrar")
+        ) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding(),
+            ) {
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Seleccionar texto",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = surfaces.elevatedDeck,
+                            border = BorderStroke(1.dp, surfaces.hairline),
+                            modifier =
+                                Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable {
+                                        clipboard.setText(AnnotatedString(combinedText))
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        copied = true
+                                        showSelectDialog = false
+                                    },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ContentCopy,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(13.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = "Copiar todo",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { showSelectDialog = false },
+                            modifier = Modifier.size(30.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Cerrar",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
                 }
-            },
-            title = { Text("Seleccionar texto") },
-            text = {
+                HorizontalDivider(color = surfaces.hairline)
                 SelectionContainer {
                     Text(
                         text = combinedText,
                         style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 460.dp)
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 20.dp, vertical = 14.dp),
                     )
                 }
-            },
-        )
+            }
+        }
     }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(blockSpacing)) {
@@ -454,52 +543,52 @@ private fun AssistantBubble(
             }
         }
         if (!m.streaming && combinedText.isNotEmpty()) {
+            val actionTint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
             Row(
+                modifier = Modifier.padding(start = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Row(
                     modifier =
                         Modifier
-                            .clip(RoundedCornerShape(6.dp))
+                            .heightIn(min = 28.dp)
+                            .clip(RoundedCornerShape(8.dp))
                             .clickable {
                                 clipboard.setText(AnnotatedString(combinedText))
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 copied = true
-                            }.padding(horizontal = 4.dp, vertical = 2.dp),
+                            }.padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Icon(
                         imageVector = if (copied) Icons.Filled.Check else Icons.Filled.ContentCopy,
-                        contentDescription = "Copiar",
-                        modifier = Modifier.size(13.dp),
-                        tint = if (copied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                        contentDescription = if (copied) "Copiado" else "Copiar",
+                        modifier = Modifier.size(15.dp),
+                        tint = if (copied) MaterialTheme.colorScheme.primary else actionTint,
                     )
-                    Text(
-                        text = if (copied) "Copiado" else "Copiar",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (copied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                    )
+                    if (copied) {
+                        Text(
+                            text = "Copiado",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
-                Row(
+                Box(
                     modifier =
                         Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable { showSelectDialog = true }
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showSelectDialog = true },
+                    contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.Filled.SelectAll,
                         contentDescription = "Seleccionar texto",
-                        modifier = Modifier.size(13.dp),
-                        tint = MaterialTheme.colorScheme.outline,
-                    )
-                    Text(
-                        text = "Seleccionar",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline,
+                        modifier = Modifier.size(15.dp),
+                        tint = actionTint,
                     )
                 }
             }

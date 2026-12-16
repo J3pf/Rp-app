@@ -27,11 +27,13 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material3.AlertDialog
@@ -91,6 +93,7 @@ import dev.j3pf.rp.ui.components.TagChip
 import dev.j3pf.rp.ui.theme.LocalReducedMotion
 import dev.j3pf.rp.ui.theme.RpShapes
 import dev.j3pf.rp.ui.theme.rpSemantic
+import dev.j3pf.rp.ui.theme.rpSurfaces
 import dev.j3pf.rp.ui.util.LocalSearchHighlight
 import dev.j3pf.rp.ui.util.SearchHighlightState
 import dev.j3pf.rp.ui.util.humanSize
@@ -112,23 +115,134 @@ fun AttachmentChip(
     thumbnail: ImageBitmap? = null,
     onPreview: (() -> Unit)? = null,
 ) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val isError = state == AttachmentUploadState.ERROR
+    if (thumbnail != null && !isError) {
+        Box(modifier = modifier.size(64.dp)) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = surfaces.elevatedDeck,
+                border = BorderStroke(1.dp, surfaces.hairline),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(14.dp))
+                        .then(if (onPreview != null) Modifier.clickable(onClick = onPreview) else Modifier),
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Image(
+                        bitmap = thumbnail,
+                        contentDescription = "Vista previa de $name",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    if (onPreview != null) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.62f),
+                            modifier =
+                                Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(4.dp)
+                                    .size(20.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.Crop,
+                                    contentDescription = "Ver o recortar imagen",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                            }
+                        }
+                    }
+                    when (state) {
+                        AttachmentUploadState.UPLOADING -> {
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                modifier =
+                                    Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .height(3.dp),
+                            )
+                        }
+
+                        AttachmentUploadState.PREPARING -> {
+                            LinearProgressIndicator(
+                                modifier =
+                                    Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .height(3.dp),
+                            )
+                        }
+
+                        else -> {}
+                    }
+                }
+            }
+            Surface(
+                onClick = onRemove,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.78f),
+                border = BorderStroke(1.dp, surfaces.topHighlight),
+                modifier =
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(3.dp)
+                        .size(20.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Quitar",
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(12.dp),
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    val borderColor =
+        if (isError) {
+            MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
+        } else {
+            surfaces.hairline
+        }
+    val containerColor =
+        if (isError) {
+            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
+        } else {
+            surfaces.elevatedDeck
+        }
     Surface(
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        shape = MaterialTheme.shapes.small,
+        color = containerColor,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, borderColor),
         modifier = modifier,
     ) {
-        Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier =
                         if (onPreview != null) {
                             Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(RoundedCornerShape(8.dp))
                                 .clickable(onClick = onPreview)
-                                .padding(end = 4.dp)
+                                .padding(end = 2.dp)
                         } else {
-                            Modifier.padding(end = 4.dp)
+                            Modifier.padding(end = 2.dp)
                         },
                 ) {
                     if (thumbnail != null) {
@@ -138,14 +252,21 @@ fun AttachmentChip(
                             contentScale = ContentScale.Crop,
                             modifier =
                                 Modifier
-                                    .padding(end = 6.dp)
-                                    .size(36.dp)
+                                    .size(28.dp)
                                     .clip(RoundedCornerShape(6.dp)),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.AttachFile,
+                            contentDescription = null,
+                            tint = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp),
                         )
                     }
                     Text(
                         text = name + if (size > 0) " · ${humanSize(size)}" else "",
                         style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -153,28 +274,59 @@ fun AttachmentChip(
                         Icon(
                             Icons.Filled.Crop,
                             contentDescription = "Ver o recortar imagen",
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.75f),
-                            modifier = Modifier.padding(start = 6.dp).size(14.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp),
                         )
                     }
                 }
                 IconButton(onClick = onRemove, modifier = Modifier.size(20.dp)) {
-                    Icon(Icons.Filled.Close, contentDescription = "Quitar", modifier = Modifier.size(14.dp))
+                    Icon(
+                        Icons.Filled.Close,
+                        contentDescription = "Quitar",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp),
+                    )
                 }
             }
             when (state) {
                 AttachmentUploadState.UPLOADING -> {
-                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .height(2.dp)
+                                .clip(RoundedCornerShape(999.dp)),
+                    )
                 }
 
                 AttachmentUploadState.PREPARING -> {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    LinearProgressIndicator(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .height(2.dp)
+                                .clip(RoundedCornerShape(999.dp)),
+                    )
                 }
 
                 AttachmentUploadState.ERROR -> {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Text(error ?: "Error", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
-                        TextButton(onClick = onRetry) { Text("Reintentar") }
+                        Text(
+                            text = "Reintentar",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier =
+                                Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable(onClick = onRetry)
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                        )
                     }
                 }
 

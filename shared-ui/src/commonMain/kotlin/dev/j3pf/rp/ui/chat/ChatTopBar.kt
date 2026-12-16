@@ -9,14 +9,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -53,6 +55,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
@@ -549,23 +552,6 @@ fun ChatTopBar(
                                     maxLines = 1,
                                 )
                                 if (topBarCtxPct != null) {
-                                    Box(
-                                        modifier =
-                                            Modifier
-                                                .width(42.dp)
-                                                .height(4.dp)
-                                                .clip(RoundedCornerShape(999.dp))
-                                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)),
-                                    ) {
-                                        Box(
-                                            modifier =
-                                                Modifier
-                                                    .fillMaxHeight()
-                                                    .fillMaxWidth((pct / 100f).coerceIn(0.06f, 1f))
-                                                    .clip(RoundedCornerShape(999.dp))
-                                                    .background(barColor),
-                                        )
-                                    }
                                     Text(
                                         text = "$topBarCtxPct%",
                                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
@@ -757,93 +743,139 @@ fun ChatTopBar(
 
         if (showSearchBar || searchQuery.isNotBlank() || hideToolCalls) {
             Surface(
-                color = MaterialTheme.colorScheme.surfaceContainer,
+                color = surfaces.idleCard,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (showSearchBar || searchQuery.isNotBlank()) {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = onSearchQueryChange,
-                            placeholder = { Text("Buscar en este chat…", style = MaterialTheme.typography.bodySmall) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(999.dp),
-                            trailingIcon = {
-                                if (searchQuery.isNotEmpty()) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        if (actions.onPrevSearchMatch != null && actions.onNextSearchMatch != null) {
-                                            val countText =
-                                                if (state.searchMatchCount == 0) {
-                                                    "0/0"
-                                                } else {
-                                                    "${state.activeSearchMatchIndex + 1}/${state.searchMatchCount}"
-                                                }
-                                            Text(
-                                                text = countText,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color =
-                                                    if (state.searchMatchCount == 0) {
-                                                        MaterialTheme.colorScheme.error
-                                                    } else {
-                                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                                    },
-                                                modifier = Modifier.padding(end = 2.dp),
-                                            )
-                                            IconButton(
-                                                onClick = actions.onPrevSearchMatch,
-                                                enabled = state.searchMatchCount > 0,
-                                                modifier = Modifier.size(30.dp),
-                                            ) {
-                                                Icon(
-                                                    Icons.Filled.KeyboardArrowUp,
-                                                    contentDescription = "Coincidencia anterior",
-                                                    modifier = Modifier.size(18.dp),
-                                                )
-                                            }
-                                            IconButton(
-                                                onClick = actions.onNextSearchMatch,
-                                                enabled = state.searchMatchCount > 0,
-                                                modifier = Modifier.size(30.dp),
-                                            ) {
-                                                Icon(
-                                                    Icons.Filled.KeyboardArrowDown,
-                                                    contentDescription = "Siguiente coincidencia",
-                                                    modifier = Modifier.size(18.dp),
-                                                )
-                                            }
-                                        }
-                                        IconButton(
-                                            onClick = { onSearchQueryChange("") },
-                                            modifier = Modifier.size(30.dp),
-                                        ) {
-                                            Icon(Icons.Filled.Close, "Limpiar búsqueda", modifier = Modifier.size(16.dp))
-                                        }
-                                    }
-                                } else {
-                                    IconButton(
-                                        onClick = { showSearchBar = false },
-                                        modifier = Modifier.size(30.dp),
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (showSearchBar || searchQuery.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = surfaces.elevatedDeck,
+                                border = BorderStroke(1.dp, surfaces.hairline),
+                                modifier =
+                                    Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 38.dp),
+                            ) {
+                                Row(
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Search,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Box(
+                                        modifier = Modifier.weight(1f),
+                                        contentAlignment = Alignment.CenterStart,
                                     ) {
-                                        Icon(Icons.Filled.Close, "Cerrar búsqueda", modifier = Modifier.size(16.dp))
+                                        BasicTextField(
+                                            value = searchQuery,
+                                            onValueChange = onSearchQueryChange,
+                                            singleLine = true,
+                                            textStyle =
+                                                MaterialTheme.typography.bodySmall.copy(
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                ),
+                                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                            modifier = Modifier.fillMaxWidth(),
+                                            decorationBox = { innerTextField ->
+                                                if (searchQuery.isEmpty()) {
+                                                    Text(
+                                                        text = "Buscar en este chat…",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                                innerTextField()
+                                            },
+                                        )
+                                    }
+                                    if (searchQuery.isNotEmpty()) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (actions.onPrevSearchMatch != null && actions.onNextSearchMatch != null) {
+                                                val countText =
+                                                    if (state.searchMatchCount == 0) {
+                                                        "0/0"
+                                                    } else {
+                                                        "${state.activeSearchMatchIndex + 1}/${state.searchMatchCount}"
+                                                    }
+                                                Text(
+                                                    text = countText,
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                                                    color =
+                                                        if (state.searchMatchCount == 0) {
+                                                            MaterialTheme.colorScheme.error
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                                        },
+                                                    modifier = Modifier.padding(end = 2.dp),
+                                                )
+                                                IconButton(
+                                                    onClick = actions.onPrevSearchMatch,
+                                                    enabled = state.searchMatchCount > 0,
+                                                    modifier = Modifier.size(28.dp),
+                                                ) {
+                                                    Icon(
+                                                        Icons.Filled.KeyboardArrowUp,
+                                                        contentDescription = "Coincidencia anterior",
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = actions.onNextSearchMatch,
+                                                    enabled = state.searchMatchCount > 0,
+                                                    modifier = Modifier.size(28.dp),
+                                                ) {
+                                                    Icon(
+                                                        Icons.Filled.KeyboardArrowDown,
+                                                        contentDescription = "Siguiente coincidencia",
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
+                                            }
+                                            IconButton(
+                                                onClick = { onSearchQueryChange("") },
+                                                modifier = Modifier.size(28.dp),
+                                            ) {
+                                                Icon(Icons.Filled.Close, "Limpiar búsqueda", modifier = Modifier.size(16.dp))
+                                            }
+                                        }
+                                    } else {
+                                        IconButton(
+                                            onClick = { showSearchBar = false },
+                                            modifier = Modifier.size(28.dp),
+                                        ) {
+                                            Icon(Icons.Filled.Close, "Cerrar búsqueda", modifier = Modifier.size(16.dp))
+                                        }
                                     }
                                 }
-                            },
-                            modifier = Modifier.weight(1f),
+                            }
+                        }
+                        FilterChip(
+                            selected = hideToolCalls,
+                            onClick = onToggleHideToolCalls,
+                            label = { Text("Solo mensajes", style = MaterialTheme.typography.labelSmall) },
+                            shape = RoundedCornerShape(999.dp),
                         )
                     }
-                    FilterChip(
-                        selected = hideToolCalls,
-                        onClick = onToggleHideToolCalls,
-                        label = { Text("Solo mensajes", style = MaterialTheme.typography.labelSmall) },
-                        shape = RoundedCornerShape(999.dp),
-                    )
+                    HorizontalDivider(color = surfaces.hairline)
                 }
             }
         }
@@ -851,51 +883,63 @@ fun ChatTopBar(
         if (showTerminalBar && canPeekTerminal) {
             val termScroll = rememberScrollState()
             Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                color = surfaces.idleCard,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(termScroll)
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TERMINAL_QUICK_ACTIONS.forEach { action ->
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color =
-                                if (action.isDestructive) {
-                                    MaterialTheme.colorScheme.errorContainer
-                                } else {
-                                    MaterialTheme.colorScheme.secondaryContainer
-                                },
-                            modifier =
-                                Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .clickable { onSendTerminalCommand(action.command) },
-                        ) {
-                            Text(
-                                text = action.label,
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(termScroll)
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TERMINAL_QUICK_ACTIONS.forEach { action ->
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
                                 color =
                                     if (action.isDestructive) {
-                                        MaterialTheme.colorScheme.onErrorContainer
+                                        semantic.danger.copy(alpha = 0.14f)
                                     } else {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                        surfaces.elevatedDeck
                                     },
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            )
+                                border =
+                                    BorderStroke(
+                                        1.dp,
+                                        if (action.isDestructive) {
+                                            semantic.danger.copy(alpha = 0.42f)
+                                        } else {
+                                            surfaces.hairline
+                                        },
+                                    ),
+                                modifier =
+                                    Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable { onSendTerminalCommand(action.command) },
+                            ) {
+                                Text(
+                                    text = action.label,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                                    color =
+                                        if (action.isDestructive) {
+                                            semantic.danger
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { showTerminalBar = false },
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Icon(Icons.Filled.Close, "Cerrar barra de terminal", modifier = Modifier.size(16.dp))
                         }
                     }
-                    IconButton(
-                        onClick = { showTerminalBar = false },
-                        modifier = Modifier.size(28.dp),
-                    ) {
-                        Icon(Icons.Filled.Close, "Cerrar barra de terminal", modifier = Modifier.size(16.dp))
-                    }
+                    HorizontalDivider(color = surfaces.hairline)
                 }
             }
         }
