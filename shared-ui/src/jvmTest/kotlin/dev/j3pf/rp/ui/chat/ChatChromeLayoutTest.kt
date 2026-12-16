@@ -136,4 +136,48 @@ class ChatChromeLayoutTest {
         assertTrue(shouldDismissSheetDrag(offsetPx = 300f, velocityPxPerSec = 0f, dismissDistancePx = 300f))
         assertTrue(shouldDismissSheetDrag(offsetPx = 40f, velocityPxPerSec = 1000f, dismissDistancePx = 300f))
     }
+
+    @Test
+    fun `computeAdaptiveComposerGeometry arranges 1-row collapsed and 2-row expanded without negative widths`() {
+        val collapsed =
+            computeAdaptiveComposerGeometry(
+                expanded = false,
+                maxWidth = 360,
+                plusWidth = 38,
+                trailingWidth = 38,
+                horizontalGap = 6,
+                expandedFieldHPad = 8,
+                collapsedFieldHPad = 2,
+            )
+        assertEquals(268, collapsed.fieldWidth)
+        assertEquals(0, collapsed.toolbarWidth)
+        assertEquals(46, collapsed.fieldX)
+
+        val expanded =
+            computeAdaptiveComposerGeometry(
+                expanded = true,
+                maxWidth = 360,
+                plusWidth = 38,
+                trailingWidth = 78,
+                horizontalGap = 6,
+                expandedFieldHPad = 8,
+                collapsedFieldHPad = 2,
+            )
+        assertEquals(344, expanded.fieldWidth)
+        assertEquals(232, expanded.toolbarWidth)
+        assertEquals(8, expanded.fieldX)
+
+        val cramped =
+            computeAdaptiveComposerGeometry(
+                expanded = false,
+                maxWidth = 40,
+                plusWidth = 38,
+                trailingWidth = 38,
+                horizontalGap = 6,
+                expandedFieldHPad = 8,
+                collapsedFieldHPad = 2,
+            )
+        assertEquals(0, cramped.fieldWidth)
+        assertEquals(0, cramped.toolbarWidth)
+    }
 }

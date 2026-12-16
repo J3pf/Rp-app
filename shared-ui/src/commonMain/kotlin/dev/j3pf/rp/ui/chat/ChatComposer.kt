@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -52,10 +51,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,10 +64,12 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.j3pf.rp.protocol.AgentSummary
@@ -278,51 +277,6 @@ fun ChatComposer(
     val isExpanded = isInputFocused || hasDraft || isListening || sending || showShortcuts || (showQuickTermBar && canQuickTerm)
     val surfaces = MaterialTheme.colorScheme.rpSurfaces
     val monoFont = LocalRpMonoFontFamily.current
-    val latestText by rememberUpdatedState(text)
-    val latestOnTextChange by rememberUpdatedState(onTextChange)
-    val latestIsListening by rememberUpdatedState(isListening)
-    val latestVoiceListeningText by rememberUpdatedState(voiceListeningText)
-
-    // Keep a single BasicTextField node across 1-row idle and 2-row focused layouts so IME focus never drops.
-    val composerTextField =
-        remember {
-            movableContentOf { fieldModifier: Modifier ->
-                val textColor = MaterialTheme.colorScheme.onSurface
-                val placeholderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
-                val primaryColor = MaterialTheme.colorScheme.primary
-                val textStyle = MaterialTheme.typography.bodyLarge.copy(color = textColor)
-                BasicTextField(
-                    value = latestText,
-                    onValueChange = { latestOnTextChange(it) },
-                    modifier = fieldModifier.onFocusChanged { isInputFocused = it.isFocused },
-                    textStyle = textStyle,
-                    cursorBrush = SolidColor(primaryColor),
-                    maxLines = 6,
-                    decorationBox = { innerTextField ->
-                        Box(
-                            contentAlignment = Alignment.CenterStart,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            if (latestText.isEmpty()) {
-                                Text(
-                                    text =
-                                        if (latestIsListening) {
-                                            latestVoiceListeningText
-                                        } else {
-                                            "Escribe a tu agente…"
-                                        },
-                                    style = textStyle,
-                                    color = placeholderColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            innerTextField()
-                        }
-                    },
-                )
-            }
-        }
 
     Surface(
         shape = RoundedCornerShape(if (isExpanded) 22.dp else 26.dp),
@@ -947,24 +901,54 @@ fun ChatComposer(
                 }
             }
 
-            if (isExpanded) {
-                composerTextField(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                        .heightIn(min = 28.dp),
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    plusMenuButton()
+            // Keep BasicTextField in one fixed Layout slot across 1-row and 2-row states so
+            // Android never detaches its FocusTargetNode or hides the soft keyboard on focus.
+            AdaptiveComposerLayout(
+                expanded = isExpanded,
+                modifier = Modifier.fillMaxWidth(),
+                plus = plusMenuButton,
+                field = {
+                    val textColor = MaterialTheme.colorScheme.onSurface
+                    val placeholderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                    val primaryColor = MaterialTheme.colorScheme.primary
+                    val textStyle = MaterialTheme.typography.bodyLarge.copy(color = textColor)
+                    BasicTextField(
+                        value = text,
+                        onValueChange = onTextChange,
+                        modifier = Modifier.fillMaxWidth().onFocusChanged { isInputFocused = it.isFocused },
+                        textStyle = textStyle,
+                        cursorBrush = SolidColor(primaryColor),
+                        maxLines = 6,
+                        decorationBox = { innerTextField ->
+                            Box(
+                                contentAlignment = Alignment.CenterStart,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                if (text.isEmpty()) {
+                                    Text(
+                                        text =
+                                            if (isListening) {
+                                                voiceListeningText
+                                            } else {
+                                                "Escribe a tu agente…"
+                                            },
+                                        style = textStyle,
+                                        color = placeholderColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        },
+                    )
+                },
+                toolbar = {
                     val toolbarScroll = rememberScrollState()
                     Row(
                         modifier =
                             Modifier
-                                .weight(1f)
+                                .fillMaxWidth()
                                 .horizontalEdgeFade(toolbarScroll, edgeColor = surfaces.activeCard, length = 12.dp)
                                 .horizontalScroll(toolbarScroll),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1006,22 +990,156 @@ fun ChatComposer(
                             )
                         }
                     }
-                    trailingActions()
-                }
+                },
+                trailing = trailingActions,
+            )
+        }
+    }
+}
+
+internal data class AdaptiveComposerGeometry(
+    val fieldWidth: Int,
+    val fieldX: Int,
+    val toolbarWidth: Int,
+)
+
+internal fun computeAdaptiveComposerGeometry(
+    expanded: Boolean,
+    maxWidth: Int,
+    plusWidth: Int,
+    trailingWidth: Int,
+    horizontalGap: Int,
+    expandedFieldHPad: Int,
+    collapsedFieldHPad: Int,
+): AdaptiveComposerGeometry {
+    if (expanded) {
+        val fieldWidth = (maxWidth - expandedFieldHPad * 2).coerceAtLeast(0)
+        val toolbarWidth = (maxWidth - plusWidth - trailingWidth - horizontalGap * 2).coerceAtLeast(0)
+        return AdaptiveComposerGeometry(
+            fieldWidth = fieldWidth,
+            fieldX = expandedFieldHPad,
+            toolbarWidth = toolbarWidth,
+        )
+    }
+    val fieldWidth =
+        (maxWidth - plusWidth - trailingWidth - horizontalGap * 2 - collapsedFieldHPad * 2).coerceAtLeast(0)
+    return AdaptiveComposerGeometry(
+        fieldWidth = fieldWidth,
+        fieldX = plusWidth + horizontalGap + collapsedFieldHPad,
+        toolbarWidth = 0,
+    )
+}
+
+@Composable
+private fun AdaptiveComposerLayout(
+    expanded: Boolean,
+    plus: @Composable () -> Unit,
+    field: @Composable () -> Unit,
+    toolbar: @Composable () -> Unit,
+    trailing: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Layout(
+        content = {
+            Box { plus() }
+            Box(contentAlignment = Alignment.CenterStart) { field() }
+            Box { toolbar() }
+            Box { trailing() }
+        },
+        modifier = modifier,
+    ) { measurables, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val horizontalGap = 6.dp.roundToPx()
+        val rowGap = 6.dp.roundToPx()
+        val collapsedMinHeight = 40.dp.roundToPx()
+        val expandedFieldMinHeight = 28.dp.roundToPx()
+        val collapsedFieldMinHeight = 32.dp.roundToPx()
+        val expandedFieldHPad = 8.dp.roundToPx()
+        val expandedFieldVPad = 4.dp.roundToPx()
+        val collapsedFieldHPad = 2.dp.roundToPx()
+        val collapsedFieldVPad = 4.dp.roundToPx()
+
+        val plusPlaceable = measurables[0].measure(loose)
+        val trailingPlaceable = measurables[3].measure(loose)
+        val layoutWidth =
+            if (constraints.hasBoundedWidth) {
+                constraints.maxWidth
             } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    plusMenuButton()
-                    composerTextField(
-                        Modifier
-                            .weight(1f)
-                            .padding(horizontal = 2.dp, vertical = 6.dp),
-                    )
-                    trailingActions()
-                }
+                plusPlaceable.width + trailingPlaceable.width + horizontalGap * 2 + 200.dp.roundToPx()
+            }
+
+        val geometry =
+            computeAdaptiveComposerGeometry(
+                expanded = expanded,
+                maxWidth = layoutWidth,
+                plusWidth = plusPlaceable.width,
+                trailingWidth = trailingPlaceable.width,
+                horizontalGap = horizontalGap,
+                expandedFieldHPad = expandedFieldHPad,
+                collapsedFieldHPad = collapsedFieldHPad,
+            )
+
+        if (expanded) {
+            val fieldPlaceable =
+                measurables[1].measure(
+                    Constraints(
+                        minWidth = geometry.fieldWidth,
+                        maxWidth = geometry.fieldWidth,
+                        minHeight = expandedFieldMinHeight.coerceAtMost(loose.maxHeight),
+                        maxHeight = loose.maxHeight,
+                    ),
+                )
+            val toolbarPlaceable =
+                measurables[2].measure(
+                    Constraints(
+                        minWidth = geometry.toolbarWidth,
+                        maxWidth = geometry.toolbarWidth,
+                        minHeight = 0,
+                        maxHeight = loose.maxHeight,
+                    ),
+                )
+            val row0Height = fieldPlaceable.height + expandedFieldVPad * 2
+            val row1Height = maxOf(plusPlaceable.height, toolbarPlaceable.height, trailingPlaceable.height)
+            val totalHeight = (row0Height + rowGap + row1Height).coerceAtLeast(constraints.minHeight)
+            val row1Y = row0Height + rowGap
+
+            layout(layoutWidth, totalHeight) {
+                fieldPlaceable.placeRelative(geometry.fieldX, expandedFieldVPad)
+                plusPlaceable.placeRelative(0, row1Y + (row1Height - plusPlaceable.height) / 2)
+                toolbarPlaceable.placeRelative(
+                    plusPlaceable.width + horizontalGap,
+                    row1Y + (row1Height - toolbarPlaceable.height) / 2,
+                )
+                trailingPlaceable.placeRelative(
+                    layoutWidth - trailingPlaceable.width,
+                    row1Y + (row1Height - trailingPlaceable.height) / 2,
+                )
+            }
+        } else {
+            val fieldPlaceable =
+                measurables[1].measure(
+                    Constraints(
+                        minWidth = geometry.fieldWidth,
+                        maxWidth = geometry.fieldWidth,
+                        minHeight = collapsedFieldMinHeight.coerceAtMost(loose.maxHeight),
+                        maxHeight = loose.maxHeight,
+                    ),
+                )
+            val totalHeight =
+                maxOf(
+                    collapsedMinHeight,
+                    plusPlaceable.height,
+                    fieldPlaceable.height + collapsedFieldVPad * 2,
+                    trailingPlaceable.height,
+                ).coerceAtLeast(constraints.minHeight)
+
+            layout(layoutWidth, totalHeight) {
+                plusPlaceable.placeRelative(0, (totalHeight - plusPlaceable.height) / 2)
+                fieldPlaceable.placeRelative(geometry.fieldX, (totalHeight - fieldPlaceable.height) / 2)
+                trailingPlaceable.placeRelative(
+                    layoutWidth - trailingPlaceable.width,
+                    (totalHeight - trailingPlaceable.height) / 2,
+                )
             }
         }
     }
