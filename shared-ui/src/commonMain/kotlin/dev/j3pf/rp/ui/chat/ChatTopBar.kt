@@ -152,6 +152,7 @@ data class ChatTopBarActions(
     val onBrowseFiles: (() -> Unit)? = null,
     val onBrowseMemory: (() -> Unit)? = null,
     val onOpenGentleControl: (() -> Unit)? = null,
+    val onOpenModelPicker: (() -> Unit)? = null,
     val onToggleHandsFreeVoice: (() -> Unit)? = null,
     val onStopSpeaking: (() -> Unit)? = null,
     val onOpenLiveTerminal: (() -> Unit)? = null,
@@ -197,6 +198,7 @@ fun ChatTopBar(
     val onBrowseFiles = actions.onBrowseFiles
     val onBrowseMemory = actions.onBrowseMemory
     val onOpenGentleControl = actions.onOpenGentleControl
+    val onOpenModelPicker = actions.onOpenModelPicker
     val handsFreeVoice = state.handsFreeVoice
     val isSpeaking = state.isSpeaking
     val onToggleHandsFreeVoice = actions.onToggleHandsFreeVoice
@@ -509,6 +511,7 @@ fun ChatTopBar(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         val launcherTag = agent?.launcher?.takeIf { it.isNotBlank() }
+                        val canPickModelFromBar = !readOnly && onOpenModelPicker != null && supportsModelPicker(agent)
                         val leftLabel =
                             buildString {
                                 if (topBarModelText != null) {
@@ -518,19 +521,35 @@ fun ChatTopBar(
                                         append(" · ")
                                         append(topBarThinking)
                                     }
+                                    if (canPickModelFromBar) append(" ▾")
                                 } else if (launcherTag != null) {
                                     append("✦ ")
                                     append(launcherTag)
+                                    if (canPickModelFromBar) append(" ▾")
                                 }
                             }
                         Text(
                             text = leftLabel,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color =
+                                if (canPickModelFromBar) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
+                            modifier =
+                                Modifier
+                                    .weight(1f, fill = false)
+                                    .then(
+                                        if (canPickModelFromBar) {
+                                            Modifier.clickable { onOpenModelPicker() }
+                                        } else {
+                                            Modifier
+                                        },
+                                    ),
                         )
                         if (topBarCtxPct != null || topBarCtxTokens != null) {
                             Spacer(modifier = Modifier.width(8.dp))
@@ -964,6 +983,7 @@ fun ChatTopBar(
             hasDownloadFile = onDownloadFile != null,
             canPeekTerminal = canPeekTerminal,
             hasCleanWorktree = onCleanWorktree != null,
+            hasModelPicker = onOpenModelPicker != null,
             hasHandsFreeVoice = onToggleHandsFreeVoice != null,
             hasToggleQuickShortcuts = onToggleQuickShortcuts != null,
             onDismiss = { showToolsSheet = false },
@@ -974,6 +994,7 @@ fun ChatTopBar(
                     ChatToolActionId.LIVE_TERMINAL -> onOpenLiveTerminal?.invoke()
                     ChatToolActionId.MEMORY -> onBrowseMemory?.invoke()
                     ChatToolActionId.GENTLE_CONTROL -> onOpenGentleControl?.invoke()
+                    ChatToolActionId.MODEL_PICKER -> onOpenModelPicker?.invoke()
                     ChatToolActionId.SEARCH -> {
                         showSearchBar = !showSearchBar
                         if (!showSearchBar && searchQuery.isNotEmpty()) {

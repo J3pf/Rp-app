@@ -38,6 +38,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -124,6 +126,8 @@ fun SessionsSectionHeader(
     hasCodex: Boolean = false,
     viewMode: String = AppSettings.AGENTS_VIEW_LIST,
     onToggleViewMode: (() -> Unit)? = null,
+    groupByProject: Boolean = false,
+    onToggleGroupByProject: (() -> Unit)? = null,
 ) {
     val surfaces = MaterialTheme.colorScheme.rpSurfaces
     val haptics = LocalHapticFeedback.current
@@ -220,6 +224,25 @@ fun SessionsSectionHeader(
                             },
                         modifier = Modifier.size(18.dp),
                     )
+                }
+
+                if (onToggleGroupByProject != null && viewMode != AppSettings.AGENTS_VIEW_GALLERY) {
+                    IconButton(
+                        onClick = onToggleGroupByProject,
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (groupByProject) Icons.Filled.FolderOpen else Icons.Filled.Folder,
+                            contentDescription = if (groupByProject) "Desagrupar proyectos" else "Agrupar por proyecto",
+                            tint =
+                                if (groupByProject) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
 
                 if (onToggleViewMode != null) {
@@ -559,6 +582,8 @@ fun AgentsContent(
     var quickFilter by rememberSaveable { mutableStateOf(SessionQuickFilter.ALL) }
     var searchActive by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var groupByProject by rememberSaveable { mutableStateOf(false) }
+    var collapsedProjectKeys by rememberSaveable { mutableStateOf(emptyList<String>()) }
 
     val filteredGroups =
         remember(state.groups, quickFilter, searchQuery) {
@@ -754,6 +779,8 @@ fun AgentsContent(
                     onSearchQueryChange = { searchQuery = it },
                     viewMode = state.viewMode,
                     onToggleViewMode = onToggleViewMode,
+                    groupByProject = groupByProject,
+                    onToggleGroupByProject = { groupByProject = !groupByProject },
                 )
             }
 
@@ -946,6 +973,43 @@ fun AgentsContent(
                                                         }
                                                     }
                                                 }
+                                            } else if (groupByProject) {
+                                                val projectGroups = groupAgentsByProject(g.agents)
+                                                projectGroups.forEach { pg ->
+                                                    val groupKey = "${g.machine.machineId}:${pg.key}"
+                                                    val isCollapsed = groupKey in collapsedProjectKeys
+                                                    item(key = "proj-$groupKey") {
+                                                        ProjectGroupHeader(
+                                                            group = pg,
+                                                            collapsed = isCollapsed,
+                                                            onToggle = {
+                                                                collapsedProjectKeys =
+                                                                    if (isCollapsed) {
+                                                                        collapsedProjectKeys - groupKey
+                                                                    } else {
+                                                                        collapsedProjectKeys + groupKey
+                                                                    }
+                                                            },
+                                                        )
+                                                    }
+                                                    if (!isCollapsed) {
+                                                        items(pg.agents, key = { it.agentId }) { a ->
+                                                            AgentCard(
+                                                                a = a,
+                                                                modifier = Modifier.animateItem(),
+                                                                canResume = g.machine.hostOnline,
+                                                                onClick = { onOpenChat(a.agentId) },
+                                                                onResume = { onResume(a, g.machine.name) },
+                                                                onForget = { onForget(a.agentId) },
+                                                                openPrompt = state.openPromptsByAgent[a.agentId],
+                                                                onOpenPrompt = onOpenPrompt,
+                                                                selected = a.agentId == selectedAgentId,
+                                                                pinned = a.agentId in state.pinnedAgentIds,
+                                                                onTogglePin = onTogglePin?.let { cb -> { cb(a.agentId) } },
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             } else {
                                                 val activeAgents =
                                                     g.agents.filter { a ->
@@ -1101,5 +1165,109 @@ private fun AgentsSectionDivider(
             fontWeight = FontWeight.SemiBold,
             color = accentColor ?: MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
         )
+    }
+}
+
+@Composable
+private fun ProjectGroupHeader(
+    group: ProjectAgentGroup,
+    collapsed: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val semantic = MaterialTheme.colorScheme.rpSemantic
+    val mono = LocalRpMonoFontFamily.current
+    val accent = projectAccentColor(group.name, MaterialTheme.colorScheme.primary)
+    Surface(
+        shape = RpShapes.small,
+        color = surfaces.elevatedDeck,
+        border = BorderStroke(1.dp, surfaces.hairline),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 2.dp)
+                .clip(RpShapes.small)
+                .clickable(onClick = onToggle),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier =
+                    Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(accent),
+            )
+            Text(
+                text = group.name,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (group.needsYouCount > 0) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(semantic.warning),
+                    )
+                    Text(
+                        text = "${group.needsYouCount}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono),
+                        fontWeight = FontWeight.Bold,
+                        color = semantic.warning,
+                    )
+                }
+            }
+            if (group.workingCount > 0) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(semantic.working),
+                    )
+                    Text(
+                        text = "${group.workingCount}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono),
+                        fontWeight = FontWeight.Bold,
+                        color = semantic.working,
+                    )
+                }
+            }
+            Surface(
+                shape = RpShapes.extraSmall,
+                color = surfaces.activeCard,
+            ) {
+                Text(
+                    text = "${group.agents.size}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                )
+            }
+            Icon(
+                imageVector = if (collapsed) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp,
+                contentDescription = if (collapsed) "Expandir proyecto" else "Colapsar proyecto",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
 }

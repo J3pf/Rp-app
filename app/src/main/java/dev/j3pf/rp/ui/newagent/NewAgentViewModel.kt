@@ -147,7 +147,21 @@ class NewAgentViewModel
 
         fun setPrompt(v: String) = form.update { it.copy(initialPrompt = v) }
 
-        fun setUseWorktree(enabled: Boolean) = form.update { it.copy(useWorktree = enabled) }
+        fun setContinueLast(enabled: Boolean) =
+            form.update {
+                it.copy(
+                    continueLast = enabled,
+                    useWorktree = if (enabled) false else it.useWorktree,
+                )
+            }
+
+        fun setUseWorktree(enabled: Boolean) =
+            form.update {
+                it.copy(
+                    useWorktree = enabled,
+                    continueLast = if (enabled) false else it.continueLast,
+                )
+            }
 
         fun setWorktreeBranch(v: String) = form.update { it.copy(worktreeBranch = v) }
 
@@ -190,6 +204,7 @@ class NewAgentViewModel
                             backend = backend,
                             herdrTarget = target,
                             initialPrompt = f.initialPrompt.trim().ifEmpty { null },
+                            continueLast = if (f.continueLast && !f.useWorktree) true else null,
                             worktree = worktree,
                         ),
                     )

@@ -118,6 +118,7 @@ fun NewAgentContent(
     onSetPrompt: (String) -> Unit,
     onCreate: () -> Unit,
     modifier: Modifier = Modifier,
+    onSetContinueLast: (Boolean) -> Unit = {},
     onSetUseWorktree: (Boolean) -> Unit = {},
     onSetWorktreeBranch: (String) -> Unit = {},
     onSetWorktreeBaseRef: (String) -> Unit = {},
@@ -466,6 +467,44 @@ fun NewAgentContent(
                                 )
                             }
                         }
+                    }
+                }
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    shape = RpShapes.card,
+                    color = if (f.continueLast && !f.useWorktree) surfaces.activeCard else surfaces.idleCard,
+                    border =
+                        BorderStroke(
+                            width = 1.dp,
+                            color =
+                                if (f.continueLast && !f.useWorktree) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                } else {
+                                    surfaces.hairline
+                                },
+                        ),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                "Continuar última sesión",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                "Retoma la última conversación en esta carpeta (--continue)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = f.continueLast && !f.useWorktree,
+                            onCheckedChange = onSetContinueLast,
+                        )
                     }
                 }
                 Surface(

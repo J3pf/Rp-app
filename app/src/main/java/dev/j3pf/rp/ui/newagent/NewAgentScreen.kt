@@ -31,6 +31,7 @@ fun NewAgentScreen(
         onSetName = vm::setName,
         onSetPrompt = vm::setPrompt,
         onCreate = vm::create,
+        onSetContinueLast = vm::setContinueLast,
         onSetUseWorktree = vm::setUseWorktree,
         onSetWorktreeBranch = vm::setWorktreeBranch,
         onSetWorktreeBaseRef = vm::setWorktreeBaseRef,

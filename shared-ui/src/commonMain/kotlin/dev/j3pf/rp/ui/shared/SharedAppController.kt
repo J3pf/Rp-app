@@ -2624,6 +2624,7 @@ class SharedAppController(
                             backend = effectiveBackend,
                             herdrTarget = target,
                             initialPrompt = f.initialPrompt.trim().ifEmpty { null },
+                            continueLast = if (f.continueLast && !f.useWorktree) true else null,
                             worktree = worktree,
                         ),
                         id = newId(),

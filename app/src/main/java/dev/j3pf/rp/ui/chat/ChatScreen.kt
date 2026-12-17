@@ -174,6 +174,7 @@ fun ChatContent(
     var openedFileLink by remember(agent?.agentId) { mutableStateOf<ParsedFileLink?>(null) }
     var showMemoryBrowser by remember(agent?.agentId) { mutableStateOf(false) }
     var showGentleControl by remember(agent?.agentId) { mutableStateOf(false) }
+    var showModelPicker by remember(agent?.agentId) { mutableStateOf(false) }
     var showPromptSnippets by remember(agent?.agentId) { mutableStateOf(false) }
     var showLiveTerminal by remember(agent?.agentId) { mutableStateOf(false) }
     val liveTerminalTarget = remember(agent) { resolveLiveTerminalTarget(agent) }
@@ -359,6 +360,12 @@ fun ChatContent(
                                 onGentleSwitchSession != null
                             ) {
                                 { showGentleControl = true }
+                            } else {
+                                null
+                            },
+                        onOpenModelPicker =
+                            if (!ui.readOnly && onGentleControlAction != null && supportsModelPicker(agent)) {
+                                { showModelPicker = true }
                             } else {
                                 null
                             },
@@ -768,6 +775,31 @@ fun ChatContent(
             onSwitchSession = onGentleSwitchSession,
             onControlAction = onGentleControlAction,
             onDismiss = { showGentleControl = false },
+        )
+    }
+
+    if (showModelPicker && agent != null && onGentleControlAction != null) {
+        ModelPickerSheet(
+            onLoadModels = {
+                onGentleControlAction(
+                    dev.j3pf.rp.protocol.AgentControlRequest(
+                        agentId = agent.agentId,
+                        action = "list_models",
+                    ),
+                )
+            },
+            onSelectModel = { provider, modelId ->
+                onGentleControlAction(
+                    dev.j3pf.rp.protocol.AgentControlRequest(
+                        agentId = agent.agentId,
+                        action = "set_model",
+                        provider = provider,
+                        modelId = modelId,
+                    ),
+                )
+            },
+            currentModelLabel = ui.chat.model ?: agent.model?.label,
+            onDismiss = { showModelPicker = false },
         )
     }
 

@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Computer
@@ -65,6 +66,7 @@ internal enum class ChatToolActionId {
     LIVE_TERMINAL,
     MEMORY,
     GENTLE_CONTROL,
+    MODEL_PICKER,
     SEARCH,
     DOWNLOAD,
     SNAPSHOT_TERM,
@@ -128,6 +130,7 @@ internal fun resolveAvailableChatToolActions(
     hasDownloadFile: Boolean,
     canPeekTerminal: Boolean,
     hasCleanWorktree: Boolean = false,
+    hasModelPicker: Boolean = false,
 ): List<ChatToolActionId> {
     val canHostInteract = !readOnly && agent?.online == true && !agent.redacted
     val isWorktree =
@@ -141,6 +144,7 @@ internal fun resolveAvailableChatToolActions(
         if (canHostInteract && hasLiveTerminal) add(ChatToolActionId.LIVE_TERMINAL)
         if (canHostInteract && hasBrowseMemory) add(ChatToolActionId.MEMORY)
         if (!readOnly && hasGentleControl && supportsGentleControl(agent)) add(ChatToolActionId.GENTLE_CONTROL)
+        if (!readOnly && hasModelPicker && supportsModelPicker(agent)) add(ChatToolActionId.MODEL_PICKER)
         add(ChatToolActionId.SEARCH)
         if (canHostInteract && hasDownloadFile) add(ChatToolActionId.DOWNLOAD)
         if (canPeekTerminal) add(ChatToolActionId.SNAPSHOT_TERM)
@@ -177,6 +181,7 @@ internal fun ChatToolsSheet(
     hasDownloadFile: Boolean,
     canPeekTerminal: Boolean,
     hasCleanWorktree: Boolean = false,
+    hasModelPicker: Boolean = false,
     hasHandsFreeVoice: Boolean,
     hasToggleQuickShortcuts: Boolean,
     onDismiss: () -> Unit,
@@ -202,6 +207,7 @@ internal fun ChatToolsSheet(
             hasDownloadFile = hasDownloadFile,
             canPeekTerminal = canPeekTerminal,
             hasCleanWorktree = hasCleanWorktree,
+            hasModelPicker = hasModelPicker,
         )
     val gentleModeRaw =
         agent
@@ -234,6 +240,8 @@ internal fun ChatToolsSheet(
                         badge = gentleModeRaw?.uppercase(),
                         emphasized = gentleModeRaw == "yolo" || gentleModeRaw == "super-yolo",
                     )
+                ChatToolActionId.MODEL_PICKER ->
+                    ChatToolTileSpec(id = id, label = "Modelo", icon = Icons.Filled.AutoAwesome)
                 ChatToolActionId.SEARCH ->
                     ChatToolTileSpec(id = id, label = "Buscar", icon = Icons.Filled.Search)
                 ChatToolActionId.DOWNLOAD ->

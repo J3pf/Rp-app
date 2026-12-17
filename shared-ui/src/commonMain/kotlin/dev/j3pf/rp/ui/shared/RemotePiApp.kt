@@ -86,6 +86,7 @@ import dev.j3pf.rp.ui.chat.LocalGentleUiActionHandler
 import dev.j3pf.rp.ui.chat.MemoryBrowserSheet
 import dev.j3pf.rp.ui.chat.MessageList
 import dev.j3pf.rp.ui.chat.MessageQueueHelper
+import dev.j3pf.rp.ui.chat.ModelPickerSheet
 import dev.j3pf.rp.ui.chat.MultitaskGroupingMode
 import dev.j3pf.rp.ui.chat.MultitaskSwitcherOverlay
 import dev.j3pf.rp.ui.chat.PromptSnippetsSheet
@@ -97,6 +98,7 @@ import dev.j3pf.rp.ui.chat.nextHandsFreeSpeechRate
 import dev.j3pf.rp.ui.chat.rememberPlatformTtsSpeaker
 import dev.j3pf.rp.ui.chat.resolveLiveTerminalTarget
 import dev.j3pf.rp.ui.chat.supportsGentleControl
+import dev.j3pf.rp.ui.chat.supportsModelPicker
 import dev.j3pf.rp.ui.components.ConnectionBanner
 import dev.j3pf.rp.ui.components.LocalFileLinkHandler
 import dev.j3pf.rp.ui.components.ParsedFileLink
@@ -387,7 +389,22 @@ fun RemotePiApp(controller: SharedAppController? = null) {
                                     onSetName = { n -> appController.updateNewAgentForm { it.copy(name = n) } },
                                     onSetPrompt = { p -> appController.updateNewAgentForm { it.copy(initialPrompt = p) } },
                                     onCreate = appController::createNewAgent,
-                                    onSetUseWorktree = { on -> appController.updateNewAgentForm { it.copy(useWorktree = on) } },
+                                    onSetContinueLast = { on ->
+                                        appController.updateNewAgentForm {
+                                            it.copy(
+                                                continueLast = on,
+                                                useWorktree = if (on) false else it.useWorktree,
+                                            )
+                                        }
+                                    },
+                                    onSetUseWorktree = { on ->
+                                        appController.updateNewAgentForm {
+                                            it.copy(
+                                                useWorktree = on,
+                                                continueLast = if (on) false else it.continueLast,
+                                            )
+                                        }
+                                    },
                                     onSetWorktreeBranch = { b -> appController.updateNewAgentForm { it.copy(worktreeBranch = b) } },
                                     onSetWorktreeBaseRef = { r -> appController.updateNewAgentForm { it.copy(worktreeBaseRef = r) } },
                                     herdrSection = {
@@ -1053,6 +1070,7 @@ private fun SharedChatScreen(
     var openedFileLink by remember(agentId) { mutableStateOf<ParsedFileLink?>(null) }
     var showMemoryBrowser by remember(agentId) { mutableStateOf(false) }
     var showGentleControl by remember(agentId) { mutableStateOf(false) }
+    var showModelPicker by remember(agentId) { mutableStateOf(false) }
     var showPromptSnippets by remember(agentId) { mutableStateOf(false) }
     var showLiveTerminal by remember(agentId) { mutableStateOf(false) }
     val liveTerminalTarget = remember(agent) { resolveLiveTerminalTarget(agent) }
@@ -1243,6 +1261,12 @@ private fun SharedChatScreen(
                             onOpenGentleControl =
                                 if (!effectiveReadOnly && supportsGentleControl(agent)) {
                                     { showGentleControl = true }
+                                } else {
+                                    null
+                                },
+                            onOpenModelPicker =
+                                if (!effectiveReadOnly && supportsModelPicker(agent)) {
+                                    { showModelPicker = true }
                                 } else {
                                     null
                                 },
@@ -1707,6 +1731,33 @@ private fun SharedChatScreen(
             onSwitchSession = { sessId -> appController.switchGentleSession(agent, sessId) },
             onControlAction = { req -> appController.runGentleControlAction(agent, req) },
             onDismiss = { showGentleControl = false },
+        )
+    }
+
+    if (showModelPicker && agent != null) {
+        ModelPickerSheet(
+            onLoadModels = {
+                appController.runGentleControlAction(
+                    agent,
+                    dev.j3pf.rp.protocol.AgentControlRequest(
+                        agentId = agent.agentId,
+                        action = "list_models",
+                    ),
+                )
+            },
+            onSelectModel = { provider, modelId ->
+                appController.runGentleControlAction(
+                    agent,
+                    dev.j3pf.rp.protocol.AgentControlRequest(
+                        agentId = agent.agentId,
+                        action = "set_model",
+                        provider = provider,
+                        modelId = modelId,
+                    ),
+                )
+            },
+            currentModelLabel = chatState.model ?: agent.model?.label,
+            onDismiss = { showModelPicker = false },
         )
     }
 

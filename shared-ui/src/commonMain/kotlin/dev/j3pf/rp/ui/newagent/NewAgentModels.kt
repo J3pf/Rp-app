@@ -28,6 +28,7 @@ data class NewAgentForm(
     val direction: String = "right",
     val name: String = "",
     val initialPrompt: String = "",
+    val continueLast: Boolean = false,
     val useWorktree: Boolean = false,
     val worktreeBranch: String = "",
     val worktreeBaseRef: String = "",
