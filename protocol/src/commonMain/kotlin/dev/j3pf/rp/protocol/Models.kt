@@ -36,6 +36,17 @@ data class QuotaWindow(
     val resetsAt: String? = null,
     val resetsInSec: Long? = null,
     val note: String? = null,
+    val sparkline: String? = null,
+    val burnPctPerHour: Double? = null,
+    val paceStatus: String? = null,
+    val runsOutInSec: Long? = null,
+)
+
+@Serializable
+data class QuotaSpend(
+    val used: Double,
+    val limit: Double? = null,
+    val currency: String? = null,
 )
 
 @Serializable
@@ -49,6 +60,13 @@ data class MachineQuota(
     val primaryWindowId: String? = null,
     val windows: List<QuotaWindow> = emptyList(),
     val updatedAt: String? = null,
+    val recommended: Boolean = false,
+    val recommendedReason: String? = null,
+    val resetCredits: Double? = null,
+    val staleAgeSec: Long? = null,
+    val incident: String? = null,
+    val provenance: String? = null,
+    val spend: QuotaSpend? = null,
 )
 
 @Serializable

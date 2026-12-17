@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.j3pf.rp.protocol.MachineQuota
 import dev.j3pf.rp.protocol.MachineSummary
+import dev.j3pf.rp.protocol.QuotaSpend
 import dev.j3pf.rp.protocol.QuotaWindow
 import dev.j3pf.rp.ui.theme.LocalReducedMotion
 import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
@@ -61,16 +62,17 @@ import dev.j3pf.rp.ui.util.parseColor
 import dev.j3pf.rp.ui.util.parseIsoEpochSeconds
 import kotlin.math.roundToInt
 
-/** Filters out unconfigured providers and orders healthy quotas with windows ahead of errored ones. */
+/** Filters out unconfigured providers and orders recommended + healthy quotas ahead of errored ones. */
 internal fun prioritizedConfiguredQuotas(quotas: List<MachineQuota>?): List<MachineQuota> =
     quotas
         .orEmpty()
         .filterNot { it.notConfigured }
         .sortedBy { quota ->
             when {
-                quota.ok && quota.windows.isNotEmpty() -> 0
-                quota.ok -> 1
-                else -> 2
+                quota.ok && quota.windows.isNotEmpty() && quota.recommended -> 0
+                quota.ok && quota.windows.isNotEmpty() -> 1
+                quota.ok -> 2
+                else -> 3
             }
         }
 
@@ -344,7 +346,14 @@ private fun QuotaProviderPill(
     val semantic = MaterialTheme.colorScheme.rpSemantic
     val surfaces = MaterialTheme.colorScheme.rpSurfaces
     val monoFont = LocalRpMonoFontFamily.current
-    val hasDeficit = quota.ok && primaryWindow?.note?.contains("Runs out in", ignoreCase = true) == true
+    val isRecommended = quota.ok && quota.recommended
+    val hasDeficit =
+        quota.ok &&
+            (
+                primaryWindow?.paceStatus == "deficit" ||
+                    (primaryWindow?.runsOutInSec ?: 0L) > 0L ||
+                    primaryWindow?.note?.contains("Runs out in", ignoreCase = true) == true
+            )
     val targetProgress = ((primaryWindow?.usedPercent ?: 0.0) / 100.0).toFloat().coerceIn(0f, 1f)
     val reducedMotion = LocalReducedMotion.current
     val animatedProgress by animateFloatAsState(
@@ -356,6 +365,7 @@ private fun QuotaProviderPill(
         when {
             !quota.ok -> surfaces.hairline
             hasDeficit -> semantic.warning.copy(alpha = 0.55f)
+            isRecommended -> semantic.success.copy(alpha = 0.58f)
             else -> statusColor.copy(alpha = 0.30f)
         }
     val valueText =
@@ -405,6 +415,13 @@ private fun QuotaProviderPill(
                     color = statusColor,
                     fontWeight = FontWeight.ExtraBold,
                 )
+                if (isRecommended) {
+                    Text(
+                        text = "★",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = semantic.success,
+                    )
+                }
                 if (hasDeficit) {
                     Text(
                         text = "⚡",
@@ -515,6 +532,47 @@ private fun QuotaDetailSheet(
 
             HorizontalDivider(color = surfaces.hairline)
 
+            val providerBadges = remember(quota) { buildProviderTelemetryBadges(quota) }
+            if (providerBadges.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    providerBadges.forEach { badge ->
+                        val tint =
+                            when (badge.tone) {
+                                QuotaBadgeTone.SUCCESS -> semantic.success
+                                QuotaBadgeTone.WARNING -> semantic.warning
+                                QuotaBadgeTone.ACCENT -> MaterialTheme.colorScheme.primary
+                                QuotaBadgeTone.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        Surface(
+                            shape = RpShapes.pill,
+                            color =
+                                if (badge.tone == QuotaBadgeTone.NEUTRAL) {
+                                    surfaces.elevatedDeck
+                                } else {
+                                    tint.copy(alpha = 0.14f)
+                                },
+                            border =
+                                BorderStroke(
+                                    1.dp,
+                                    if (badge.tone == QuotaBadgeTone.NEUTRAL) surfaces.hairline else tint.copy(alpha = 0.40f),
+                                ),
+                        ) {
+                            Text(
+                                text = badge.text,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                                fontWeight = if (badge.tone == QuotaBadgeTone.SUCCESS) FontWeight.SemiBold else FontWeight.Medium,
+                                color = tint,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
             val errorMessage = quota.error
             if (!quota.ok && errorMessage != null) {
                 Surface(
@@ -562,7 +620,9 @@ private fun QuotaWindowDetail(
     val semantic = MaterialTheme.colorScheme.rpSemantic
     val monoFont = LocalRpMonoFontFamily.current
     val progress = (window.usedPercent / 100.0).toFloat().coerceIn(0f, 1f)
-    val actionableNotes = remember(window.note) { extractActionableQuotaNotes(window.note) }
+    val windowBadges = remember(window, quota) { buildQuotaWindowBadges(window, quota) }
+    val sparkline = window.sparkline?.trim()?.takeIf { it.isNotEmpty() }
+    val burnRateText = window.burnPctPerHour?.takeIf { it > 0.0 }?.let { "${formatQuotaNumber(it)}%/h" }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -679,33 +739,69 @@ private fun QuotaWindowDetail(
                 }
             }
 
-            if (actionableNotes.isNotEmpty()) {
+            if (sparkline != null || burnRateText != null) {
+                Surface(
+                    shape = RpShapes.extraSmall,
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, surfaces.hairline),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (sparkline != null) {
+                            Text(
+                                text = sparkline,
+                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = monoFont),
+                                color = statusColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (burnRateText != null) {
+                            Text(
+                                text = "Ritmo $burnRateText",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (windowBadges.isNotEmpty()) {
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    actionableNotes.forEach { badge ->
-                        val isAlert =
-                            badge.startsWith("Runs out in", ignoreCase = true) ||
-                                badge.startsWith("Incident:", ignoreCase = true)
-                        val tint = if (isAlert) semantic.warning else MaterialTheme.colorScheme.onSurfaceVariant
+                    windowBadges.forEach { badge ->
+                        val tint =
+                            when (badge.tone) {
+                                QuotaBadgeTone.SUCCESS -> semantic.success
+                                QuotaBadgeTone.WARNING -> semantic.warning
+                                QuotaBadgeTone.ACCENT -> MaterialTheme.colorScheme.primary
+                                QuotaBadgeTone.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                         Surface(
                             shape = RpShapes.extraSmall,
                             color =
-                                if (isAlert) {
-                                    semantic.warning.copy(alpha = 0.14f)
-                                } else {
+                                if (badge.tone == QuotaBadgeTone.NEUTRAL) {
                                     MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)
+                                } else {
+                                    tint.copy(alpha = 0.14f)
                                 },
                             border =
                                 BorderStroke(
                                     1.dp,
-                                    if (isAlert) semantic.warning.copy(alpha = 0.40f) else surfaces.hairline,
+                                    if (badge.tone == QuotaBadgeTone.NEUTRAL) surfaces.hairline else tint.copy(alpha = 0.40f),
                                 ),
                         ) {
                             Text(
-                                text = badge,
+                                text = badge.text,
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
                                 color = tint,
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
@@ -715,6 +811,215 @@ private fun QuotaWindowDetail(
                 }
             }
         }
+    }
+}
+
+internal enum class QuotaBadgeTone {
+    SUCCESS,
+    WARNING,
+    ACCENT,
+    NEUTRAL,
+}
+
+internal data class QuotaBadge(
+    val text: String,
+    val tone: QuotaBadgeTone,
+)
+
+internal fun buildProviderTelemetryBadges(quota: MachineQuota): List<QuotaBadge> =
+    buildList {
+        if (quota.ok && quota.recommended) {
+            val detail = formatLocalizedRecommendedReason(quota)
+            add(
+                QuotaBadge(
+                    text = if (detail != null) "★ Mejor margen · $detail" else "★ Mejor margen",
+                    tone = QuotaBadgeTone.SUCCESS,
+                ),
+            )
+        }
+        val credits = quota.resetCredits
+        if (credits != null && credits > 0.0) {
+            add(
+                QuotaBadge(
+                    text = "↻ ${formatQuotaNumber(credits)} créditos reset",
+                    tone = QuotaBadgeTone.ACCENT,
+                ),
+            )
+        }
+        quota.spend?.let { spend ->
+            formatQuotaSpend(spend)?.let { text ->
+                add(QuotaBadge(text = text, tone = QuotaBadgeTone.ACCENT))
+            }
+        }
+        val staleSec = quota.staleAgeSec
+        val hasStaleBadge = staleSec != null && staleSec >= 60L
+        if (hasStaleBadge) {
+            add(
+                QuotaBadge(
+                    text = "Caché ${formatCompactDurationSec(staleSec)}",
+                    tone = QuotaBadgeTone.NEUTRAL,
+                ),
+            )
+        }
+        formatQuotaProvenance(quota.provenance, hasStaleBadge = hasStaleBadge)?.let { label ->
+            add(QuotaBadge(text = label, tone = QuotaBadgeTone.NEUTRAL))
+        }
+        val incident = quota.incident?.trim()?.takeIf { it.isNotEmpty() }
+        if (incident != null && quota.error?.contains(incident, ignoreCase = true) != true) {
+            add(
+                QuotaBadge(
+                    text = "⚠ $incident",
+                    tone = QuotaBadgeTone.WARNING,
+                ),
+            )
+        }
+    }
+
+private fun formatQuotaProvenance(
+    provenance: String?,
+    hasStaleBadge: Boolean,
+): String? =
+    when (provenance?.trim()?.lowercase()) {
+        "live-api" -> "API en vivo"
+        "cli-usage" -> "CLI"
+        "statusline" -> "Statusline"
+        "sticky-cache" -> if (hasStaleBadge) null else "Caché"
+        else -> null
+    }
+
+private fun formatQuotaSpend(spend: QuotaSpend): String? {
+    if (!spend.used.isFinite() || spend.used < 0.0) return null
+    val limit = spend.limit?.takeIf { it.isFinite() && it > 0.0 }
+    if (spend.used == 0.0 && limit == null) return null
+    val currency =
+        spend.currency
+            ?.trim()
+            ?.uppercase()
+            ?.takeIf { it.isNotEmpty() }
+    val prefix = if (currency == "USD" || currency == null) "$" else ""
+    val suffix = if (currency != null) " $currency" else ""
+    val usedText = formatQuotaMoney(spend.used)
+    return if (limit != null) {
+        "$prefix$usedText / $prefix${formatQuotaMoney(limit)}$suffix"
+    } else {
+        "$prefix$usedText$suffix"
+    }
+}
+
+private fun formatQuotaMoney(value: Double): String {
+    val clamped = value.coerceAtLeast(0.0)
+    if (clamped % 1.0 == 0.0) return clamped.roundToInt().toString()
+    val scaled = (clamped * 100 + 0.5).toLong()
+    val intPart = scaled / 100
+    val fracPart = scaled % 100
+    return when {
+        fracPart == 0L -> intPart.toString()
+        fracPart % 10L == 0L -> "$intPart.${fracPart / 10}"
+        else -> "$intPart.${fracPart.toString().padStart(2, '0')}"
+    }
+}
+
+internal fun buildQuotaWindowBadges(
+    window: QuotaWindow,
+    quota: MachineQuota,
+): List<QuotaBadge> =
+    buildList {
+        val hasTypedPace = window.paceStatus != null || (window.runsOutInSec ?: 0L) > 0L
+        val hasTypedStale = (quota.staleAgeSec ?: 0L) >= 60L
+        val hasTypedIncident = !quota.incident.isNullOrBlank()
+
+        when {
+            window.paceStatus == "deficit" && (window.runsOutInSec ?: 0L) > 0L ->
+                add(
+                    QuotaBadge(
+                        text = "⚡ Se agota en ${formatCompactDurationSec(window.runsOutInSec!!)}",
+                        tone = QuotaBadgeTone.WARNING,
+                    ),
+                )
+            window.paceStatus == "deficit" ->
+                add(QuotaBadge(text = "⚡ Ritmo acelerado", tone = QuotaBadgeTone.WARNING))
+            window.paceStatus == "reserve" ->
+                add(QuotaBadge(text = "Ritmo en reserva", tone = QuotaBadgeTone.SUCCESS))
+            window.paceStatus == "on-pace" ->
+                add(QuotaBadge(text = "Ritmo estable", tone = QuotaBadgeTone.NEUTRAL))
+        }
+
+        extractActionableQuotaNotes(window.note).forEach { part ->
+            val isLegacyPace = part.startsWith("Runs out in", ignoreCase = true)
+            val isLegacyCached = part.startsWith("Cached ", ignoreCase = true)
+            val isLegacyIncident = part.startsWith("Incident:", ignoreCase = true)
+            if ((isLegacyPace && hasTypedPace) ||
+                (isLegacyCached && hasTypedStale) ||
+                (isLegacyIncident && hasTypedIncident)
+            ) {
+                return@forEach
+            }
+            val tone = if (isLegacyPace || isLegacyIncident) QuotaBadgeTone.WARNING else QuotaBadgeTone.NEUTRAL
+            add(QuotaBadge(text = part, tone = tone))
+        }
+    }
+
+private fun formatQuotaNumber(value: Double): String {
+    val clamped = value.coerceAtLeast(0.0)
+    if (clamped % 1.0 == 0.0) return clamped.roundToInt().toString()
+    val scaled = (clamped * 10 + 0.5).toLong()
+    val intPart = scaled / 10
+    val fracPart = scaled % 10
+    return if (fracPart == 0L) intPart.toString() else "$intPart.$fracPart"
+}
+
+private fun formatCompactDurationSec(totalSeconds: Long): String {
+    val sec = totalSeconds.coerceAtLeast(60L)
+    val days = sec / 86400
+    val hours = (sec % 86400) / 3600
+    val minutes = (sec % 3600) / 60
+    return when {
+        days > 0 && hours > 0 -> "${days}d ${hours}h"
+        days > 0 -> "${days}d"
+        hours > 0 && minutes > 0 -> "${hours}h ${minutes}m"
+        hours > 0 -> "${hours}h"
+        else -> "${minutes}m"
+    }
+}
+
+internal fun formatLocalizedRecommendedReason(quota: MachineQuota): String? {
+    val primary = quota.primaryWindow()
+    if (primary != null) {
+        val avail = "${formatPercent(primary.remainingPercent)} disponible"
+        val pace =
+            when (primary.paceStatus) {
+                "reserve" -> "en reserva"
+                "on-pace" -> "ritmo estable"
+                "deficit" -> "ritmo acelerado"
+                else -> null
+            }
+        return if (pace != null) "$avail · $pace" else avail
+    }
+    val raw = quota.recommendedReason?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return raw
+        .replace(", in reserve", " · en reserva", ignoreCase = true)
+        .replace("· reserve pace", "· en reserva", ignoreCase = true)
+        .replace("reserve pace", "en reserva", ignoreCase = true)
+        .replace("in reserve", "en reserva", ignoreCase = true)
+        .replace("on-pace", "ritmo estable", ignoreCase = true)
+        .replace("on pace", "ritmo estable", ignoreCase = true)
+        .replace("deficit pace", "ritmo acelerado", ignoreCase = true)
+        .replace("left", "disponible", ignoreCase = true)
+}
+
+internal fun launcherMatchesQuotaFamily(
+    launcher: String,
+    family: String,
+): Boolean {
+    val l = launcher.trim().lowercase()
+    val f = family.trim().lowercase()
+    return when (f) {
+        "antigravity" -> l == "agy" || l == "antigravity"
+        "claude" -> l == "claude" || l == "claude-code"
+        "codex" -> l == "codex"
+        "opencode" -> l == "opencode"
+        "github", "copilot" -> l == "copilot" || l == "github-copilot"
+        else -> l == f
     }
 }
 

@@ -63,8 +63,11 @@ import androidx.compose.ui.unit.dp
 import dev.j3pf.rp.ui.agents.projectAccentColor
 import dev.j3pf.rp.ui.components.ColorDot
 import dev.j3pf.rp.ui.components.SectionTitle
+import dev.j3pf.rp.ui.components.formatLocalizedRecommendedReason
+import dev.j3pf.rp.ui.components.launcherMatchesQuotaFamily
 import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
 import dev.j3pf.rp.ui.theme.RpShapes
+import dev.j3pf.rp.ui.theme.rpSemantic
 import dev.j3pf.rp.ui.theme.rpSurfaces
 import dev.j3pf.rp.ui.util.parseColor
 import kotlinx.coroutines.launch
@@ -523,6 +526,9 @@ fun NewAgentContent(
 
                 // 3) Lanzador
                 SectionTitle("3 · Lanzador")
+                val selectedMachine = ui.machines.firstOrNull { it.machineId == f.machineId }
+                val recommendedQuota = selectedMachine?.quotas?.firstOrNull { it.ok && !it.notConfigured && it.recommended }
+                val semantic = MaterialTheme.colorScheme.rpSemantic
                 Row(
                     Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -532,11 +538,18 @@ fun NewAgentContent(
                         .orEmpty()
                         .forEach { l ->
                             val selected = f.launcher == l
+                            val isRecommendedLauncher =
+                                recommendedQuota != null && launcherMatchesQuotaFamily(l, recommendedQuota.family)
                             FilterChip(
                                 selected = selected,
                                 onClick = { onSetLauncher(l) },
                                 colors = darkPrecisionChipColors(),
-                                border = darkPrecisionChipBorder(selected),
+                                border =
+                                    if (!selected && isRecommendedLauncher) {
+                                        BorderStroke(1.dp, semantic.success.copy(alpha = 0.55f))
+                                    } else {
+                                        darkPrecisionChipBorder(selected)
+                                    },
                                 leadingIcon = {
                                     Text(
                                         text = launcherGlyph(l),
@@ -544,9 +557,35 @@ fun NewAgentContent(
                                         fontWeight = FontWeight.Bold,
                                     )
                                 },
-                                label = { Text(l, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium) },
+                                label = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Text(l, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+                                        if (isRecommendedLauncher) {
+                                            Text(
+                                                text = "★",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = semantic.success,
+                                            )
+                                        }
+                                    }
+                                },
                             )
                         }
+                }
+                if (recommendedQuota != null) {
+                    val recReason = formatLocalizedRecommendedReason(recommendedQuota)
+                    val recName = recommendedQuota.label.ifBlank { recommendedQuota.family }
+                    Text(
+                        text = if (recReason != null) "★ Mejor margen: $recName · $recReason" else "★ Mejor margen: $recName",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                        color = semantic.success,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
+                    )
                 }
 
                 // 4) Dónde
