@@ -88,6 +88,10 @@ object ChatReducer {
                     item is UserMsg && (item.key.startsWith("local:") || item.key.startsWith("ack:") || item.failed)
                 }
             }
+        val preservedPrompts =
+            state.items.filterIsInstance<PromptCard>().filter { card ->
+                !card.resolved || !epochChanged
+            }
         val previousAttachmentsByKey =
             if (epochChanged) {
                 emptyMap()
@@ -230,6 +234,15 @@ object ChatReducer {
             }
         }
 
+        if (preservedPrompts.isNotEmpty()) {
+            for (card in preservedPrompts) {
+                if (card.key !in itemKeys) {
+                    orderedItems.add(card)
+                    itemKeys.add(card.key)
+                }
+            }
+        }
+
         return state.copy(
             items = orderedItems,
             tools = tools,
@@ -285,7 +298,16 @@ object ChatReducer {
         }
         for (ev in h.events.sortedBy { it.seq }) s = reduce(s, ev.copy(epoch = ev.epoch ?: h.epoch), now)
         h.liveFromSeq?.let { live -> if (live > s.lastSeq) s = s.copy(lastSeq = live) }
+        val openPromptCards = s.items.filter { it is PromptCard && !it.resolved }
+        val finalItems =
+            if (openPromptCards.isEmpty()) {
+                s.items
+            } else {
+                val withoutOpen = s.items.filterNot { it is PromptCard && !it.resolved }
+                withoutOpen + openPromptCards
+            }
         return s.copy(
+            items = finalItems,
             needsResync = false,
             hasMoreOlder = if (updatePagination) h.hasMoreOlder else s.hasMoreOlder,
             oldestSeq = if (updatePagination) h.oldestSeq else s.oldestSeq,

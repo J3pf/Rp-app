@@ -283,6 +283,45 @@ class ChatReducerTest {
     }
 
     @Test
+    fun `applyHistory preserves open PromptCard hydrated before history arrives and keeps it at the end`() {
+        val p = Prompt(promptId = "P-ask", agentId = "a", title = "Ask Question")
+        val initial = ChatReducer.applyPromptOpened(ChatState(), p)
+        val history =
+            AgentHistory(
+                agentId = "a",
+                epoch = "E1",
+                entries =
+                    listOf(
+                        Entry(
+                            eid = "e1",
+                            kind = "assistant",
+                            at = 1000L,
+                            msg =
+                                RpJson.parseToJsonElement(
+                                    """{"role":"assistant","timestamp":1000,"content":[{"type":"text","text":"Definamos el estilo"}]}""",
+                                ) as JsonObject,
+                        ),
+                    ),
+                events =
+                    listOf(
+                        AgentEvent(
+                            "a",
+                            "E1",
+                            2L,
+                            RpJson.parseToJsonElement(
+                                """{"type":"message_end","message":{"role":"assistant","timestamp":2000,"content":[{"type":"text","text":"¿Cuál prefieres?"}]}}""",
+                            ) as JsonObject,
+                        ),
+                    ),
+            )
+        val after = ChatReducer.applyHistory(initial, history)
+        val cards = after.items.filterIsInstance<PromptCard>()
+        assertEquals(1, cards.size)
+        assertEquals("P-ask", cards.single().prompt.promptId)
+        assertEquals("prompt:P-ask", after.items.last().key)
+    }
+
+    @Test
     fun `resumen y diff de herramientas`() {
         val edit = ToolRun("1", "edit", RpJson.parseToJsonElement("""{"path":"a.kt","oldText":"x\ny\nz","newText":"x\nQ\nz"}"""))
         assertEquals("a.kt", edit.summary())
