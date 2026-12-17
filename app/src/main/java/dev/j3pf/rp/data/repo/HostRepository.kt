@@ -20,6 +20,10 @@ import dev.j3pf.rp.protocol.HostFileRead
 import dev.j3pf.rp.protocol.HostFileReadResult
 import dev.j3pf.rp.protocol.HostFilesList
 import dev.j3pf.rp.protocol.HostFilesListResult
+import dev.j3pf.rp.protocol.HostGentleBotsRequest
+import dev.j3pf.rp.protocol.HostGentleBotsResult
+import dev.j3pf.rp.protocol.HostGentleSessionsRequest
+import dev.j3pf.rp.protocol.HostGentleSessionsResult
 import dev.j3pf.rp.protocol.HostGitDiff
 import dev.j3pf.rp.protocol.HostGitDiffResult
 import dev.j3pf.rp.protocol.HostGitDiscard
@@ -202,6 +206,16 @@ class HostRepository
         override suspend fun agentControl(req: AgentControlRequest): HostResult<AgentControlResult> =
             ask(MsgType.AGENT_CONTROL, req, timeoutMs = 12_000) {
                 it.body<AgentControlResult>()
+            }
+
+        override suspend fun gentleSessions(req: HostGentleSessionsRequest): HostResult<HostGentleSessionsResult> =
+            ask(MsgType.HOST_GENTLE_SESSIONS, req, timeoutMs = 15_000) {
+                it.body<HostGentleSessionsResult>()
+            }
+
+        override suspend fun gentleBots(req: HostGentleBotsRequest): HostResult<HostGentleBotsResult> =
+            ask(MsgType.HOST_GENTLE_BOTS, req, timeoutMs = 15_000) {
+                it.body<HostGentleBotsResult>()
             }
 
         fun currentRelayUrl(): String? = connection.currentRelayUrl()

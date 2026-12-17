@@ -8,6 +8,10 @@ import dev.j3pf.rp.protocol.HostDirs
 import dev.j3pf.rp.protocol.HostFileExportResult
 import dev.j3pf.rp.protocol.HostFileReadResult
 import dev.j3pf.rp.protocol.HostFilesListResult
+import dev.j3pf.rp.protocol.HostGentleBotsRequest
+import dev.j3pf.rp.protocol.HostGentleBotsResult
+import dev.j3pf.rp.protocol.HostGentleSessionsRequest
+import dev.j3pf.rp.protocol.HostGentleSessionsResult
 import dev.j3pf.rp.protocol.HostGitDiffResult
 import dev.j3pf.rp.protocol.HostGitDiscardResult
 import dev.j3pf.rp.protocol.HostInfo
@@ -113,6 +117,12 @@ interface HostGateway {
 
     suspend fun agentControl(req: AgentControlRequest): HostResult<AgentControlResult> =
         HostResult.Failed("Control Gentle no soportado")
+
+    suspend fun gentleSessions(req: HostGentleSessionsRequest): HostResult<HostGentleSessionsResult> =
+        HostResult.Failed("Sesiones Gentle Server no soportadas")
+
+    suspend fun gentleBots(req: HostGentleBotsRequest): HostResult<HostGentleBotsResult> =
+        HostResult.Failed("Bots privados no soportados")
 
     /** Android keeps today's resume-argument derivation; common callers pass the agent unchanged. */
     suspend fun resumeAgent(agent: AgentSummary): HostResult<HostSpawned>

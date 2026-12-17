@@ -15,6 +15,10 @@ import dev.j3pf.rp.data.repo.PromptsRepository
 import dev.j3pf.rp.data.repo.SettingsRepository
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.ArchivedAgentSummary
+import dev.j3pf.rp.protocol.HostGentleBotsRequest
+import dev.j3pf.rp.protocol.HostGentleBotsResult
+import dev.j3pf.rp.protocol.HostGentleSessionsRequest
+import dev.j3pf.rp.protocol.HostGentleSessionsResult
 import dev.j3pf.rp.protocol.MachineSummary
 import dev.j3pf.rp.protocol.Prompt
 import dev.j3pf.rp.protocol.isManagedWorktreePath
@@ -72,6 +76,18 @@ class AgentsViewModel
         private val isRefreshing = MutableStateFlow(false)
         private val _lifecycleState = MutableStateFlow(AgentsLifecycleState())
         val lifecycleState: StateFlow<AgentsLifecycleState> = _lifecycleState.asStateFlow()
+
+        suspend fun gentleSessions(req: HostGentleSessionsRequest): Result<HostGentleSessionsResult> =
+            when (val res = hostRepo.gentleSessions(req)) {
+                is HostResult.Ok -> Result.success(res.value)
+                is HostResult.Failed -> Result.failure(IllegalStateException(res.message))
+            }
+
+        suspend fun gentleBots(req: HostGentleBotsRequest): Result<HostGentleBotsResult> =
+            when (val res = hostRepo.gentleBots(req)) {
+                is HostResult.Ok -> Result.success(res.value)
+                is HostResult.Failed -> Result.failure(IllegalStateException(res.message))
+            }
 
         val state: StateFlow<AgentsUiState> =
             combine(

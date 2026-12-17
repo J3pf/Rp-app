@@ -48,6 +48,7 @@ fun AgentsScreen(
     val lifecycle by vm.lifecycleState.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    var showGentleServer by remember { mutableStateOf(false) }
 
     LaunchedEffect(lifecycle.message) {
         lifecycle.message?.let {
@@ -78,9 +79,19 @@ fun AgentsScreen(
         selectedAgentId = selectedAgentId,
         onToggleViewMode = vm::toggleViewMode,
         onTogglePin = vm::togglePinAgent,
+        onOpenGentleServer = { showGentleServer = true },
         expiredQuickTunnel = expiredQuickTunnel,
         onRepair = onRepair,
     )
+
+    if (showGentleServer) {
+        GentleServerSheet(
+            machines = state.machines,
+            onGentleSessions = vm::gentleSessions,
+            onGentleBots = vm::gentleBots,
+            onDismiss = { showGentleServer = false },
+        )
+    }
 
     lifecycle.forgetAgentId?.let { forgetId ->
         val forgetAgent = state.allAgents.firstOrNull { it.agentId == forgetId }

@@ -81,6 +81,10 @@ import dev.j3pf.rp.protocol.HostFileRead
 import dev.j3pf.rp.protocol.HostFileReadResult
 import dev.j3pf.rp.protocol.HostFilesList
 import dev.j3pf.rp.protocol.HostFilesListResult
+import dev.j3pf.rp.protocol.HostGentleBotsRequest
+import dev.j3pf.rp.protocol.HostGentleBotsResult
+import dev.j3pf.rp.protocol.HostGentleSessionsRequest
+import dev.j3pf.rp.protocol.HostGentleSessionsResult
 import dev.j3pf.rp.protocol.HostGitDiff
 import dev.j3pf.rp.protocol.HostGitDiffResult
 import dev.j3pf.rp.protocol.HostGitDiscard
@@ -2093,6 +2097,36 @@ class SharedAppController(
 
     suspend fun getGentleControlState(agent: AgentSummary?): Result<AgentControlResult> =
         sendGentleControl(agent = agent, action = "get_state")
+
+    suspend fun gentleSessions(req: HostGentleSessionsRequest): Result<HostGentleSessionsResult> =
+        when (
+            val reply =
+                wsClient.request(
+                    Envelope.of(MsgType.HOST_GENTLE_SESSIONS, req, id = newId()),
+                    timeoutMs = 15_000L,
+                )
+        ) {
+            is WsReply.Ok ->
+                runCatching { reply.envelope.body<HostGentleSessionsResult>() }
+                    .fold(onSuccess = { Result.success(it) }, onFailure = { Result.failure(it) })
+            is WsReply.Error -> Result.failure(IllegalStateException(reply.message.ifBlank { reply.code }))
+            else -> Result.failure(IllegalStateException("Sin respuesta del host"))
+        }
+
+    suspend fun gentleBots(req: HostGentleBotsRequest): Result<HostGentleBotsResult> =
+        when (
+            val reply =
+                wsClient.request(
+                    Envelope.of(MsgType.HOST_GENTLE_BOTS, req, id = newId()),
+                    timeoutMs = 15_000L,
+                )
+        ) {
+            is WsReply.Ok ->
+                runCatching { reply.envelope.body<HostGentleBotsResult>() }
+                    .fold(onSuccess = { Result.success(it) }, onFailure = { Result.failure(it) })
+            is WsReply.Error -> Result.failure(IllegalStateException(reply.message.ifBlank { reply.code }))
+            else -> Result.failure(IllegalStateException("Sin respuesta del host"))
+        }
 
     suspend fun setGentlePermissionMode(
         agent: AgentSummary?,

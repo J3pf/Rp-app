@@ -64,6 +64,7 @@ import dev.j3pf.rp.protocol.isManagedWorktreePath
 import dev.j3pf.rp.protocol.parseHerdrTabMeta
 import dev.j3pf.rp.ui.agents.AgentsContent
 import dev.j3pf.rp.ui.agents.AgentsUiState
+import dev.j3pf.rp.ui.agents.GentleServerSheet
 import dev.j3pf.rp.ui.agents.indexOpenPromptsByAgent
 import dev.j3pf.rp.ui.chat.AutoDeliveryBanner
 import dev.j3pf.rp.ui.chat.ChatComposer
@@ -668,6 +669,7 @@ private fun SharedTabBody(
             val agentsState by appController.agentsUiState.collectAsState(initial = AgentsUiState())
             val conn by appController.connState.collectAsState()
             val expiredQuickTunnel by appController.isLikelyExpiredQuickTunnel.collectAsState(initial = false)
+            var showGentleServer by remember { mutableStateOf(false) }
             AgentsContent(
                 state = agentsState,
                 conn = conn,
@@ -684,9 +686,18 @@ private fun SharedTabBody(
                 selectedAgentId = selectedAgentId,
                 onToggleViewMode = appController::toggleAgentsViewMode,
                 onTogglePin = appController::togglePinAgent,
+                onOpenGentleServer = { showGentleServer = true },
                 expiredQuickTunnel = expiredQuickTunnel,
                 onRepair = appController::openRepairScanner,
             )
+            if (showGentleServer) {
+                GentleServerSheet(
+                    machines = agentsState.machines,
+                    onGentleSessions = appController::gentleSessions,
+                    onGentleBots = appController::gentleBots,
+                    onDismiss = { showGentleServer = false },
+                )
+            }
         }
 
         AppTab.MESH -> {

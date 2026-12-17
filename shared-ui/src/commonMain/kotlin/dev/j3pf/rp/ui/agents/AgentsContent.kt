@@ -551,6 +551,7 @@ fun AgentsContent(
     selectedAgentId: String? = null,
     onToggleViewMode: (() -> Unit)? = null,
     onTogglePin: ((String) -> Unit)? = null,
+    onOpenGentleServer: (() -> Unit)? = null,
     listState: LazyListState = rememberLazyListState(),
     expiredQuickTunnel: Boolean = false,
     onRepair: (() -> Unit)? = null,
@@ -668,6 +669,24 @@ fun AgentsContent(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        if (onOpenGentleServer != null && state.canSpawn) {
+                            Surface(
+                                onClick = onOpenGentleServer,
+                                shape = RpShapes.small,
+                                color = surfaces.elevatedDeck,
+                                border = BorderStroke(1.dp, surfaces.hairline),
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.SmartToy,
+                                        contentDescription = "Sesiones hibernadas y bots",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
                         if (onOpenArchived != null) {
                             Surface(
                                 onClick = onOpenArchived,
