@@ -914,6 +914,17 @@ class ChatViewModel
         suspend fun switchGentleSession(sessionId: String): Result<AgentControlResult> =
             sendGentleControl(action = "switch_session", sessionId = sessionId.trim().take(256))
 
+        suspend fun runGentleControlAction(req: AgentControlRequest): Result<AgentControlResult> {
+            val agent = state.value.agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
+            if (state.value.readOnly || !agent.online || agent.redacted) {
+                return Result.failure(IllegalStateException("Control Gentle no disponible para esta sesión"))
+            }
+            return when (val r = hostRepo.agentControl(req.copy(agentId = agent.agentId))) {
+                is HostResult.Ok -> Result.success(r.value)
+                is HostResult.Failed -> Result.failure(IllegalStateException(r.message))
+            }
+        }
+
         private suspend fun sendGentleControl(
             action: String,
             mode: String? = null,

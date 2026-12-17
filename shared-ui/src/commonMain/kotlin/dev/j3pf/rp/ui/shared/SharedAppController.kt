@@ -2166,6 +2166,29 @@ class SharedAppController(
         sessionId: String,
     ): Result<AgentControlResult> = sendGentleControl(agent = agent, action = "switch_session", sessionId = sessionId.trim().take(256))
 
+    suspend fun runGentleControlAction(
+        agent: AgentSummary?,
+        req: AgentControlRequest,
+    ): Result<AgentControlResult> {
+        val target = agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
+        if (!target.online || target.redacted) {
+            return Result.failure(IllegalStateException("Control Gentle no disponible para esta sesión"))
+        }
+        return when (
+            val reply =
+                wsClient.request(
+                    Envelope.of(MsgType.AGENT_CONTROL, req.copy(agentId = target.agentId), id = newId()),
+                    timeoutMs = 12_000L,
+                )
+        ) {
+            is WsReply.Ok ->
+                runCatching { reply.envelope.body<AgentControlResult>() }
+                    .fold(onSuccess = { Result.success(it) }, onFailure = { Result.failure(it) })
+            is WsReply.Error -> Result.failure(IllegalStateException(reply.message.ifBlank { reply.code }))
+            else -> Result.failure(IllegalStateException("Sin respuesta del agente"))
+        }
+    }
+
     private suspend fun sendGentleControl(
         agent: AgentSummary?,
         action: String,

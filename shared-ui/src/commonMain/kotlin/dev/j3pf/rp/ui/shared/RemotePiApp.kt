@@ -1705,6 +1705,7 @@ private fun SharedChatScreen(
             onApplyProfile = { prof, mode, conf -> appController.applyGentleProfile(agent, prof, mode, conf) },
             onClearProfile = { appController.clearGentleProfile(agent) },
             onSwitchSession = { sessId -> appController.switchGentleSession(agent, sessId) },
+            onControlAction = { req -> appController.runGentleControlAction(agent, req) },
             onDismiss = { showGentleControl = false },
         )
     }

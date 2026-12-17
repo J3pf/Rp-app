@@ -133,6 +133,7 @@ fun ChatContent(
     onGentleApplyProfile: (suspend (String, String, String?) -> Result<AgentControlResult>)? = null,
     onGentleClearProfile: (suspend () -> Result<AgentControlResult>)? = null,
     onGentleSwitchSession: (suspend (String) -> Result<AgentControlResult>)? = null,
+    onGentleControlAction: (suspend (dev.j3pf.rp.protocol.AgentControlRequest) -> Result<AgentControlResult>)? = null,
     onGentleUiAction: ((String) -> Unit)? = null,
     onTermSnapshot: (suspend (String, String?, String?) -> Result<HostTermSnapshotResult>)? = null,
     onTermInput: (suspend (String, String?, String?, List<String>?) -> Result<HostTermInputResult>)? = null,
@@ -765,6 +766,7 @@ fun ChatContent(
             onApplyProfile = onGentleApplyProfile,
             onClearProfile = onGentleClearProfile,
             onSwitchSession = onGentleSwitchSession,
+            onControlAction = onGentleControlAction,
             onDismiss = { showGentleControl = false },
         )
     }
@@ -1048,6 +1050,7 @@ fun ChatScreen(
         onGentleApplyProfile = vm::applyGentleProfile,
         onGentleClearProfile = vm::clearGentleProfile,
         onGentleSwitchSession = vm::switchGentleSession,
+        onGentleControlAction = vm::runGentleControlAction,
         onGentleUiAction = { formattedReply ->
             scope.launch {
                 if (vm.needsAuth()) {
