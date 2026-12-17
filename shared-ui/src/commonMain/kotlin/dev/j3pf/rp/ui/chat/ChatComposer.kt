@@ -132,6 +132,7 @@ data class ChatComposerState(
     val voiceInputDescription: String,
     val showShortcuts: Boolean = false,
     val fileSuggestions: List<HostFileEntry> = emptyList(),
+    val queuedMessages: List<String> = emptyList(),
 )
 
 internal enum class ComposerPlusActionId {
@@ -177,6 +178,9 @@ data class ChatComposerActions(
     val onSendTerminalCommand: ((String) -> Unit)? = null,
     val onSelectFileSuggestion: ((String) -> Unit)? = null,
     val onOpenPromptSnippets: (() -> Unit)? = null,
+    val onEditQueuedMessage: ((Int) -> Unit)? = null,
+    val onSendQueuedNow: ((Int) -> Unit)? = null,
+    val onRemoveQueuedMessage: ((Int) -> Unit)? = null,
 )
 
 @Composable
@@ -289,7 +293,14 @@ fun ChatComposer(
 
     val hasDraft = text.isNotBlank() || attachments.isNotEmpty()
     val canSendNow = canSend && hasDraft
-    val isExpanded = isInputFocused || hasDraft || isListening || sending || showShortcuts || (showQuickTermBar && canQuickTerm)
+    val isExpanded =
+        isInputFocused ||
+            hasDraft ||
+            isListening ||
+            sending ||
+            showShortcuts ||
+            state.queuedMessages.isNotEmpty() ||
+            (showQuickTermBar && canQuickTerm)
     val surfaces = MaterialTheme.colorScheme.rpSurfaces
     val monoFont = LocalRpMonoFontFamily.current
     val smoothVoiceAmplitude by animateFloatAsState(
@@ -333,6 +344,80 @@ fun ChatComposer(
             Modifier.padding(horizontal = 8.dp, vertical = if (isExpanded) 8.dp else 5.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            if (state.queuedMessages.isNotEmpty()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text =
+                            if (state.queuedMessages.size == 1) {
+                                "En cola · toca para editar"
+                            } else {
+                                "${state.queuedMessages.size} en cola · toca para editar"
+                            },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    state.queuedMessages.forEachIndexed { idx, queuedText ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = surfaces.insetBlock,
+                            border = BorderStroke(1.dp, surfaces.hairline),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clickable(enabled = actions.onEditQueuedMessage != null) {
+                                            actions.onEditQueuedMessage?.invoke(idx)
+                                        }.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = queuedText.replace('\n', ' '),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (actions.onSendQueuedNow != null) {
+                                    Surface(
+                                        shape = RpShapes.pill,
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                                        modifier =
+                                            Modifier.clickable {
+                                                actions.onSendQueuedNow.invoke(idx)
+                                            },
+                                    ) {
+                                        Text(
+                                            text = "Enviar ahora",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        )
+                                    }
+                                }
+                                if (actions.onRemoveQueuedMessage != null) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Quitar de la cola",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier =
+                                            Modifier
+                                                .size(16.dp)
+                                                .clickable { actions.onRemoveQueuedMessage.invoke(idx) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if (state.fileSuggestions.isNotEmpty() && actions.onSelectFileSuggestion != null) {
                 val fileSuggestionsScroll = rememberScrollState()
                 Row(

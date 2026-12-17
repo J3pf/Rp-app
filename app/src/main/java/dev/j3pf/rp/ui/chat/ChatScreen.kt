@@ -144,6 +144,10 @@ fun ChatContent(
     onOpenPrompt: ((String) -> Unit)? = null,
     onMultitaskGroupingChange: (String) -> Unit = {},
     onUpdatePromptSnippets: ((List<String>) -> Unit)? = null,
+    onEditQueuedMessage: ((Int, String, (String) -> Unit) -> Unit)? = null,
+    onSendQueuedNow: ((Int) -> Unit)? = null,
+    onRemoveQueuedMessage: ((Int) -> Unit)? = null,
+    onFlushQueued: (() -> Unit)? = null,
     showBackButton: Boolean = true,
     busyPromptId: String? = null,
     listState: androidx.compose.foundation.lazy.LazyListState =
@@ -562,6 +566,12 @@ fun ChatContent(
                     onDismissShortcuts = { showQuickShortcuts = false },
                     onToggleShortcuts = { showQuickShortcuts = !showQuickShortcuts },
                     onOpenPromptSnippets = if (onUpdatePromptSnippets != null) ({ showPromptSnippets = true }) else null,
+                    onEditQueuedMessage =
+                        onEditQueuedMessage?.let { edit ->
+                            { idx -> edit(idx, text, onText) }
+                        },
+                    onSendQueuedNow = onSendQueuedNow,
+                    onRemoveQueuedMessage = onRemoveQueuedMessage,
                     onSendTerminalCommand = onSendTerminalCommand,
                     voiceInputHost = voiceInputHost,
                     isVoiceInputAvailable = isVoiceInputAvailable,
@@ -651,6 +661,18 @@ fun ChatContent(
             onFontScaleChange = onFileViewerFontScaleChange,
             onDismiss = { showFileBrowser = false },
         )
+    }
+
+    LaunchedEffect(ui.agent?.status, ui.agent?.online, ui.queuedMessages.size, ui.sending) {
+        if (
+            ui.queuedMessages.isNotEmpty() &&
+            !ui.sending &&
+            ui.agent?.online == true &&
+            ui.agent.status != "working" &&
+            ui.agent.status != "compacting"
+        ) {
+            onFlushQueued?.invoke()
+        }
     }
 
     val activeFileLink = openedFileLink
@@ -1074,6 +1096,10 @@ fun ChatScreen(
         onOpenPrompt = onOpenPrompt,
         onMultitaskGroupingChange = vm::setMultitaskGrouping,
         onUpdatePromptSnippets = vm::setPromptSnippets,
+        onEditQueuedMessage = vm::editQueuedMessage,
+        onSendQueuedNow = vm::sendQueuedNow,
+        onRemoveQueuedMessage = vm::removeQueuedMessage,
+        onFlushQueued = vm::flushNextQueuedIfIdle,
         showBackButton = showBackButton,
         busyPromptId = busyPrompt,
         snackbarHostState = snackbar,
@@ -1235,6 +1261,9 @@ internal fun Composer(
     onDismissShortcuts: () -> Unit = {},
     onToggleShortcuts: (() -> Unit)? = null,
     onOpenPromptSnippets: (() -> Unit)? = null,
+    onEditQueuedMessage: ((Int) -> Unit)? = null,
+    onSendQueuedNow: ((Int) -> Unit)? = null,
+    onRemoveQueuedMessage: ((Int) -> Unit)? = null,
     onSendTerminalCommand: ((String) -> Unit)? = null,
     voiceInputHost: VoiceInputHost? = null,
     isVoiceInputAvailable: Boolean = false,
@@ -1404,6 +1433,7 @@ internal fun Composer(
                 voiceInputDescription = stringResource(R.string.action_voice_input),
                 showShortcuts = showShortcuts,
                 fileSuggestions = fileSuggestions,
+                queuedMessages = ui.queuedMessages,
             ),
         actions =
             ChatComposerActions(
@@ -1442,6 +1472,9 @@ internal fun Composer(
                 onOpenPromptSnippets = onOpenPromptSnippets,
                 onSendTerminalCommand = onSendTerminalCommand,
                 onSelectFileSuggestion = onSelectFileSuggestion,
+                onEditQueuedMessage = onEditQueuedMessage,
+                onSendQueuedNow = onSendQueuedNow,
+                onRemoveQueuedMessage = onRemoveQueuedMessage,
             ),
     )
 

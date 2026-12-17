@@ -85,6 +85,7 @@ import dev.j3pf.rp.ui.chat.LiveTerminalSheet
 import dev.j3pf.rp.ui.chat.LocalGentleUiActionHandler
 import dev.j3pf.rp.ui.chat.MemoryBrowserSheet
 import dev.j3pf.rp.ui.chat.MessageList
+import dev.j3pf.rp.ui.chat.MessageQueueHelper
 import dev.j3pf.rp.ui.chat.MultitaskGroupingMode
 import dev.j3pf.rp.ui.chat.MultitaskSwitcherOverlay
 import dev.j3pf.rp.ui.chat.PromptSnippetsSheet
@@ -1311,6 +1312,29 @@ private fun SharedChatScreen(
                     )
                 }
             } else {
+                var queuedMessages by remember(agentId) { mutableStateOf<List<String>>(emptyList()) }
+                LaunchedEffect(agent?.status, agent?.online, queuedMessages.size) {
+                    if (
+                        queuedMessages.isNotEmpty() &&
+                        agent?.online == true &&
+                        agent.status != "working" &&
+                        agent.status != "compacting"
+                    ) {
+                        val (head, rest) = MessageQueueHelper.popAt(queuedMessages, 0)
+                        queuedMessages = rest
+                        if (head != null) {
+                            appController.sendChatMessage(
+                                session = chatSession,
+                                text = head,
+                                choice = choice,
+                                workingDelivery = Delivery.AUTO,
+                                working = false,
+                                agent = agent,
+                                onSent = {},
+                            )
+                        }
+                    }
+                }
                 ChatComposer(
                     state =
                         ChatComposerState(
@@ -1328,6 +1352,7 @@ private fun SharedChatScreen(
                             voiceInputDescription = "Entrada de voz",
                             showShortcuts = showQuickShortcuts,
                             fileSuggestions = fileSuggestions,
+                            queuedMessages = queuedMessages,
                         ),
                     actions =
                         ChatComposerActions(
@@ -1345,18 +1370,24 @@ private fun SharedChatScreen(
                             onSend = {
                                 ttsSpeaker.stop()
                                 val msg = text
-                                appController.sendChatMessage(
-                                    session = chatSession,
-                                    text = msg,
-                                    choice = choice,
-                                    workingDelivery = workingDelivery,
-                                    working = working,
-                                    agent = agent,
-                                    onSent = {
-                                        text = ""
-                                        appController.setDraft(agentId, "")
-                                    },
-                                )
+                                if (MessageQueueHelper.shouldQueueLocally(working, workingDelivery, msg, false)) {
+                                    queuedMessages = MessageQueueHelper.enqueue(queuedMessages, msg)
+                                    text = ""
+                                    appController.setDraft(agentId, "")
+                                } else {
+                                    appController.sendChatMessage(
+                                        session = chatSession,
+                                        text = msg,
+                                        choice = choice,
+                                        workingDelivery = workingDelivery,
+                                        working = working,
+                                        agent = agent,
+                                        onSent = {
+                                            text = ""
+                                            appController.setDraft(agentId, "")
+                                        },
+                                    )
+                                }
                             },
                             onVoiceToggle = {},
                             onVoiceStop = {},
@@ -1370,6 +1401,34 @@ private fun SharedChatScreen(
                                 text = next
                                 appController.setDraft(agentId, next)
                                 fileSuggestions = emptyList()
+                            },
+                            onEditQueuedMessage = { idx ->
+                                val (popped, rest) = MessageQueueHelper.popAt(queuedMessages, idx)
+                                queuedMessages = rest
+                                if (popped != null) {
+                                    val next = MessageQueueHelper.putAheadOfDraft(popped, text)
+                                    text = next
+                                    appController.setDraft(agentId, next)
+                                }
+                            },
+                            onSendQueuedNow = { idx ->
+                                val (popped, rest) = MessageQueueHelper.popAt(queuedMessages, idx)
+                                queuedMessages = rest
+                                if (popped != null) {
+                                    chatSession.abort()
+                                    appController.sendChatMessage(
+                                        session = chatSession,
+                                        text = popped,
+                                        choice = choice,
+                                        workingDelivery = Delivery.AUTO,
+                                        working = false,
+                                        agent = agent,
+                                        onSent = {},
+                                    )
+                                }
+                            },
+                            onRemoveQueuedMessage = { idx ->
+                                queuedMessages = MessageQueueHelper.popAt(queuedMessages, idx).second
                             },
                         ),
                 )

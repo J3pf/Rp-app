@@ -97,6 +97,7 @@ data class ChatUiState(
     val requireUnlockToApprove: Boolean = true,
     val promptSnippets: List<String> = AppSettings.DEFAULT_PROMPT_SNIPPETS,
     val pinnedAgentIds: Set<String> = emptySet(),
+    val queuedMessages: List<String> = emptyList(),
 ) {
     val isAuto get() = agent?.gentleMode == "auto"
     val canSend get() = !sending && attachments.none { it.state != UploadState.DONE && it.state != UploadState.ERROR }
@@ -1036,6 +1037,85 @@ class ChatViewModel
         ) {
             val body = text.trim()
             val s = state.value
+            val workingNow = s.agent?.status == "working"
+            if (
+                MessageQueueHelper.shouldQueueLocally(
+                    working = workingNow,
+                    workingDelivery = extra.value.workingDelivery,
+                    body = body,
+                    hasAttachments = extra.value.attachments.isNotEmpty(),
+                )
+            ) {
+                extra.update { it.copy(queuedMessages = MessageQueueHelper.enqueue(it.queuedMessages, body)) }
+                onSent()
+                return
+            }
+            sendImmediate(text = text, onSent = onSent, onRestoreDraft = onRestoreDraft, forceAutoDelivery = false)
+        }
+
+        fun editQueuedMessage(
+            index: Int,
+            currentDraft: String,
+            onUpdateDraft: (String) -> Unit,
+        ) {
+            var picked: String? = null
+            extra.update { cur ->
+                val (popped, rest) = MessageQueueHelper.popAt(cur.queuedMessages, index)
+                picked = popped
+                cur.copy(queuedMessages = rest)
+            }
+            picked?.let { q ->
+                val next = MessageQueueHelper.putAheadOfDraft(q, currentDraft)
+                setDraft(next)
+                onUpdateDraft(next)
+            }
+        }
+
+        fun removeQueuedMessage(index: Int) {
+            extra.update { cur ->
+                val (_, rest) = MessageQueueHelper.popAt(cur.queuedMessages, index)
+                cur.copy(queuedMessages = rest)
+            }
+        }
+
+        fun sendQueuedNow(index: Int) {
+            var picked: String? = null
+            extra.update { cur ->
+                val (popped, rest) = MessageQueueHelper.popAt(cur.queuedMessages, index)
+                picked = popped
+                cur.copy(queuedMessages = rest)
+            }
+            val text = picked ?: return
+            abort()
+            viewModelScope.launch {
+                kotlinx.coroutines.delay(160)
+                sendImmediate(text = text, onSent = {}, onRestoreDraft = {}, forceAutoDelivery = true)
+            }
+        }
+
+        fun flushNextQueuedIfIdle() {
+            val s = state.value
+            val status = s.agent?.status
+            val busy = status == "working" || status == "compacting"
+            if (busy || s.agent?.online != true || s.sending || s.queuedMessages.isEmpty()) return
+            var head: String? = null
+            extra.update { cur ->
+                val (popped, rest) = MessageQueueHelper.popAt(cur.queuedMessages, 0)
+                head = popped
+                cur.copy(queuedMessages = rest)
+            }
+            val text = head ?: return
+            sendImmediate(text = text, onSent = {}, onRestoreDraft = {}, forceAutoDelivery = true)
+        }
+
+        private fun sendImmediate(
+            text: String,
+            onSent: () -> Unit,
+            onRestoreDraft: (String) -> Unit,
+            forceAutoDelivery: Boolean,
+        ) {
+            val body = text.trim()
+            val s = state.value
             val claimed =
                 synchronized(lifecycleLock) {
                     if (cleared) return
@@ -1078,7 +1158,7 @@ class ChatViewModel
             val choice = claimed.choice
             val workingDelivery = claimed.workingDelivery
 
-            val working = s.agent?.status == "working"
+            val working = !forceAutoDelivery && s.agent?.status == "working"
             val delivery = if (working) workingDelivery else Delivery.AUTO
             val method =
                 when (choice) {
