@@ -228,6 +228,7 @@ data class HostSpawn(
     val herdrTarget: HerdrTarget? = null,
     val initialPrompt: String? = null,
     val sessionId: String? = null,
+    val continueLast: Boolean? = null,
     val worktree: HostWorktreeSpec? = null,
 )
 
@@ -401,6 +402,104 @@ data class HostMemoryResult(
 )
 
 @Serializable
+data class HostGentleSessionsRequest(
+    val machineId: String,
+    val action: String,
+    val sessionId: String? = null,
+    val undoSeconds: Int? = null,
+)
+
+@Serializable
+data class HostGentleSessionItem(
+    val id: String,
+    val title: String = "",
+    val cwd: String? = null,
+    val state: String? = null,
+    val since: Long? = null,
+    val error: String? = null,
+    val hibernated: Boolean = false,
+    val restored: Boolean = false,
+    val sessionFile: String? = null,
+)
+
+@Serializable
+data class HostGentleSessionsResult(
+    val available: Boolean = false,
+    val ok: Boolean = false,
+    val action: String = "list",
+    val sessions: List<HostGentleSessionItem> = emptyList(),
+    val sessionId: String? = null,
+    val error: String? = null,
+)
+
+@Serializable
+data class HostGentleBotsRequest(
+    val machineId: String,
+    val action: String,
+    val botId: String? = null,
+    val name: String? = null,
+    val instructions: String? = null,
+    val cwd: String? = null,
+    val assignmentId: String? = null,
+    val text: String? = null,
+    val workKey: String? = null,
+    val time: String? = null,
+    val days: List<Int>? = null,
+    val enabled: Boolean? = null,
+)
+
+@Serializable
+data class HostGentleBot(
+    val id: String,
+    val name: String = "",
+    val instructions: String = "",
+    val cwd: String = "",
+)
+
+@Serializable
+data class HostGentleBotAssignment(
+    val id: String,
+    val botId: String = "",
+    val text: String = "",
+    val state: String = "queued",
+    val runState: String? = null,
+    val sessionId: String? = null,
+    val sessionAvailable: Boolean = false,
+    val reason: String? = null,
+)
+
+@Serializable
+data class HostGentleBotReply(
+    val id: String = "",
+    val text: String = "",
+    val createdAt: Long? = null,
+)
+
+@Serializable
+data class HostGentleBotDaily(
+    val enabled: Boolean = false,
+    val workKey: String? = null,
+    val text: String? = null,
+    val time: String? = null,
+    val days: List<Int> = emptyList(),
+    val clockTime: String? = null,
+)
+
+@Serializable
+data class HostGentleBotsResult(
+    val available: Boolean = false,
+    val ok: Boolean = false,
+    val action: String = "list",
+    val bots: List<HostGentleBot> = emptyList(),
+    val bot: HostGentleBot? = null,
+    val assignments: List<HostGentleBotAssignment> = emptyList(),
+    val assignment: HostGentleBotAssignment? = null,
+    val replies: List<HostGentleBotReply> = emptyList(),
+    val daily: HostGentleBotDaily? = null,
+    val error: String? = null,
+)
+
+@Serializable
 data class AgentControlRequest(
     val agentId: String,
     val action: String,
@@ -413,6 +512,15 @@ data class AgentControlRequest(
     val confirmation: String? = null,
     val sessionScope: String? = null,
     val sessionId: String? = null,
+    val jobId: String? = null,
+    val rootId: String? = null,
+    val filePath: String? = null,
+    val sinceVersion: Int? = null,
+    val policy: String? = null,
+    val provider: String? = null,
+    val modelId: String? = null,
+    val queueKind: String? = null,
+    val queueIndex: Int? = null,
 )
 
 @Serializable
@@ -519,6 +627,134 @@ data class GentleSessionsState(
 )
 
 @Serializable
+data class GentleJobItem(
+    val id: String,
+    val label: String = "",
+    val status: String = "running",
+    val startedAt: Long? = null,
+    val elapsedMs: Long? = null,
+    val finishedAt: Long? = null,
+    val exitCode: Int? = null,
+)
+
+@Serializable
+data class GentleJobsState(
+    val available: Boolean = false,
+    val running: List<GentleJobItem> = emptyList(),
+    val recent: List<GentleJobItem> = emptyList(),
+)
+
+@Serializable
+data class GentleJobOutput(
+    val id: String,
+    val label: String? = null,
+    val status: String? = null,
+    val output: String = "",
+    val truncated: Boolean = false,
+)
+
+@Serializable
+data class GentleChangeRoot(
+    val id: String,
+    val label: String = "",
+)
+
+@Serializable
+data class GentleChangeFile(
+    val root: String,
+    val path: String,
+    val status: String = "modified",
+    val added: Int? = null,
+    val deleted: Int? = null,
+)
+
+@Serializable
+data class GentleChangesState(
+    val available: Boolean = false,
+    val roots: List<GentleChangeRoot> = emptyList(),
+    val files: List<GentleChangeFile> = emptyList(),
+    val truncated: Boolean = false,
+)
+
+@Serializable
+data class GentleChangeDiff(
+    val root: String,
+    val path: String,
+    val diff: String = "",
+    val truncated: Boolean = false,
+)
+
+@Serializable
+data class GentleSubagentThreadItem(
+    val kind: String = "text",
+    val text: String? = null,
+    val name: String? = null,
+    val args: String? = null,
+    val running: Boolean = false,
+    val isError: Boolean = false,
+    val output: String? = null,
+)
+
+@Serializable
+data class GentleSubagentThread(
+    val id: String,
+    val version: Int = 0,
+    val items: List<GentleSubagentThreadItem> = emptyList(),
+    val dropped: Int? = null,
+    val truncated: Boolean = false,
+)
+
+@Serializable
+data class GentleBackgroundSubagentsState(
+    val available: Boolean = false,
+    val effective: Boolean = false,
+    val source: String? = null,
+    val capability: String? = null,
+    val status: String? = null,
+    val confirmation: String? = null,
+    val message: String? = null,
+)
+
+@Serializable
+data class GentleUpdateStatus(
+    val available: Boolean = false,
+    val current: String? = null,
+    val latest: String? = null,
+    val updateAvailable: Boolean = false,
+    val notes: String? = null,
+)
+
+@Serializable
+data class AgentModelInfo(
+    val provider: String,
+    val id: String,
+    val name: String = "",
+    val reasoning: Boolean = false,
+    val inputCost: Double? = null,
+    val outputCost: Double? = null,
+    val cacheReadCost: Double? = null,
+    val cacheWriteCost: Double? = null,
+    val active: Boolean = false,
+)
+
+@Serializable
+data class AgentModelsState(
+    val available: Boolean = false,
+    val activeProvider: String? = null,
+    val activeModelId: String? = null,
+    val items: List<AgentModelInfo> = emptyList(),
+)
+
+@Serializable
+data class AgentQueueState(
+    val available: Boolean = false,
+    val canEdit: Boolean = false,
+    val steering: List<String> = emptyList(),
+    val followUp: List<String> = emptyList(),
+    val poppedText: String? = null,
+)
+
+@Serializable
 data class AgentControlResult(
     val reqId: String = "",
     val agentId: String? = null,
@@ -531,6 +767,15 @@ data class AgentControlResult(
     val profiles: GentleProfilesState? = null,
     val profileResult: GentleProfileApplyResult? = null,
     val sessions: GentleSessionsState? = null,
+    val jobs: GentleJobsState? = null,
+    val jobOutput: GentleJobOutput? = null,
+    val changes: GentleChangesState? = null,
+    val changeDiff: GentleChangeDiff? = null,
+    val subagentThread: GentleSubagentThread? = null,
+    val backgroundSubagents: GentleBackgroundSubagentsState? = null,
+    val updateStatus: GentleUpdateStatus? = null,
+    val models: AgentModelsState? = null,
+    val queue: AgentQueueState? = null,
     val error: String? = null,
 )
 

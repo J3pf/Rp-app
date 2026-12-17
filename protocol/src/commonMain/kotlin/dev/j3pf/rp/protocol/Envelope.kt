@@ -113,6 +113,8 @@ object MsgType {
     const val HOST_PREVIEW_OPEN = "host.preview.open"
     const val HOST_WORKTREE_REMOVE = "host.worktree.remove"
     const val HOST_MEMORY_QUERY = "host.memory.query"
+    const val HOST_GENTLE_SESSIONS = "host.gentle_sessions"
+    const val HOST_GENTLE_BOTS = "host.gentle_bots"
     const val MESH_SUBSCRIBE = "mesh.subscribe"
     const val MESH_UNSUBSCRIBE = "mesh.unsubscribe"
 
@@ -144,6 +146,8 @@ object MsgType {
     const val HOST_PREVIEW_OPENED = "host.preview.opened"
     const val HOST_WORKTREE_REMOVE_RESULT = "host.worktree.remove.result"
     const val HOST_MEMORY_RESULT = "host.memory.result"
+    const val HOST_GENTLE_SESSIONS_RESULT = "host.gentle_sessions.result"
+    const val HOST_GENTLE_BOTS_RESULT = "host.gentle_bots.result"
     const val AGENT_ARCHIVED_LIST = "agent.archived.list"
     const val AGENT_CLOSED = "agent.closed"
     const val MESH_SNAPSHOT = "mesh.snapshot"
