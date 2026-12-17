@@ -245,8 +245,10 @@ class GentleUiParserTest {
                     """.trimIndent(),
                 ),
             )
-        val dSpec = assertIs<GentleUiSpec.Outline>(diagram?.spec)
-        assertEquals(2, dSpec.sections.size)
+        val dSpec = assertIs<GentleUiSpec.Diagram>(diagram?.spec)
+        assertEquals("LR", dSpec.direction)
+        assertEquals(1, dSpec.nodes.size)
+        assertEquals(1, dSpec.edges.size)
 
         val closed =
             parseGentleUiSurface(
@@ -379,5 +381,154 @@ class GentleUiParserTest {
                 epoch = "e1",
             )
         assertEquals("Release steps", hydrated.tools["tc-snap"]?.gentleUi?.title)
+    }
+
+    @Test
+    fun toolExecutionUpdateExtractsBlockingWaitTrueGentleUiSurface() {
+        val detailsJson =
+            """
+            {
+              "id": "rev-wait",
+              "version": 1,
+              "kind": "review",
+              "title": "Review auth changes",
+              "spec": {
+                "summary": "Check auth hunk",
+                "files": [
+                  {
+                    "path": "src/auth.ts",
+                    "hunks": [
+                      { "id": "h1", "header": "login()", "lines": ["-old()", "+new()"] }
+                    ]
+                  }
+                ]
+              }
+            }
+            """.trimIndent()
+        var state = ChatState()
+        state =
+            ChatReducer.reduce(
+                state,
+                AgentEvent(
+                    epoch = "e1",
+                    seq = 1,
+                    e =
+                        obj(
+                            """
+                            {
+                              "type": "tool_execution_update",
+                              "toolCallId": "tc-wait",
+                              "toolName": "gentle_ui",
+                              "partialResult": {
+                                "content": [{ "type": "text", "text": "Waiting for review" }],
+                                "details": $detailsJson
+                              }
+                            }
+                            """.trimIndent(),
+                        ),
+                ),
+                now = 2000L,
+            )
+        val surface = state.tools["tc-wait"]?.gentleUi
+        assertNotNull(surface)
+        assertEquals("rev-wait", surface.id)
+        val spec = assertIs<GentleUiSpec.Review>(surface.spec)
+        assertEquals(1, spec.totalHunks)
+        assertEquals(0, spec.decidedHunks)
+        assertNotNull(surface.rawSpec)
+
+        val cmd = buildReviewDecisionsEvent(surface, spec, mapOf("h1" to "accepted"), mapOf("h1" to "LGTM"))
+        assertTrue(cmd.startsWith("/gentle-ui:event "))
+        val parsed = RpJson.parseToJsonElement(cmd.removePrefix("/gentle-ui:event ")).jsonObject
+        assertEquals("rev-wait", parsed["id"]?.toString()?.trim('"'))
+        assertEquals("1", parsed["version"]?.toString())
+        assertTrue(cmd.contains("\"op\":\"decide\""))
+        assertTrue(cmd.contains("\"decision\":\"accepted\""))
+        assertTrue(cmd.contains("\"comment\":\"LGTM\""))
+    }
+
+    @Test
+    fun buildsStructuredGentleUiEventsForChecklistKanbanAndForm() {
+        val checklist =
+            parseGentleUiSurface(
+                obj(
+                    """
+                    {
+                      "id": "cl-1",
+                      "version": 2,
+                      "kind": "checklist",
+                      "title": "Plan",
+                      "spec": {
+                        "run": true,
+                        "items": [{ "id": "s1", "label": "Step 1", "done": false }]
+                      }
+                    }
+                    """.trimIndent(),
+                ),
+            )!!
+        val clSpec = assertIs<GentleUiSpec.Checklist>(checklist.spec)
+        assertTrue(clSpec.isRunPlan)
+        val toggleCmd = buildChecklistToggleEvent(checklist, clSpec.items, mapOf("s1" to true))
+        assertTrue(toggleCmd.startsWith("/gentle-ui:event "))
+        assertTrue(toggleCmd.contains("\"op\":\"toggle\""))
+        assertTrue(toggleCmd.contains("\"status\":\"done\""))
+        val runCmd = buildChecklistRunEvent(checklist, mode = "next", itemId = "s1")
+        assertTrue(runCmd.contains("\"op\":\"run\""))
+        assertTrue(runCmd.contains("\"mode\":\"next\""))
+
+        val kanban =
+            parseGentleUiSurface(
+                obj(
+                    """
+                    {
+                      "id": "kb-1",
+                      "version": 1,
+                      "kind": "kanban",
+                      "title": "Tasks",
+                      "spec": {
+                        "columns": [
+                          { "id": "todo", "label": "Todo" },
+                          { "id": "doing", "label": "Doing", "starts": true }
+                        ],
+                        "cards": [{ "id": "c1", "title": "Fix bug", "column": "todo" }]
+                      }
+                    }
+                    """.trimIndent(),
+                ),
+            )!!
+        val kbSpec = assertIs<GentleUiSpec.Kanban>(kanban.spec)
+        assertTrue(kbSpec.columns[1].starts)
+        val moveCmd = buildKanbanMoveEvent(kanban, kbSpec, "c1", kbSpec.columns[1])
+        assertTrue(moveCmd.contains("\"op\":\"order\""))
+        assertTrue(moveCmd.contains("\"op\":\"dispatch\""))
+        assertTrue(moveCmd.contains("\"card\":\"c1\""))
+
+        val form =
+            parseGentleUiSurface(
+                obj(
+                    """
+                    {
+                      "id": "fm-1",
+                      "version": 1,
+                      "kind": "form",
+                      "title": "Deploy",
+                      "spec": {
+                        "submitLabel": "Launch",
+                        "fields": [
+                          { "id": "env", "label": "Env", "type": "select", "options": ["staging", "prod"], "default": "staging" },
+                          { "id": "dry", "label": "Dry run", "type": "boolean" }
+                        ]
+                      }
+                    }
+                    """.trimIndent(),
+                ),
+            )!!
+        val fmSpec = assertIs<GentleUiSpec.Form>(form.spec)
+        assertEquals("Launch", fmSpec.submitLabel)
+        assertEquals("staging", fmSpec.fields[0].defaultValue)
+        val formCmd = buildFormSubmitEvent(form, fmSpec.fields, mapOf("env" to "prod", "dry" to "Sí"))
+        assertTrue(formCmd.contains("\"op\":\"submit\""))
+        assertTrue(formCmd.contains("\"submitted\":true"))
+        assertTrue(formCmd.contains("\"dry\":true"))
     }
 }

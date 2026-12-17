@@ -56,6 +56,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
@@ -71,6 +72,13 @@ import dev.j3pf.rp.chat.FormField
 import dev.j3pf.rp.chat.GentleUiSpec
 import dev.j3pf.rp.chat.GentleUiSurface
 import dev.j3pf.rp.chat.ReviewFile
+import dev.j3pf.rp.chat.ReviewHunk
+import dev.j3pf.rp.chat.SequenceParticipant
+import dev.j3pf.rp.chat.buildChecklistRunEvent
+import dev.j3pf.rp.chat.buildChecklistToggleEvent
+import dev.j3pf.rp.chat.buildFormSubmitEvent
+import dev.j3pf.rp.chat.buildKanbanMoveEvent
+import dev.j3pf.rp.chat.buildReviewDecisionsEvent
 import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
 import dev.j3pf.rp.ui.theme.RpSemanticColors
 import dev.j3pf.rp.ui.theme.RpShapes
@@ -158,6 +166,14 @@ private class FormUiState(
     var missingRequired by mutableStateOf(missingRequired)
 }
 
+private class ReviewUiState(
+    val decisions: MutableMap<String, String?>,
+    val comments: MutableMap<String, String>,
+    sent: Boolean = false,
+) {
+    var sent by mutableStateOf(sent)
+}
+
 private val ChartPalette =
     listOf(
         Color(0xFF60A5FA),
@@ -178,7 +194,40 @@ internal fun GentleUiCard(
     var expanded by rememberSaveable(surface.id, surface.version) { mutableStateOf(!surface.closed) }
     var fullscreen by remember { mutableStateOf(false) }
     val checklistState = remember(surface.id, surface.version) { ChecklistUiState(mutableStateMapOf()) }
-    val formState = remember(surface.id, surface.version) { FormUiState(mutableStateMapOf()) }
+    val formState =
+        remember(surface.id, surface.version) {
+            val initialValues = mutableStateMapOf<String, String>()
+            val formSpec = surface.spec as? GentleUiSpec.Form
+            if (formSpec != null) {
+                for (field in formSpec.fields) {
+                    val preset = formSpec.values[field.id] ?: field.defaultValue
+                    if (!preset.isNullOrBlank()) {
+                        initialValues[field.id] =
+                            if (isBooleanFormField(field)) {
+                                if (preset.equals("true", ignoreCase = true) || preset.equals("sí", ignoreCase = true)) "Sí" else "No"
+                            } else {
+                                preset
+                            }
+                    }
+                }
+            }
+            FormUiState(initialValues, submitted = formSpec?.submitted == true)
+        }
+    val reviewState =
+        remember(surface.id, surface.version) {
+            val initialDecisions = mutableStateMapOf<String, String?>()
+            val initialComments = mutableStateMapOf<String, String>()
+            val revSpec = surface.spec as? GentleUiSpec.Review
+            if (revSpec != null) {
+                for (file in revSpec.files) {
+                    for (hunk in file.hunks) {
+                        hunk.decision?.let { initialDecisions[hunk.id] = it }
+                        hunk.note?.takeIf { it.isNotBlank() }?.let { initialComments[hunk.id] = it }
+                    }
+                }
+            }
+            ReviewUiState(initialDecisions, initialComments)
+        }
 
     val surfaces = MaterialTheme.colorScheme.rpSurfaces
     val monoFont = LocalRpMonoFontFamily.current
@@ -219,6 +268,7 @@ internal fun GentleUiCard(
                         compact = true,
                         checklistState = checklistState,
                         formState = formState,
+                        reviewState = reviewState,
                         onOpenFullscreen = { fullscreen = true },
                         onSendAction = if (surface.closed) null else onSendAction,
                     )
@@ -278,6 +328,7 @@ internal fun GentleUiCard(
                             compact = false,
                             checklistState = checklistState,
                             formState = formState,
+                            reviewState = reviewState,
                             onOpenFullscreen = {},
                             onSendAction = if (surface.closed) null else onSendAction,
                         )
@@ -408,9 +459,22 @@ internal fun gentleUiSubtitle(surface: GentleUiSurface): String? =
                 spec.unit?.takeIf { it.isNotBlank() }?.let { append(" ($it)") }
             }
         is GentleUiSpec.Kanban -> "${spec.cards.size} tarjetas · ${spec.columns.size} columnas"
-        is GentleUiSpec.Review -> "${spec.files.size} archivos · +${spec.addedLines} -${spec.deletedLines}"
+        is GentleUiSpec.Review ->
+            buildString {
+                append("${spec.files.size} archivos · +${spec.addedLines} -${spec.deletedLines}")
+                if (spec.totalHunks > 0 && spec.decidedHunks > 0) {
+                    append(" · ${spec.decidedHunks}/${spec.totalHunks} decididos")
+                }
+            }
         is GentleUiSpec.Timeline -> "${spec.tasks.size} tareas"
         is GentleUiSpec.Form -> "${spec.fields.size} campos"
+        is GentleUiSpec.Diagram -> "${spec.direction} · ${spec.nodes.size} nodos · ${spec.edges.size} conexiones"
+        is GentleUiSpec.Sequence -> "${spec.participants.size} actores · ${spec.messages.size} mensajes"
+        is GentleUiSpec.Erd -> "${spec.tables.size} tablas"
+        is GentleUiSpec.StateMachine ->
+            spec.current?.let { "Actual: $it · ${spec.states.size} estados" }
+                ?: "${spec.states.size} estados · ${spec.transitions.size} transiciones"
+        is GentleUiSpec.Html -> "Vista HTML (~${((spec.html.length + 512) / 1024).coerceAtLeast(1)} KB)"
         is GentleUiSpec.Outline -> spec.summary ?: "${spec.sections.size} secciones"
         is GentleUiSpec.Generic -> spec.summary
     }
@@ -421,13 +485,14 @@ private fun GentleUiBody(
     compact: Boolean,
     checklistState: ChecklistUiState,
     formState: FormUiState,
+    reviewState: ReviewUiState,
     onOpenFullscreen: () -> Unit,
     onSendAction: ((String) -> Unit)? = null,
 ) {
     when (val spec = surface.spec) {
         is GentleUiSpec.Checklist ->
             ChecklistBody(
-                title = surface.title,
+                surface = surface,
                 spec = spec,
                 state = checklistState,
                 compact = compact,
@@ -436,16 +501,35 @@ private fun GentleUiBody(
             )
         is GentleUiSpec.Table -> TableBody(spec, compact, onOpenFullscreen)
         is GentleUiSpec.Chart -> ChartBody(spec, compact)
-        is GentleUiSpec.Kanban -> KanbanBody(spec, compact)
-        is GentleUiSpec.Review -> ReviewBody(spec, compact, onOpenFullscreen)
+        is GentleUiSpec.Kanban ->
+            KanbanBody(
+                surface = surface,
+                spec = spec,
+                compact = compact,
+                onSendAction = onSendAction,
+            )
+        is GentleUiSpec.Review ->
+            ReviewBody(
+                surface = surface,
+                spec = spec,
+                state = reviewState,
+                compact = compact,
+                onOpenFullscreen = onOpenFullscreen,
+                onSendAction = onSendAction,
+            )
         is GentleUiSpec.Timeline -> TimelineBody(spec, compact)
         is GentleUiSpec.Form ->
             FormBody(
-                title = surface.title,
+                surface = surface,
                 spec = spec,
                 state = formState,
                 onSendAction = onSendAction,
             )
+        is GentleUiSpec.Diagram -> DiagramBody(spec, compact)
+        is GentleUiSpec.Sequence -> SequenceBody(spec, compact)
+        is GentleUiSpec.Erd -> ErdBody(spec, compact)
+        is GentleUiSpec.StateMachine -> StateMachineBody(spec, compact)
+        is GentleUiSpec.Html -> SandboxedHtmlPreview(html = spec.html, css = spec.css, compact = compact)
         is GentleUiSpec.Outline -> OutlineBody(spec, compact)
         is GentleUiSpec.Generic ->
             Text(
@@ -456,9 +540,10 @@ private fun GentleUiBody(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ChecklistBody(
-    title: String,
+    surface: GentleUiSurface,
     spec: GentleUiSpec.Checklist,
     state: ChecklistUiState,
     compact: Boolean,
@@ -517,21 +602,46 @@ private fun ChecklistBody(
                 modifier = Modifier.clickable(onClick = onOpenFullscreen),
             )
         }
-        if (onSendAction != null && overrides.isNotEmpty()) {
-            Row(
+        if (onSendAction != null && (overrides.isNotEmpty() || spec.isRunPlan)) {
+            FlowRow(
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                OutlinedButton(
-                    onClick = {
-                        onSendAction(formatChecklistReply(title, spec.items, overrides))
-                        state.sent = true
-                    },
-                    shape = RpShapes.pill,
-                    border = BorderStroke(1.dp, surfaces.hairline),
-                ) {
-                    Text(if (state.sent) "Estado enviado ✓" else "Enviar estado al chat")
+                if (spec.isRunPlan) {
+                    val nextPending = spec.items.firstOrNull { (overrides[it.id] ?: (it.status == "done")).not() }
+                    OutlinedButton(
+                        onClick = { onSendAction(buildChecklistRunEvent(surface, mode = "next", itemId = nextPending?.id)) },
+                        shape = RpShapes.pill,
+                        border = BorderStroke(1.dp, surfaces.hairline),
+                    ) {
+                        Text("Siguiente")
+                    }
+                    Button(
+                        onClick = { onSendAction(buildChecklistRunEvent(surface, mode = "all", itemId = nextPending?.id)) },
+                        shape = RpShapes.pill,
+                    ) {
+                        Text("Ejecutar plan")
+                    }
+                    OutlinedButton(
+                        onClick = { onSendAction(buildChecklistRunEvent(surface, mode = "stop")) },
+                        shape = RpShapes.pill,
+                        border = BorderStroke(1.dp, semantic.danger.copy(alpha = 0.55f)),
+                    ) {
+                        Text("Detener", color = semantic.danger)
+                    }
+                }
+                if (overrides.isNotEmpty()) {
+                    OutlinedButton(
+                        onClick = {
+                            onSendAction(buildChecklistToggleEvent(surface, spec.items, overrides))
+                            state.sent = true
+                        },
+                        shape = RpShapes.pill,
+                        border = BorderStroke(1.dp, surfaces.hairline),
+                    ) {
+                        Text(if (state.sent) "Cambios enviados ✓" else "Aplicar cambios")
+                    }
                 }
             }
         }
@@ -958,12 +1068,15 @@ internal fun formatChartNumber(v: Double): String {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun KanbanBody(
+    surface: GentleUiSurface,
     spec: GentleUiSpec.Kanban,
     compact: Boolean,
+    onSendAction: ((String) -> Unit)?,
 ) {
     val surfaces = MaterialTheme.colorScheme.rpSurfaces
     val semantic = MaterialTheme.colorScheme.rpSemantic
     val monoFont = LocalRpMonoFontFamily.current
+    var expandedCardId by remember(surface.id, surface.version) { mutableStateOf<String?>(null) }
     Row(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -974,7 +1087,7 @@ private fun KanbanBody(
             Surface(
                 shape = RpShapes.small,
                 color = surfaces.idleCard,
-                border = BorderStroke(1.dp, surfaces.hairline),
+                border = BorderStroke(1.dp, if (col.starts) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f) else surfaces.hairline),
                 modifier = Modifier.width(196.dp),
             ) {
                 Column(
@@ -987,7 +1100,7 @@ private fun KanbanBody(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = col.label,
+                            text = if (col.starts) "⚡ ${col.label}" else col.label,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -1008,11 +1121,24 @@ private fun KanbanBody(
                         )
                     }
                     for (card in visibleCards) {
+                        val canMove = onSendAction != null && spec.columns.size > 1
+                        val showMoves = canMove && expandedCardId == card.id
                         Surface(
                             shape = RpShapes.extraSmall,
                             color = surfaces.activeCard,
                             border = BorderStroke(1.dp, surfaces.hairline),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .then(
+                                        if (canMove) {
+                                            Modifier.clickable {
+                                                expandedCardId = if (expandedCardId == card.id) null else card.id
+                                            }
+                                        } else {
+                                            Modifier
+                                        },
+                                    ),
                         ) {
                             Column(
                                 modifier = Modifier.padding(8.dp),
@@ -1055,6 +1181,33 @@ private fun KanbanBody(
                                         }
                                     }
                                 }
+                                if (showMoves) {
+                                    HorizontalDivider(color = surfaces.hairline, modifier = Modifier.padding(vertical = 2.dp))
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        for (target in spec.columns) {
+                                            if (target.id == col.id) continue
+                                            Surface(
+                                                shape = RpShapes.pill,
+                                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+                                                modifier =
+                                                    Modifier.clickable {
+                                                        onSendAction(buildKanbanMoveEvent(surface, spec, card.id, target))
+                                                        expandedCardId = null
+                                                    },
+                                            ) {
+                                                Text(
+                                                    text = if (target.starts) "⚡ ${target.label}" else "→ ${target.label}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1071,12 +1224,18 @@ private fun KanbanBody(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ReviewBody(
+    surface: GentleUiSurface,
     spec: GentleUiSpec.Review,
+    state: ReviewUiState,
     compact: Boolean,
     onOpenFullscreen: () -> Unit,
+    onSendAction: ((String) -> Unit)?,
 ) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val allHunks = remember(spec) { spec.files.flatMap { it.hunks } }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         spec.summary?.takeIf { it.isNotBlank() }?.let { summary ->
             Text(
@@ -1087,7 +1246,25 @@ private fun ReviewBody(
         }
         val visibleFiles = if (compact) spec.files.take(3) else spec.files
         for (file in visibleFiles) {
-            ReviewFileBlock(file = file, compact = compact)
+            ReviewFileBlock(
+                file = file,
+                compact = compact,
+                interactive = onSendAction != null,
+                decisions = state.decisions,
+                comments = state.comments,
+                onDecide = { hunkId, decision ->
+                    if (state.decisions[hunkId] == decision) {
+                        state.decisions[hunkId] = null
+                    } else {
+                        state.decisions[hunkId] = decision
+                    }
+                    state.sent = false
+                },
+                onCommentChange = { hunkId, comment ->
+                    state.comments[hunkId] = comment
+                    state.sent = false
+                },
+            )
         }
         if (compact && spec.files.size > visibleFiles.size) {
             Text(
@@ -1097,6 +1274,53 @@ private fun ReviewBody(
                 modifier = Modifier.clickable(onClick = onOpenFullscreen),
             )
         }
+        if (onSendAction != null && allHunks.isNotEmpty()) {
+            val decidedCount = allHunks.count { !state.decisions[it.id].isNullOrBlank() || it.applied }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        for (h in allHunks) {
+                            if (!h.applied) state.decisions[h.id] = "accepted"
+                        }
+                        state.sent = false
+                    },
+                    shape = RpShapes.pill,
+                    border = BorderStroke(1.dp, surfaces.hairline),
+                ) {
+                    Text("Aceptar todo")
+                }
+                Button(
+                    enabled = state.decisions.isNotEmpty() || decidedCount > 0,
+                    onClick = {
+                        val payloadDecisions =
+                            buildMap {
+                                for (h in allHunks) {
+                                    if (state.decisions.containsKey(h.id)) {
+                                        put(h.id, state.decisions[h.id])
+                                    }
+                                }
+                            }
+                        if (payloadDecisions.isNotEmpty()) {
+                            onSendAction(buildReviewDecisionsEvent(surface, spec, payloadDecisions, state.comments))
+                            state.sent = true
+                        }
+                    },
+                    shape = RpShapes.pill,
+                ) {
+                    Text(
+                        if (state.sent) {
+                            "Decisiones enviadas ✓"
+                        } else {
+                            "Enviar decisiones ($decidedCount/${allHunks.size})"
+                        },
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -1104,6 +1328,11 @@ private fun ReviewBody(
 private fun ReviewFileBlock(
     file: ReviewFile,
     compact: Boolean,
+    interactive: Boolean,
+    decisions: Map<String, String?>,
+    comments: Map<String, String>,
+    onDecide: (String, String) -> Unit,
+    onCommentChange: (String, String) -> Unit,
 ) {
     val surfaces = MaterialTheme.colorScheme.rpSurfaces
     val semantic = MaterialTheme.colorScheme.rpSemantic
@@ -1118,7 +1347,7 @@ private fun ReviewFileBlock(
         border = BorderStroke(1.dp, surfaces.hairline),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1153,37 +1382,156 @@ private fun ReviewFileBlock(
             }
             val visibleHunks = if (compact) file.hunks.take(2) else file.hunks
             for (hunk in visibleHunks) {
-                hunk.header?.takeIf { it.isNotBlank() }?.let { header ->
+                ReviewHunkBlock(
+                    hunk = hunk,
+                    compact = compact,
+                    interactive = interactive && !hunk.applied,
+                    decision = if (decisions.containsKey(hunk.id)) decisions[hunk.id] else hunk.decision,
+                    comment = comments[hunk.id].orEmpty(),
+                    addBg = addBg,
+                    delBg = delBg,
+                    onDecide = { dec -> onDecide(hunk.id, dec) },
+                    onCommentChange = { text -> onCommentChange(hunk.id, text) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReviewHunkBlock(
+    hunk: ReviewHunk,
+    compact: Boolean,
+    interactive: Boolean,
+    decision: String?,
+    comment: String,
+    addBg: Color,
+    delBg: Color,
+    onDecide: (String) -> Unit,
+    onCommentChange: (String) -> Unit,
+) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val semantic = MaterialTheme.colorScheme.rpSemantic
+    val monoFont = LocalRpMonoFontFamily.current
+    var showCommentField by remember(hunk.id) { mutableStateOf(comment.isNotBlank()) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = hunk.header?.takeIf { it.isNotBlank() }?.let { "@@ $it" } ?: hunk.id,
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = monoFont,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            val statusBadge: Pair<String, Color>? =
+                when {
+                    hunk.applied -> "Aplicado" to semantic.success
+                    decision == "accepted" -> "Aceptado" to semantic.success
+                    decision == "rejected" -> "Rechazado" to semantic.danger
+                    else -> null
+                }
+            if (statusBadge != null) {
+                Surface(
+                    shape = RpShapes.extraSmall,
+                    color = statusBadge.second.copy(alpha = 0.16f),
+                ) {
                     Text(
-                        text = "@@ $header",
+                        text = statusBadge.first,
                         style = MaterialTheme.typography.labelSmall,
-                        fontFamily = monoFont,
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        color = statusBadge.second,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                     )
                 }
-                val visibleLines = if (compact) hunk.lines.take(12) else hunk.lines
-                Box(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                    Column {
-                        for (line in visibleLines) {
-                            val (prefix, bg, fg) =
-                                when (line.kind) {
-                                    "add" -> Triple("+", addBg, semantic.success)
-                                    "del" -> Triple("-", delBg, semantic.danger)
-                                    else -> Triple(" ", Color.Transparent, MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            Text(
-                                text = "$prefix${line.text}",
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 15.sp),
-                                fontFamily = monoFont,
-                                color = fg,
-                                modifier = Modifier.background(bg).padding(horizontal = 4.dp, vertical = 1.dp),
-                                softWrap = false,
-                            )
+            }
+        }
+        val visibleLines = if (compact) hunk.lines.take(12) else hunk.lines
+        Box(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+            Column {
+                for (line in visibleLines) {
+                    val (prefix, bg, fg) =
+                        when (line.kind) {
+                            "add" -> Triple("+", addBg, semantic.success)
+                            "del" -> Triple("-", delBg, semantic.danger)
+                            else -> Triple(" ", Color.Transparent, MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                    }
+                    Text(
+                        text = "$prefix${line.text}",
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 15.sp),
+                        fontFamily = monoFont,
+                        color = fg,
+                        modifier = Modifier.background(bg).padding(horizontal = 4.dp, vertical = 1.dp),
+                        softWrap = false,
+                    )
                 }
+            }
+        }
+        if (interactive) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val accepted = decision == "accepted"
+                val rejected = decision == "rejected"
+                Surface(
+                    shape = RpShapes.pill,
+                    color = if (accepted) semantic.success.copy(alpha = 0.22f) else surfaces.activeCard,
+                    border = BorderStroke(1.dp, if (accepted) semantic.success else surfaces.hairline),
+                    modifier = Modifier.clickable { onDecide("accepted") },
+                ) {
+                    Text(
+                        text = "✓ Aceptar",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (accepted) semantic.success else MaterialTheme.colorScheme.onSurface,
+                        fontWeight = if (accepted) FontWeight.SemiBold else FontWeight.Normal,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
+                Surface(
+                    shape = RpShapes.pill,
+                    color = if (rejected) semantic.danger.copy(alpha = 0.22f) else surfaces.activeCard,
+                    border = BorderStroke(1.dp, if (rejected) semantic.danger else surfaces.hairline),
+                    modifier = Modifier.clickable { onDecide("rejected") },
+                ) {
+                    Text(
+                        text = "✕ Rechazar",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (rejected) semantic.danger else MaterialTheme.colorScheme.onSurface,
+                        fontWeight = if (rejected) FontWeight.SemiBold else FontWeight.Normal,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
+                Surface(
+                    shape = RpShapes.pill,
+                    color = if (showCommentField) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f) else surfaces.activeCard,
+                    border = BorderStroke(1.dp, surfaces.hairline),
+                    modifier = Modifier.clickable { showCommentField = !showCommentField },
+                ) {
+                    Text(
+                        text = if (comment.isNotBlank()) "Nota ✓" else "Nota",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
+            }
+            if (showCommentField) {
+                OutlinedTextField(
+                    value = comment,
+                    onValueChange = onCommentChange,
+                    placeholder = { Text("Comentario para este hunk…", style = MaterialTheme.typography.labelSmall) },
+                    shape = RpShapes.small,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }
@@ -1240,7 +1588,7 @@ private fun TimelineBody(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FormBody(
-    title: String,
+    surface: GentleUiSurface,
     spec: GentleUiSpec.Form,
     state: FormUiState,
     onSendAction: ((String) -> Unit)?,
@@ -1365,12 +1713,24 @@ private fun FormBody(
                                 state.submitted = false
                                 state.missingRequired = null
                             },
-                            placeholder = { Text(field.label, style = MaterialTheme.typography.bodySmall) },
+                            placeholder = {
+                                Text(
+                                    field.placeholder?.takeIf { it.isNotBlank() } ?: field.label,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            },
                             shape = RpShapes.small,
                             singleLine = lowerType != "textarea",
                             maxLines = if (lowerType == "textarea") 4 else 1,
                             modifier = Modifier.fillMaxWidth(),
                             textStyle = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    field.help?.takeIf { it.isNotBlank() }?.let { helpText ->
+                        Text(
+                            text = helpText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
@@ -1399,17 +1759,26 @@ private fun FormBody(
                             state.missingRequired = "Completa el campo obligatorio: ${missing.label}"
                             return@Button
                         }
-                        val formatted = formatFormReply(title, spec.fields, values)
-                        if (formatted.lines().size <= 1) {
+                        val hasAnyValue =
+                            spec.fields.any { f ->
+                                isBooleanFormField(f) || values[f.id]?.trim().orEmpty().isNotEmpty()
+                            }
+                        if (!hasAnyValue) {
                             state.missingRequired = "Completa al menos un campo antes de enviar"
                             return@Button
                         }
                         state.missingRequired = null
-                        onSendAction(formatted)
+                        onSendAction(buildFormSubmitEvent(surface, spec.fields, values))
                         state.submitted = true
                     },
                 ) {
-                    Text(if (state.submitted) "Enviado ✓" else "Enviar formulario")
+                    Text(
+                        if (state.submitted) {
+                            "Enviado ✓"
+                        } else {
+                            spec.submitLabel?.takeIf { it.isNotBlank() } ?: "Enviar formulario"
+                        },
+                    )
                 }
             }
         }
@@ -1454,6 +1823,375 @@ private fun OutlineBody(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DiagramBody(
+    spec: GentleUiSpec.Diagram,
+    compact: Boolean,
+) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val monoFont = LocalRpMonoFontFamily.current
+    val primary = MaterialTheme.colorScheme.primary
+    val visibleNodes = if (compact) spec.nodes.take(10) else spec.nodes
+    val visibleEdges = if (compact) spec.edges.take(10) else spec.edges
+    val labelById = remember(spec.nodes) { spec.nodes.associate { it.id to it.label } }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (visibleNodes.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                visibleNodes.forEachIndexed { idx, node ->
+                    val accent = ChartPalette[idx % ChartPalette.size]
+                    Surface(
+                        shape = RpShapes.small,
+                        color = surfaces.insetBlock,
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(accent))
+                                Text(
+                                    text = node.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                            val meta = listOfNotNull(node.kind, node.tech, node.status).joinToString(" · ")
+                            if (meta.isNotEmpty()) {
+                                Text(
+                                    text = meta,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (visibleEdges.isNotEmpty()) {
+            Surface(
+                shape = RpShapes.small,
+                color = surfaces.idleCard,
+                border = BorderStroke(1.dp, surfaces.hairline),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    for (edge in visibleEdges) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = labelById[edge.from] ?: edge.from,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Canvas(modifier = Modifier.width(24.dp).height(10.dp)) {
+                                val y = size.height / 2f
+                                drawLine(primary, Offset(0f, y), Offset(size.width - 4f, y), strokeWidth = 2f)
+                                drawLine(primary, Offset(size.width - 6f, y - 3.5f), Offset(size.width, y), strokeWidth = 2f)
+                                drawLine(primary, Offset(size.width - 6f, y + 3.5f), Offset(size.width, y), strokeWidth = 2f)
+                            }
+                            Text(
+                                text = labelById[edge.to] ?: edge.to,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            edge.label?.takeIf { it.isNotBlank() }?.let { lbl ->
+                                Text(
+                                    text = lbl,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SequenceBody(
+    spec: GentleUiSpec.Sequence,
+    compact: Boolean,
+) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val monoFont = LocalRpMonoFontFamily.current
+    val primary = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.onSurfaceVariant
+    val participants =
+        remember(spec) {
+            if (spec.participants.isNotEmpty()) {
+                spec.participants
+            } else {
+                spec.messages
+                    .flatMap { listOf(it.from, it.to) }
+                    .distinct()
+                    .map { SequenceParticipant(it, it) }
+            }
+        }
+    val colIdxById = remember(participants) { participants.mapIndexed { idx, p -> p.id to idx }.toMap() }
+    val visibleMessages = if (compact) spec.messages.take(8) else spec.messages
+    val colWidth = 104.dp
+    val totalWidth = colWidth * participants.size.coerceAtLeast(1)
+
+    Box(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+        Column(modifier = Modifier.width(totalWidth)) {
+            Row(modifier = Modifier.fillMaxWidth()) {
+                participants.forEachIndexed { idx, actor ->
+                    val accent = ChartPalette[idx % ChartPalette.size]
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.width(colWidth).padding(horizontal = 4.dp),
+                    ) {
+                        Surface(
+                            shape = RpShapes.extraSmall,
+                            color = surfaces.insetBlock,
+                            border = BorderStroke(1.dp, accent.copy(alpha = 0.6f)),
+                        ) {
+                            Text(
+                                text = actor.label,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            val rowHeight = 36.dp
+            val canvasHeight = rowHeight * visibleMessages.size.coerceAtLeast(1) + 12.dp
+            Box(modifier = Modifier.width(totalWidth).height(canvasHeight)) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val colW = size.width / participants.size.coerceAtLeast(1).toFloat()
+                    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                    for (i in participants.indices) {
+                        val x = colW * i + colW / 2f
+                        drawLine(
+                            color = secondary.copy(alpha = 0.35f),
+                            start = Offset(x, 0f),
+                            end = Offset(x, size.height),
+                            strokeWidth = 1.5f,
+                            pathEffect = dashEffect,
+                        )
+                    }
+                    val stepY = rowHeight.toPx()
+                    visibleMessages.forEachIndexed { idx, msg ->
+                        val fromCol = colIdxById[msg.from] ?: 0
+                        val toCol = colIdxById[msg.to] ?: fromCol
+                        val y = stepY * idx + stepY * 0.65f
+                        val x1 = colW * fromCol + colW / 2f
+                        val x2 = colW * toCol + colW / 2f
+                        val lineColor = if (msg.isReturn) secondary else primary
+                        val arrowEffect = if (msg.isReturn) dashEffect else null
+                        if (fromCol == toCol) {
+                            val loopW = 24f
+                            drawLine(lineColor, Offset(x1, y - 6f), Offset(x1 + loopW, y - 6f), 2f, pathEffect = arrowEffect)
+                            drawLine(lineColor, Offset(x1 + loopW, y - 6f), Offset(x1 + loopW, y + 6f), 2f, pathEffect = arrowEffect)
+                            drawLine(lineColor, Offset(x1 + loopW, y + 6f), Offset(x1, y + 6f), 2f, pathEffect = arrowEffect)
+                        } else {
+                            drawLine(lineColor, Offset(x1, y), Offset(x2, y), 2f, pathEffect = arrowEffect)
+                            val dir = if (x2 > x1) -1f else 1f
+                            drawLine(lineColor, Offset(x2 + dir * 7f, y - 4f), Offset(x2, y), 2f)
+                            drawLine(lineColor, Offset(x2 + dir * 7f, y + 4f), Offset(x2, y), 2f)
+                        }
+                    }
+                }
+                Column(modifier = Modifier.fillMaxSize()) {
+                    for (msg in visibleMessages) {
+                        Box(
+                            contentAlignment = Alignment.TopCenter,
+                            modifier = Modifier.fillMaxWidth().height(rowHeight).padding(horizontal = 6.dp),
+                        ) {
+                            if (msg.label.isNotBlank()) {
+                                Surface(
+                                    shape = RpShapes.extraSmall,
+                                    color = surfaces.activeCard.copy(alpha = 0.92f),
+                                ) {
+                                    Text(
+                                        text = "${msg.from} ${if (msg.isReturn) "⇢" else "→"} ${msg.to}: ${msg.label}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ErdBody(
+    spec: GentleUiSpec.Erd,
+    compact: Boolean,
+) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val semantic = MaterialTheme.colorScheme.rpSemantic
+    val monoFont = LocalRpMonoFontFamily.current
+    val visibleTables = if (compact) spec.tables.take(6) else spec.tables
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        for (table in visibleTables) {
+            Surface(
+                shape = RpShapes.small,
+                color = surfaces.insetBlock,
+                border = BorderStroke(1.dp, surfaces.hairline),
+                modifier = Modifier.width(204.dp),
+            ) {
+                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = table.name,
+                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = monoFont),
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    HorizontalDivider(color = surfaces.hairline)
+                    val cols = if (compact) table.columns.take(8) else table.columns
+                    for (col in cols) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            if (col.isPk) {
+                                Text(
+                                    text = "PK",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont, fontSize = 9.sp),
+                                    color = semantic.warning,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            } else if (!col.fkTarget.isNullOrBlank()) {
+                                Text(
+                                    text = "FK",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont, fontSize = 9.sp),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            } else if (col.isUnique) {
+                                Text(
+                                    text = "UQ",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont, fontSize = 9.sp),
+                                    color = semantic.success,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                            Text(
+                                text = col.name,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            col.type?.takeIf { it.isNotBlank() }?.let { t ->
+                                Text(
+                                    text = t,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont, fontSize = 10.sp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StateMachineBody(
+    spec: GentleUiSpec.StateMachine,
+    compact: Boolean,
+) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val semantic = MaterialTheme.colorScheme.rpSemantic
+    val monoFont = LocalRpMonoFontFamily.current
+    val visibleStates = if (compact) spec.states.take(10) else spec.states
+    val visibleTransitions = if (compact) spec.transitions.take(10) else spec.transitions
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            for (st in visibleStates) {
+                Surface(
+                    shape = RpShapes.pill,
+                    color = if (st.isCurrent) semantic.working.copy(alpha = 0.22f) else surfaces.insetBlock,
+                    border = BorderStroke(1.dp, if (st.isCurrent) semantic.working else surfaces.hairline),
+                ) {
+                    Text(
+                        text = if (st.isCurrent) "● ${st.label}" else st.label,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                        fontWeight = if (st.isCurrent) FontWeight.Bold else FontWeight.Medium,
+                        color = if (st.isCurrent) semantic.working else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+            }
+        }
+        if (visibleTransitions.isNotEmpty()) {
+            Surface(
+                shape = RpShapes.small,
+                color = surfaces.idleCard,
+                border = BorderStroke(1.dp, surfaces.hairline),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (tr in visibleTransitions) {
+                        val suffix =
+                            buildString {
+                                tr.event?.takeIf { it.isNotBlank() }?.let { append(" [$it]") }
+                                tr.guard?.takeIf { it.isNotBlank() }?.let { append(" if $it") }
+                            }
+                        Text(
+                            text = "${tr.from} → ${tr.to}$suffix",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }

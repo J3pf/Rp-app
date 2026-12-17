@@ -845,8 +845,28 @@ object ChatReducer {
     ): ChatState {
         val id = e.str("toolCallId") ?: return s
         val prev = s.tools[id] ?: ToolRun(id, e.str("toolName") ?: "?", startedAt = now)
-        val text = extractText(e["partialResult"]) ?: prev.partial
-        return s.copy(tools = s.tools + (id to prev.copy(partial = text, args = e["args"] ?: prev.args)))
+        val toolName = e.str("toolName") ?: prev.name
+        val partialResult = e["partialResult"]
+        val text = extractText(partialResult) ?: prev.partial
+        val newGentleUi =
+            if (toolName == "gentle_ui") {
+                parseGentleUiSurface(partialResult.obj()?.get("details"))
+            } else {
+                null
+            }
+        return s.copy(
+            tools =
+                s.tools +
+                    (
+                        id to
+                            prev.copy(
+                                name = toolName,
+                                partial = text,
+                                args = e["args"] ?: prev.args,
+                                gentleUi = newGentleUi ?: prev.gentleUi,
+                            )
+                    ),
+        )
     }
 
     private fun toolEnd(
