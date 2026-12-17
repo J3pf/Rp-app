@@ -365,6 +365,33 @@ class ChatViewModel
             }
         }
 
+        suspend fun exportAgentFileForPreview(path: String): Result<dev.j3pf.rp.protocol.AttachmentRef> {
+            val agent = state.value.agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
+            if (state.value.readOnly || !agent.online || agent.redacted) {
+                return Result.failure(IllegalStateException("Vista previa de imágenes no disponible"))
+            }
+            val cwd =
+                agent.cwd?.takeIf { it.isNotBlank() }
+                    ?: return Result.failure(IllegalStateException("El agente no tiene carpeta de trabajo"))
+            val cleanPath = path.trim()
+            if (cleanPath.isEmpty()) return Result.failure(IllegalStateException("Ruta vacía"))
+            return when (val exported = hostRepo.fileExport(agent.machineId, cwd, cleanPath)) {
+                is HostResult.Failed -> Result.failure(IllegalStateException(exported.message))
+                is HostResult.Ok -> {
+                    val meta = exported.value
+                    Result.success(
+                        dev.j3pf.rp.protocol.AttachmentRef(
+                            blobId = meta.blobId,
+                            name = meta.name,
+                            mime = meta.mime,
+                            size = meta.size,
+                            sha256 = meta.sha256,
+                        ),
+                    )
+                }
+            }
+        }
+
         /** Solicita confirmación antes de cerrar el agente o archivar su historial. */
         fun forget(onDone: (CloseOutcome) -> Unit) {
             forgetWithNotice { outcome, _ -> onDone(outcome) }

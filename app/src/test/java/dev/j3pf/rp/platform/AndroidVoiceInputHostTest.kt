@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import dev.j3pf.rp.data.ports.VoiceErrorCode
 import dev.j3pf.rp.data.ports.VoiceListener
 import dev.j3pf.rp.ui.chat.formatVoiceErrorMessage
+import dev.j3pf.rp.ui.chat.isPreviewableImagePath
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -176,6 +177,15 @@ class AndroidVoiceInputHostTest {
         assertEquals("Micrófono ocupado, intenta de nuevo", formatVoiceErrorMessage(VoiceErrorCode.BUSY))
         assertEquals("Servicio de voz temporalmente no disponible", formatVoiceErrorMessage(VoiceErrorCode.RECOGNIZER_BANNED))
         assertEquals(null, formatVoiceErrorMessage(VoiceErrorCode.CLIENT))
+    }
+
+    @Test
+    fun isPreviewableImagePathMatchesRasterImagesOnly() {
+        assertTrue(isPreviewableImagePath("/home/u/.gemini/antigravity-cli/brain/id/style_2.jpg"))
+        assertTrue(isPreviewableImagePath("/tmp/shot.PNG"))
+        assertTrue(isPreviewableImagePath("a/b/c.webp#L1"))
+        assertFalse(isPreviewableImagePath("/home/u/.gemini/antigravity-cli/brain/id/plan.md"))
+        assertFalse(isPreviewableImagePath("/tmp/vector.svg"))
     }
 
     private fun host(engine: FakeSpeechRecognizerEngine) =

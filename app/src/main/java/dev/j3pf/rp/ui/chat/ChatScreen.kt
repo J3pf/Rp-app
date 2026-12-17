@@ -121,6 +121,7 @@ fun ChatContent(
     onRetryUserMessage: (UserMsg) -> Unit = {},
     onOpenDiff: () -> Unit = {},
     onDownloadFile: ((String) -> Unit)? = null,
+    onExportImageFile: (suspend (String) -> Result<AttachmentRef>)? = null,
     onListFiles: (suspend (String?) -> Result<List<HostFileEntry>>)? = null,
     onReadFile: (suspend (String) -> Result<HostFileReadResult>)? = null,
     onQueryMemory: (suspend (String?, Boolean, Int) -> Result<HostMemoryResult>)? = null,
@@ -247,6 +248,7 @@ fun ChatContent(
         fileSuggestions = onListFiles(atMentionQuery.ifEmpty { null }).getOrDefault(emptyList())
     }
     var viewingSentBlob by remember { mutableStateOf<AttachmentRef?>(null) }
+    var viewingImageFilePath by remember(agent?.agentId) { mutableStateOf<String?>(null) }
     val mediaScope = rememberCoroutineScope()
     val mediaThumbnailCache = remember { mutableStateMapOf<String, ImageBitmap>() }
     val mediaThumbnailOrder = remember { ArrayDeque<String>() }
@@ -478,8 +480,14 @@ fun ChatContent(
                         null
                     }
                 val fileLinkHandler: ((ParsedFileLink) -> Unit)? =
-                    if (onReadFile != null) {
-                        { link -> openedFileLink = link }
+                    if (onReadFile != null || onExportImageFile != null) {
+                        { link ->
+                            if (isPreviewableImagePath(link.path) && onExportImageFile != null) {
+                                viewingImageFilePath = link.path
+                            } else if (onReadFile != null) {
+                                openedFileLink = link
+                            }
+                        }
                     } else {
                         null
                     }
@@ -638,6 +646,45 @@ fun ChatContent(
             onMentionFile = { path -> onText(applyAtMention(text, path)) },
             onDownloadFile = onDownloadFile,
             onDismiss = { showFileBrowser = false },
+        )
+    }
+
+    val activeImageFilePath = viewingImageFilePath
+    if (activeImageFilePath != null && onExportImageFile != null) {
+        val loadedFileImg by produceState<Triple<Boolean, ImageBitmap?, Pair<AttachmentRef?, String?>>>(
+            initialValue = Triple(true, null, null to null),
+            key1 = activeImageFilePath,
+        ) {
+            value = Triple(true, null, null to null)
+            val exported = onExportImageFile(activeImageFilePath)
+            val ref = exported.getOrNull()
+            if (ref == null) {
+                value = Triple(false, null, null to (exported.exceptionOrNull()?.message ?: "No se pudo cargar la imagen"))
+                return@produceState
+            }
+            val decoded = loadChatImageBitmap(ref.blobId, FULLSCREEN_IMAGE_DECODE_DIM, ref.sha256)?.asImageBitmap()
+            value =
+                if (decoded != null) {
+                    Triple(false, decoded, ref to null)
+                } else {
+                    Triple(false, null, ref to "No se pudo decodificar la imagen")
+                }
+        }
+        val exportedRef = loadedFileImg.third.first
+        ImagePreviewCropDialog(
+            image = loadedFileImg.second,
+            loading = loadedFileImg.first,
+            error = loadedFileImg.third.second,
+            isNewAttachment = false,
+            canCrop = false,
+            onShare =
+                if (exportedRef != null && onShareChatImage != null) {
+                    { onShareChatImage(exportedRef) }
+                } else {
+                    null
+                },
+            onDismiss = { viewingImageFilePath = null },
+            onConfirm = { viewingImageFilePath = null },
         )
     }
 
@@ -960,6 +1007,7 @@ fun ChatScreen(
         onRetryUserMessage = vm::retryUserMessage,
         onOpenDiff = vm::openDiffSheet,
         onDownloadFile = handleDownloadFile,
+        onExportImageFile = vm::exportAgentFileForPreview,
         onListFiles = vm::listAgentFiles,
         onReadFile = vm::readAgentFile,
         onQueryMemory = vm::queryAgentMemory,
@@ -1436,6 +1484,15 @@ internal fun Composer(
             },
         )
     }
+}
+
+internal fun isPreviewableImagePath(path: String): Boolean {
+    val clean = path.substringBefore('#').substringBefore('?').trim().lowercase()
+    return clean.endsWith(".png") ||
+        clean.endsWith(".jpg") ||
+        clean.endsWith(".jpeg") ||
+        clean.endsWith(".webp") ||
+        clean.endsWith(".gif")
 }
 
 internal fun formatVoiceErrorMessage(code: Int): String? =
