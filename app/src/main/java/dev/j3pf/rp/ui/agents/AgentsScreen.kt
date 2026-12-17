@@ -78,6 +78,7 @@ fun AgentsScreen(
         onOpenArchived = onOpenArchived,
         selectedAgentId = selectedAgentId,
         onToggleViewMode = vm::toggleViewMode,
+        onToggleGroupByProject = vm::toggleGroupByProject,
         onTogglePin = vm::togglePinAgent,
         onOpenGentleServer = { showGentleServer = true },
         expiredQuickTunnel = expiredQuickTunnel,
@@ -87,8 +88,14 @@ fun AgentsScreen(
     if (showGentleServer) {
         GentleServerSheet(
             machines = state.machines,
+            agents = state.allAgents,
             onGentleSessions = vm::gentleSessions,
             onGentleBots = vm::gentleBots,
+            onRefreshAgents = vm::refresh,
+            onOpenChat = { id ->
+                showGentleServer = false
+                onOpenChat(id)
+            },
             onDismiss = { showGentleServer = false },
         )
     }

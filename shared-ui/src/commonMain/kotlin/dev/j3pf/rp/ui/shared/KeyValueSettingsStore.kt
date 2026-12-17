@@ -107,6 +107,10 @@ class KeyValueSettingsStore(
         update(SettingsKeys.K_AGENTS_VIEW_MODE, v) { copy(agentsViewMode = v) }
     }
 
+    override suspend fun setAgentsGroupByProject(enabled: Boolean) {
+        update(SettingsKeys.K_AGENTS_GROUP_BY_PROJECT, enabled.toString()) { copy(agentsGroupByProject = enabled) }
+    }
+
     override suspend fun setAgentPinned(
         agentId: String,
         pinned: Boolean,
@@ -204,6 +208,7 @@ class KeyValueSettingsStore(
             selectedMeshGroup = backing.getString(SettingsKeys.K_MESH_SELECTED_GROUP),
             multitaskGrouping = backing.getString(SettingsKeys.K_MULTITASK_GROUPING) ?: AppSettings.MULTITASK_STATUS,
             agentsViewMode = backing.getString(SettingsKeys.K_AGENTS_VIEW_MODE) ?: AppSettings.AGENTS_VIEW_LIST,
+            agentsGroupByProject = backing.getString(SettingsKeys.K_AGENTS_GROUP_BY_PROJECT)?.toBooleanStrictOrNull() ?: false,
             pinnedAgents = pinnedSet,
             promptSnippets = snippets,
         )

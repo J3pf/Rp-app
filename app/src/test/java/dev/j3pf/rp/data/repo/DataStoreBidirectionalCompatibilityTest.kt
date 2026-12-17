@@ -186,7 +186,14 @@ class DataStoreBidirectionalCompatibilityTest {
             SettingsKeys.ALL_NAMES.take(legacyKeys.size),
         )
         assertEquals(
-            listOf("multitask_grouping", "agents_view_mode", "pinnedAgents", "promptSnippets", "fileViewerFontScale"),
+            listOf(
+                "multitask_grouping",
+                "agents_view_mode",
+                "pinnedAgents",
+                "promptSnippets",
+                "fileViewerFontScale",
+                "agents_group_by_project",
+            ),
             SettingsKeys.ALL_NAMES.drop(legacyKeys.size),
         )
     }

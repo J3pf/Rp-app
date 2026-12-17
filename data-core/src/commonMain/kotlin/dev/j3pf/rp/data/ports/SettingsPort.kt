@@ -52,6 +52,8 @@ interface SettingsStore {
 
     suspend fun setAgentsViewMode(v: String) {}
 
+    suspend fun setAgentsGroupByProject(enabled: Boolean) {}
+
     suspend fun setAgentPinned(
         agentId: String,
         pinned: Boolean,

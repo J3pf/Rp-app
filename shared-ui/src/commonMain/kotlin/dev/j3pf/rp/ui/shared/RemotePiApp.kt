@@ -703,6 +703,7 @@ private fun SharedTabBody(
                 onOpenArchived = { appController.navigateTo(ArchivedAgentsRoute) },
                 selectedAgentId = selectedAgentId,
                 onToggleViewMode = appController::toggleAgentsViewMode,
+                onToggleGroupByProject = appController::toggleAgentsGroupByProject,
                 onTogglePin = appController::togglePinAgent,
                 onOpenGentleServer = { showGentleServer = true },
                 expiredQuickTunnel = expiredQuickTunnel,
@@ -711,8 +712,14 @@ private fun SharedTabBody(
             if (showGentleServer) {
                 GentleServerSheet(
                     machines = agentsState.machines,
+                    agents = agentsState.allAgents,
                     onGentleSessions = appController::gentleSessions,
                     onGentleBots = appController::gentleBots,
+                    onRefreshAgents = appController::refreshAll,
+                    onOpenChat = { id ->
+                        showGentleServer = false
+                        onOpenChat(id)
+                    },
                     onDismiss = { showGentleServer = false },
                 )
             }

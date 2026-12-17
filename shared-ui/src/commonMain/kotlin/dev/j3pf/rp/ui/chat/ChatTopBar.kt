@@ -403,19 +403,40 @@ fun ChatTopBar(
                             val activeTaskText = if (working && !isRedacted) agent.activeTask?.takeIf { it.isNotBlank() } else null
                             val modelText = if (!hasCtxTelemetry) (model ?: agent.model?.label)?.takeIf { it.isNotBlank() } else null
                             val thinkingText = if (!hasCtxTelemetry) thinkingLevel?.takeIf { it.isNotBlank() } else null
+                            val canPickModelFromSubtitle =
+                                !hasCtxTelemetry && !readOnly && onOpenModelPicker != null && supportsModelPicker(agent)
                             val subtitle =
                                 listOfNotNull(
                                     activeTaskText,
-                                    modelText,
+                                    modelText?.let { if (canPickModelFromSubtitle) "$it ▾" else it },
                                     thinkingText,
                                 ).joinToString(" · ")
                             if (subtitle.isNotBlank()) {
                                 Text(
                                     subtitle,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color =
+                                        if (canPickModelFromSubtitle && modelText != null) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
+                                    modifier =
+                                        if (canPickModelFromSubtitle) {
+                                            Modifier.clickable { onOpenModelPicker() }
+                                        } else {
+                                            Modifier
+                                        },
+                                )
+                            } else if (canPickModelFromSubtitle) {
+                                Text(
+                                    text = "Modelo ▾",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    modifier = Modifier.clickable { onOpenModelPicker() },
                                 )
                             }
                         }

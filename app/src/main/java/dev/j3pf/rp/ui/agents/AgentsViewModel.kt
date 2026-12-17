@@ -134,6 +134,7 @@ class AgentsViewModel
                     refreshing = refreshing,
                     openPromptsByAgent = indexOpenPromptsByAgent(prompts),
                     viewMode = st.agentsViewMode,
+                    groupByProject = st.agentsGroupByProject,
                     pinnedAgentIds = st.pinnedAgents,
                 )
             }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AgentsUiState())
@@ -161,6 +162,11 @@ class AgentsViewModel
                     AppSettings.AGENTS_VIEW_GALLERY
                 }
             viewModelScope.launch { settings.setAgentsViewMode(next) }
+        }
+
+        fun toggleGroupByProject() {
+            val next = !state.value.groupByProject
+            viewModelScope.launch { settings.setAgentsGroupByProject(next) }
         }
 
         fun togglePinAgent(agentId: String) {

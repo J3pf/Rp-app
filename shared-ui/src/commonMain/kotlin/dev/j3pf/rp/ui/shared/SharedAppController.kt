@@ -694,6 +694,7 @@ class SharedAppController(
                 refreshing = refreshing,
                 openPrompts = prompts,
                 viewMode = cfg.agentsViewMode,
+                groupByProject = cfg.agentsGroupByProject,
                 pinnedAgentIds = cfg.pinnedAgents,
             )
         }
@@ -3243,6 +3244,11 @@ class SharedAppController(
         scope.launch { settingsStore.setAgentsViewMode(next) }
     }
 
+    fun toggleAgentsGroupByProject() {
+        val next = !_settings.value.agentsGroupByProject
+        scope.launch { settingsStore.setAgentsGroupByProject(next) }
+    }
+
     fun togglePinAgent(agentId: String) {
         val isPinned = agentId in _settings.value.pinnedAgents
         scope.launch { settingsStore.setAgentPinned(agentId, !isPinned) }
@@ -3293,6 +3299,7 @@ class SharedAppController(
             refreshing: Boolean = false,
             openPrompts: List<Prompt> = emptyList(),
             viewMode: String = AppSettings.AGENTS_VIEW_LIST,
+            groupByProject: Boolean = false,
             pinnedAgentIds: Set<String> = emptySet(),
         ): AgentsUiState {
             val visibleMachines =
@@ -3338,6 +3345,7 @@ class SharedAppController(
                 refreshing = refreshing,
                 openPromptsByAgent = indexOpenPromptsByAgent(openPrompts),
                 viewMode = viewMode,
+                groupByProject = groupByProject,
                 pinnedAgentIds = pinnedAgentIds,
             )
         }

@@ -776,6 +776,7 @@ data class AgentControlResult(
     val updateStatus: GentleUpdateStatus? = null,
     val models: AgentModelsState? = null,
     val queue: AgentQueueState? = null,
+    val desktopRpcAvailable: Boolean? = null,
     val error: String? = null,
 )
 

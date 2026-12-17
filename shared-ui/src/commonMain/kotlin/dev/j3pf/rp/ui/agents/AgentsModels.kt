@@ -108,6 +108,7 @@ data class AgentsUiState(
     val refreshing: Boolean = false,
     val openPromptsByAgent: Map<String, Prompt> = emptyMap(),
     val viewMode: String = AppSettings.AGENTS_VIEW_LIST,
+    val groupByProject: Boolean = false,
     val pinnedAgentIds: Set<String> = emptySet(),
 )
 

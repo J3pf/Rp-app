@@ -54,6 +54,7 @@ object SettingsKeys {
     const val K_PINNED_AGENTS = "pinnedAgents"
     const val K_PROMPT_SNIPPETS = "promptSnippets"
     const val K_FILE_VIEWER_FONT_SCALE = "fileViewerFontScale"
+    const val K_AGENTS_GROUP_BY_PROJECT = "agents_group_by_project"
 
     val ALL_NAMES =
         listOf(
@@ -77,6 +78,7 @@ object SettingsKeys {
             K_PINNED_AGENTS,
             K_PROMPT_SNIPPETS,
             K_FILE_VIEWER_FONT_SCALE,
+            K_AGENTS_GROUP_BY_PROJECT,
         )
 
     val SELECTED = stringPreferencesKey(K_SELECTED_CONTEXT)
@@ -99,6 +101,7 @@ object SettingsKeys {
     val PINNED_AGENTS = stringSetPreferencesKey(K_PINNED_AGENTS)
     val PROMPT_SNIPPETS = stringPreferencesKey(K_PROMPT_SNIPPETS)
     val FILE_VIEWER_FONT_SCALE = floatPreferencesKey(K_FILE_VIEWER_FONT_SCALE)
+    val AGENTS_GROUP_BY_PROJECT = booleanPreferencesKey(K_AGENTS_GROUP_BY_PROJECT)
 }
 
 class DataStoreSettingsStore(
@@ -133,6 +136,7 @@ class DataStoreSettingsStore(
                     selectedMeshGroup = p[SettingsKeys.MESH_SELECTED_GROUP],
                     multitaskGrouping = p[SettingsKeys.MULTITASK_GROUPING] ?: AppSettings.MULTITASK_STATUS,
                     agentsViewMode = p[SettingsKeys.AGENTS_VIEW_MODE] ?: AppSettings.AGENTS_VIEW_LIST,
+                    agentsGroupByProject = p[SettingsKeys.AGENTS_GROUP_BY_PROJECT] ?: false,
                     pinnedAgents = p[SettingsKeys.PINNED_AGENTS] ?: emptySet(),
                     promptSnippets =
                         p[SettingsKeys.PROMPT_SNIPPETS]?.let { raw ->
@@ -172,6 +176,8 @@ class DataStoreSettingsStore(
     override suspend fun setMultitaskGrouping(v: String) = edit { it[SettingsKeys.MULTITASK_GROUPING] = v }
 
     override suspend fun setAgentsViewMode(v: String) = edit { it[SettingsKeys.AGENTS_VIEW_MODE] = v }
+
+    override suspend fun setAgentsGroupByProject(enabled: Boolean) = edit { it[SettingsKeys.AGENTS_GROUP_BY_PROJECT] = enabled }
 
     override suspend fun setAgentPinned(
         agentId: String,

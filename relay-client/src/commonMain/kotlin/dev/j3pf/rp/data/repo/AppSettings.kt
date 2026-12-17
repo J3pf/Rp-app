@@ -64,6 +64,7 @@ data class AppSettings(
     val selectedMeshGroup: String? = null,
     val multitaskGrouping: String = MULTITASK_STATUS,
     val agentsViewMode: String = AGENTS_VIEW_LIST,
+    val agentsGroupByProject: Boolean = false,
     /** Locally pinned/favorite agents sorted at the top of Home and the 2x2 switcher. */
     val pinnedAgents: Set<String> = emptySet(),
     /** Saved reusable prompt snippets shown in the composer '+' menu. */

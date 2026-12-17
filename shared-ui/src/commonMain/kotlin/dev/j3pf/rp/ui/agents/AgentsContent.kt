@@ -573,6 +573,7 @@ fun AgentsContent(
     onOpenArchived: (() -> Unit)? = null,
     selectedAgentId: String? = null,
     onToggleViewMode: (() -> Unit)? = null,
+    onToggleGroupByProject: (() -> Unit)? = null,
     onTogglePin: ((String) -> Unit)? = null,
     onOpenGentleServer: (() -> Unit)? = null,
     listState: LazyListState = rememberLazyListState(),
@@ -582,12 +583,21 @@ fun AgentsContent(
     var quickFilter by rememberSaveable { mutableStateOf(SessionQuickFilter.ALL) }
     var searchActive by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    var groupByProject by rememberSaveable { mutableStateOf(false) }
+    var localGroupByProject by rememberSaveable { mutableStateOf(state.groupByProject) }
+    val groupByProject = if (onToggleGroupByProject != null) state.groupByProject else localGroupByProject
     var collapsedProjectKeys by rememberSaveable { mutableStateOf(emptyList<String>()) }
 
     val filteredGroups =
         remember(state.groups, quickFilter, searchQuery) {
             filterAgentGroups(state.groups, quickFilter, searchQuery)
+        }
+    val projectGroupsByMachine =
+        remember(filteredGroups, groupByProject) {
+            if (!groupByProject) {
+                emptyMap()
+            } else {
+                filteredGroups.associate { g -> g.machine.machineId to groupAgentsByProject(g.agents) }
+            }
         }
 
     val totalVisibleAgents = remember(filteredGroups) { filteredGroups.sumOf { it.agents.size } }
@@ -780,7 +790,13 @@ fun AgentsContent(
                     viewMode = state.viewMode,
                     onToggleViewMode = onToggleViewMode,
                     groupByProject = groupByProject,
-                    onToggleGroupByProject = { groupByProject = !groupByProject },
+                    onToggleGroupByProject = {
+                        if (onToggleGroupByProject != null) {
+                            onToggleGroupByProject()
+                        } else {
+                            localGroupByProject = !localGroupByProject
+                        }
+                    },
                 )
             }
 
@@ -974,7 +990,7 @@ fun AgentsContent(
                                                     }
                                                 }
                                             } else if (groupByProject) {
-                                                val projectGroups = groupAgentsByProject(g.agents)
+                                                val projectGroups = projectGroupsByMachine[g.machine.machineId].orEmpty()
                                                 projectGroups.forEach { pg ->
                                                     val groupKey = "${g.machine.machineId}:${pg.key}"
                                                     val isCollapsed = groupKey in collapsedProjectKeys

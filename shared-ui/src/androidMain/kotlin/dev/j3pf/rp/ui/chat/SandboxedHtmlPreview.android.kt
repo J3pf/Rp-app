@@ -62,6 +62,9 @@ actual fun SandboxedHtmlPreview(
                     settings.cacheMode = WebSettings.LOAD_NO_CACHE
                     settings.loadWithOverviewMode = true
                     settings.useWideViewPort = true
+                    settings.setSupportZoom(!compact)
+                    settings.builtInZoomControls = !compact
+                    settings.displayZoomControls = false
                     webViewClient =
                         object : WebViewClient() {
                             override fun shouldOverrideUrlLoading(

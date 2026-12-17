@@ -230,11 +230,14 @@ fun GentleControlSheet(
             loading = true
             errorMessage = null
             onLoadState()
-                .onSuccess { applyResult(it) }
-                .onFailure { errorMessage = it.message ?: "No se pudo cargar el estado de Gentle" }
+                .onSuccess { res ->
+                    applyResult(res)
+                    if (res.desktopRpcAvailable == true) {
+                        loadDesktopRpcExtras()
+                    }
+                }.onFailure { errorMessage = it.message ?: "No se pudo cargar el estado de Gentle" }
             loading = false
         }
-        loadDesktopRpcExtras()
     }
 
     fun executeApplyProfile(

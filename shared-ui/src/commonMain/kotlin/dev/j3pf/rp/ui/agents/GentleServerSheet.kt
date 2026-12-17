@@ -52,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.HostGentleBot
 import dev.j3pf.rp.protocol.HostGentleBotAssignment
 import dev.j3pf.rp.protocol.HostGentleBotDaily
@@ -85,6 +86,33 @@ private val WEEKDAY_LABELS =
         0 to "D",
     )
 
+private fun findLiveAgentForSession(
+    agents: List<AgentSummary>,
+    machineId: String,
+    session: HostGentleSessionItem,
+): AgentSummary? {
+    val onMachine = agents.filter { it.online && it.machineId == machineId }
+    val exactId =
+        onMachine.firstOrNull { a ->
+            a.agentId == session.id || a.agentId.endsWith(":${session.id}")
+        }
+    if (exactId != null) return exactId
+    val normCwd =
+        session.cwd
+            ?.trim()
+            ?.replace('\\', '/')
+            ?.trimEnd('/')
+    if (!normCwd.isNullOrBlank()) {
+        return onMachine.firstOrNull { a ->
+            a.cwd
+                ?.trim()
+                ?.replace('\\', '/')
+                ?.trimEnd('/') == normCwd
+        }
+    }
+    return null
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun GentleServerSheet(
@@ -92,6 +120,9 @@ fun GentleServerSheet(
     onGentleSessions: suspend (HostGentleSessionsRequest) -> Result<HostGentleSessionsResult>,
     onGentleBots: suspend (HostGentleBotsRequest) -> Result<HostGentleBotsResult>,
     onDismiss: () -> Unit,
+    agents: List<AgentSummary> = emptyList(),
+    onRefreshAgents: () -> Unit = {},
+    onOpenChat: ((String) -> Unit)? = null,
 ) {
     val onlineHosts = remember(machines) { machines.filter { it.hostOnline } }
     var selectedMachineId by remember(onlineHosts) { mutableStateOf(onlineHosts.firstOrNull()?.machineId.orEmpty()) }
@@ -680,6 +711,7 @@ fun GentleServerSheet(
                                                             ).onSuccess { res ->
                                                                 if (res.ok) {
                                                                     noticeMsg = "Sesión despertada: ${sess.title}"
+                                                                    onRefreshAgents()
                                                                     loadSessions()
                                                                 } else {
                                                                     errorMsg = res.error
@@ -692,6 +724,18 @@ fun GentleServerSheet(
                                                     Text("Despertar")
                                                 }
                                             } else {
+                                                val liveAgent =
+                                                    remember(agents, selectedMachineId, sess) {
+                                                        findLiveAgentForSession(agents, selectedMachineId, sess)
+                                                    }
+                                                if (liveAgent != null && onOpenChat != null) {
+                                                    Button(
+                                                        onClick = { onOpenChat(liveAgent.agentId) },
+                                                        shape = RpShapes.pill,
+                                                    ) {
+                                                        Text("Abrir chat")
+                                                    }
+                                                }
                                                 OutlinedButton(
                                                     onClick = {
                                                         scope.launch {

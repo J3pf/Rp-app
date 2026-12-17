@@ -28,13 +28,13 @@ class SettingsContractIdentityTest {
                 "flagSecure", "onboardingDone", "batteryAsked", "notifyPrefs", "mutedAgents",
                 "appTheme", "chatFontScale", "chatMessageSpacing", "mesh_selected_machine",
                 "mesh_selected_group", "multitask_grouping", "agents_view_mode",
-                "pinnedAgents", "promptSnippets", "fileViewerFontScale",
+                "pinnedAgents", "promptSnippets", "fileViewerFontScale", "agents_group_by_project",
             )
         assertEquals(expected, SettingsKeys.ALL_NAMES)
         // The counted list matches the PRIVATE to PUBLIC mapping of the store one-to-one:
         // every name is consumed by a Preferences.Key living in this object (rename of any
         // single string breaks the equality above — C1 mutation probe contract).
-        assertEquals(20, SettingsKeys.ALL_NAMES.size)
+        assertEquals(21, SettingsKeys.ALL_NAMES.size)
     }
 
     @Test
@@ -51,9 +51,10 @@ class SettingsContractIdentityTest {
                     "pinnedAgents",
                     "promptSnippets",
                     "fileViewerFontScale",
+                    "agents_group_by_project",
                 ),
             ),
         )
-        assertEquals(20, SettingsKeys.ALL_NAMES.toSet().size)
+        assertEquals(21, SettingsKeys.ALL_NAMES.toSet().size)
     }
 }
