@@ -57,6 +57,8 @@ data class AppSettings(
     val mutedAgents: Set<String> = emptySet(),
     val appTheme: String = "auto",
     val chatFontScale: Float = 1.0f,
+    /** Persisted zoom factor for FileViewerSheet & FileBrowserSheet preview (Markdown + code). */
+    val fileViewerFontScale: Float = DEFAULT_FILE_VIEWER_FONT_SCALE,
     val chatMessageSpacing: String = "normal",
     val selectedMeshMachine: String? = null,
     val selectedMeshGroup: String? = null,
@@ -73,6 +75,9 @@ data class AppSettings(
         const val MULTITASK_FOLDER = "folder"
         const val AGENTS_VIEW_LIST = "list"
         const val AGENTS_VIEW_GALLERY = "gallery"
+        const val DEFAULT_FILE_VIEWER_FONT_SCALE = 0.90f
+        const val MIN_FILE_VIEWER_FONT_SCALE = 0.70f
+        const val MAX_FILE_VIEWER_FONT_SCALE = 1.30f
         val DEFAULT_PROMPT_SNIPPETS: List<String> =
             listOf(
                 "Revisa el diff actual y dime si hay riesgos antes de commitear",

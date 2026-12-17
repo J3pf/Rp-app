@@ -80,6 +80,7 @@ data class ChatUiState(
     /** Notificaciones de este agente silenciadas (preferencia local). */
     val muted: Boolean = false,
     val chatFontScale: Float = 1.0f,
+    val fileViewerFontScale: Float = AppSettings.DEFAULT_FILE_VIEWER_FONT_SCALE,
     val chatMessageSpacing: String = "normal",
     val multitaskGrouping: String = AppSettings.MULTITASK_STATUS,
     /** Última entrega interactiva falló por indisponibilidad → ofrecer "Pasar a Normal". */
@@ -223,6 +224,7 @@ class ChatViewModel
                     conn = conn,
                     muted = agentId in st.mutedAgents,
                     chatFontScale = st.chatFontScale,
+                    fileViewerFontScale = st.fileViewerFontScale,
                     chatMessageSpacing = st.chatMessageSpacing,
                     multitaskGrouping = st.multitaskGrouping,
                     requireUnlockToApprove = st.requireUnlockToApprove,
@@ -268,6 +270,10 @@ class ChatViewModel
 
         fun setChatFontScale(scale: Float) {
             viewModelScope.launch { settingsRepo.setChatFontScale(scale) }
+        }
+
+        fun setFileViewerFontScale(scale: Float) {
+            viewModelScope.launch { settingsRepo.setFileViewerFontScale(scale) }
         }
 
         fun setChatMessageSpacing(spacing: String) {

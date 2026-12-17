@@ -112,6 +112,7 @@ fun ChatContent(
     onAnswerPrompt: (Prompt, Answer) -> Unit = { _, _ -> },
     onToggleMute: () -> Unit = {},
     onFontScaleChange: (Float) -> Unit = {},
+    onFileViewerFontScaleChange: (Float) -> Unit = {},
     onMessageSpacingChange: (String) -> Unit = {},
     onQuit: () -> Unit = {},
     onForget: () -> Unit = {},
@@ -645,7 +646,24 @@ fun ChatContent(
             onReadFile = onReadFile,
             onMentionFile = { path -> onText(applyAtMention(text, path)) },
             onDownloadFile = onDownloadFile,
+            onOpenImageFile = if (onExportImageFile != null) ({ path -> viewingImageFilePath = path }) else null,
+            fontScale = ui.fileViewerFontScale,
+            onFontScaleChange = onFileViewerFontScaleChange,
             onDismiss = { showFileBrowser = false },
+        )
+    }
+
+    val activeFileLink = openedFileLink
+    if (activeFileLink != null && onReadFile != null) {
+        FileViewerSheet(
+            initialLink = activeFileLink,
+            onReadFile = onReadFile,
+            onMentionFile = if (!ui.readOnly) ({ path -> onText(applyAtMention(text, path)) }) else null,
+            onDownloadFile = onDownloadFile,
+            onOpenImageFile = if (onExportImageFile != null) ({ path -> viewingImageFilePath = path }) else null,
+            fontScale = ui.fileViewerFontScale,
+            onFontScaleChange = onFileViewerFontScaleChange,
+            onDismiss = { openedFileLink = null },
         )
     }
 
@@ -685,17 +703,6 @@ fun ChatContent(
                 },
             onDismiss = { viewingImageFilePath = null },
             onConfirm = { viewingImageFilePath = null },
-        )
-    }
-
-    val activeFileLink = openedFileLink
-    if (activeFileLink != null && onReadFile != null) {
-        FileViewerSheet(
-            initialLink = activeFileLink,
-            onReadFile = onReadFile,
-            onMentionFile = if (!ui.readOnly) ({ path -> onText(applyAtMention(text, path)) }) else null,
-            onDownloadFile = onDownloadFile,
-            onDismiss = { openedFileLink = null },
         )
     }
 
@@ -984,6 +991,7 @@ fun ChatScreen(
         },
         onToggleMute = vm::toggleMute,
         onFontScaleChange = vm::setChatFontScale,
+        onFileViewerFontScaleChange = vm::setFileViewerFontScale,
         onMessageSpacingChange = vm::setChatMessageSpacing,
         onQuit = { vm.quit(onBack) },
         onForget = {
@@ -1484,15 +1492,6 @@ internal fun Composer(
             },
         )
     }
-}
-
-internal fun isPreviewableImagePath(path: String): Boolean {
-    val clean = path.substringBefore('#').substringBefore('?').trim().lowercase()
-    return clean.endsWith(".png") ||
-        clean.endsWith(".jpg") ||
-        clean.endsWith(".jpeg") ||
-        clean.endsWith(".webp") ||
-        clean.endsWith(".gif")
 }
 
 internal fun formatVoiceErrorMessage(code: Int): String? =

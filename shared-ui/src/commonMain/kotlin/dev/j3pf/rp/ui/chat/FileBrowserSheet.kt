@@ -1,5 +1,6 @@
 package dev.j3pf.rp.ui.chat
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -62,11 +63,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.j3pf.rp.data.repo.AppSettings
 import dev.j3pf.rp.protocol.HostFileEntry
 import dev.j3pf.rp.protocol.HostFileReadResult
 import dev.j3pf.rp.ui.components.LocalFileLinkHandler
@@ -81,6 +85,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 /**
  * Extracts the trailing `@query` token at the end of [text] when the user is typing a file mention.
@@ -125,6 +130,121 @@ private fun formatFileSize(bytes: Long?): String {
 fun isMarkdownFilePath(path: String): Boolean {
     val lower = path.trim().lowercase()
     return lower.endsWith(".md") || lower.endsWith(".mdx") || lower.endsWith(".markdown")
+}
+
+/** Returns true when [path] points to a raster image that can be exported and opened in the fullscreen viewer. */
+fun isPreviewableImagePath(path: String): Boolean {
+    val clean =
+        path
+            .substringBefore('#')
+            .substringBefore('?')
+            .trim()
+            .lowercase()
+    return clean.endsWith(".png") ||
+        clean.endsWith(".jpg") ||
+        clean.endsWith(".jpeg") ||
+        clean.endsWith(".webp") ||
+        clean.endsWith(".gif")
+}
+
+/** Steps the file viewer font scale cleanly (rounded to 2 decimals) within [AppSettings] bounds. */
+fun stepFileViewerFontScale(
+    current: Float,
+    delta: Float,
+): Float {
+    val snapped = ((current + delta) * 100f).roundToInt() / 100f
+    return snapped.coerceIn(AppSettings.MIN_FILE_VIEWER_FONT_SCALE, AppSettings.MAX_FILE_VIEWER_FONT_SCALE)
+}
+
+/** Formats the file viewer font scale as a whole percentage (e.g. `0.90f -> "90%"`). */
+fun formatFileViewerFontScalePercent(scale: Float): String =
+    "${(scale.coerceIn(AppSettings.MIN_FILE_VIEWER_FONT_SCALE, AppSettings.MAX_FILE_VIEWER_FONT_SCALE) * 100f).roundToInt()}%"
+
+@Composable
+private fun FileFontScalePill(
+    scale: Float,
+    onScaleChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val clamped = scale.coerceIn(AppSettings.MIN_FILE_VIEWER_FONT_SCALE, AppSettings.MAX_FILE_VIEWER_FONT_SCALE)
+    val canDecrease = clamped > AppSettings.MIN_FILE_VIEWER_FONT_SCALE + 0.005f
+    val canIncrease = clamped < AppSettings.MAX_FILE_VIEWER_FONT_SCALE - 0.005f
+    val isDefault = kotlin.math.abs(clamped - AppSettings.DEFAULT_FILE_VIEWER_FONT_SCALE) < 0.005f
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.height(34.dp),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier =
+                    Modifier
+                        .fillMaxHeight()
+                        .clickable(enabled = canDecrease) {
+                            onScaleChange(stepFileViewerFontScale(clamped, -0.10f))
+                        }.padding(horizontal = 10.dp),
+            ) {
+                Text(
+                    text = "A−",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color =
+                        if (canDecrease) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                        },
+                )
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier =
+                    Modifier
+                        .fillMaxHeight()
+                        .clickable(enabled = !isDefault) {
+                            onScaleChange(AppSettings.DEFAULT_FILE_VIEWER_FONT_SCALE)
+                        }.padding(horizontal = 6.dp),
+            ) {
+                Text(
+                    text = formatFileViewerFontScalePercent(clamped),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = LocalRpMonoFontFamily.current,
+                    color =
+                        if (isDefault) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                )
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier =
+                    Modifier
+                        .fillMaxHeight()
+                        .clickable(enabled = canIncrease) {
+                            onScaleChange(stepFileViewerFontScale(clamped, +0.10f))
+                        }.padding(horizontal = 10.dp),
+            ) {
+                Text(
+                    text = "A+",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color =
+                        if (canIncrease) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                        },
+                )
+            }
+        }
+    }
 }
 
 /** Infers a syntax-highlighter language hint from a file path extension. */
@@ -178,9 +298,20 @@ private fun FileReaderBody(
     startLine: Int? = null,
     endLine: Int? = null,
     renderMarkdown: Boolean,
+    fontScale: Float = AppSettings.DEFAULT_FILE_VIEWER_FONT_SCALE,
     onOpenNestedFileLink: ((ParsedFileLink) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val clampedFontScale =
+        fontScale.coerceIn(AppSettings.MIN_FILE_VIEWER_FONT_SCALE, AppSettings.MAX_FILE_VIEWER_FONT_SCALE)
+    val baseDensity = LocalDensity.current
+    val scaledDensity =
+        remember(baseDensity, clampedFontScale) {
+            Density(
+                density = baseDensity.density,
+                fontScale = baseDensity.fontScale * clampedFontScale,
+            )
+        }
     Box(modifier = modifier) {
         when {
             loading -> {
@@ -232,7 +363,10 @@ private fun FileReaderBody(
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                         ) {
-                            CompositionLocalProvider(LocalFileLinkHandler provides onOpenNestedFileLink) {
+                            CompositionLocalProvider(
+                                LocalFileLinkHandler provides onOpenNestedFileLink,
+                                LocalDensity provides scaledDensity,
+                            ) {
                                 SelectionContainer {
                                     Box(
                                         modifier =
@@ -294,59 +428,61 @@ private fun FileReaderBody(
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                         ) {
-                            SelectionContainer {
-                                LazyColumn(
-                                    state = listState,
-                                    modifier =
-                                        Modifier
-                                            .fillMaxSize()
-                                            .padding(vertical = 8.dp),
-                                ) {
-                                    itemsIndexed(lines) { idx, rawLine ->
-                                        val lineNo = idx + 1
-                                        val inRange =
-                                            startLine != null &&
-                                                lineNo >= startLine &&
-                                                lineNo <= (endLine ?: startLine)
-                                        Row(
-                                            modifier =
-                                                Modifier
-                                                    .fillMaxWidth()
-                                                    .background(if (inRange) highlightBg else Color.Transparent)
-                                                    .padding(horizontal = 10.dp, vertical = 1.dp),
-                                        ) {
-                                            Text(
-                                                text = lineNo.toString().padStart(gutterDigits, ' '),
-                                                fontFamily = LocalRpMonoFontFamily.current,
-                                                fontSize = 11.sp,
-                                                lineHeight = 17.sp,
-                                                color = if (inRange) MaterialTheme.colorScheme.primary else lineNumColor,
-                                                fontWeight = if (inRange) FontWeight.Bold else FontWeight.Normal,
-                                                modifier = Modifier.widthIn(min = 28.dp).padding(end = 10.dp),
-                                            )
-                                            Box(
+                            CompositionLocalProvider(LocalDensity provides scaledDensity) {
+                                SelectionContainer {
+                                    LazyColumn(
+                                        state = listState,
+                                        modifier =
+                                            Modifier
+                                                .fillMaxSize()
+                                                .padding(vertical = 8.dp),
+                                    ) {
+                                        itemsIndexed(lines) { idx, rawLine ->
+                                            val lineNo = idx + 1
+                                            val inRange =
+                                                startLine != null &&
+                                                    lineNo >= startLine &&
+                                                    lineNo <= (endLine ?: startLine)
+                                            Row(
                                                 modifier =
                                                     Modifier
-                                                        .weight(1f)
-                                                        .horizontalScroll(codeHorizontalScroll),
+                                                        .fillMaxWidth()
+                                                        .background(if (inRange) highlightBg else Color.Transparent)
+                                                        .padding(horizontal = 10.dp, vertical = 1.dp),
                                             ) {
-                                                val styled = highlightedLines?.getOrNull(idx)
-                                                if (styled != null) {
-                                                    Text(
-                                                        text = styled,
-                                                        fontFamily = LocalRpMonoFontFamily.current,
-                                                        fontSize = 12.sp,
-                                                        lineHeight = 17.sp,
-                                                        softWrap = false,
-                                                    )
-                                                } else {
-                                                    Text(
-                                                        text = rawLine,
-                                                        fontFamily = LocalRpMonoFontFamily.current,
-                                                        fontSize = 12.sp,
-                                                        lineHeight = 17.sp,
-                                                        softWrap = false,
-                                                    )
+                                                Text(
+                                                    text = lineNo.toString().padStart(gutterDigits, ' '),
+                                                    fontFamily = LocalRpMonoFontFamily.current,
+                                                    fontSize = 11.sp,
+                                                    lineHeight = 17.sp,
+                                                    color = if (inRange) MaterialTheme.colorScheme.primary else lineNumColor,
+                                                    fontWeight = if (inRange) FontWeight.Bold else FontWeight.Normal,
+                                                    modifier = Modifier.widthIn(min = 28.dp).padding(end = 10.dp),
+                                                )
+                                                Box(
+                                                    modifier =
+                                                        Modifier
+                                                            .weight(1f)
+                                                            .horizontalScroll(codeHorizontalScroll),
+                                                ) {
+                                                    val styled = highlightedLines?.getOrNull(idx)
+                                                    if (styled != null) {
+                                                        Text(
+                                                            text = styled,
+                                                            fontFamily = LocalRpMonoFontFamily.current,
+                                                            fontSize = 12.sp,
+                                                            lineHeight = 17.sp,
+                                                            softWrap = false,
+                                                        )
+                                                    } else {
+                                                        Text(
+                                                            text = rawLine,
+                                                            fontFamily = LocalRpMonoFontFamily.current,
+                                                            fontSize = 12.sp,
+                                                            lineHeight = 17.sp,
+                                                            softWrap = false,
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -373,12 +509,21 @@ fun FileViewerSheet(
     onReadFile: suspend (path: String) -> Result<HostFileReadResult>,
     onMentionFile: ((String) -> Unit)? = null,
     onDownloadFile: ((String) -> Unit)? = null,
+    onOpenImageFile: ((String) -> Unit)? = null,
+    fontScale: Float = AppSettings.DEFAULT_FILE_VIEWER_FONT_SCALE,
+    onFontScaleChange: ((Float) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val clipboard = LocalClipboardManager.current
     var linkStack by remember(initialLink) { mutableStateOf(listOf(initialLink)) }
     val activeLink = linkStack.last()
+    var localFontScale by remember { mutableStateOf(fontScale) }
+    val effectiveFontScale = if (onFontScaleChange != null) fontScale else localFontScale
+    val updateFontScale: (Float) -> Unit = { next ->
+        localFontScale = next
+        onFontScaleChange?.invoke(next)
+    }
 
     var loading by remember(activeLink) { mutableStateOf(true) }
     var fileResult by remember(activeLink) { mutableStateOf<HostFileReadResult?>(null) }
@@ -506,6 +651,10 @@ fun FileViewerSheet(
                         },
                     )
                 }
+                FileFontScalePill(
+                    scale = effectiveFontScale,
+                    onScaleChange = updateFontScale,
+                )
                 if (fileResult != null && !fileResult!!.binary) {
                     val copyLabel =
                         when {
@@ -550,7 +699,7 @@ fun FileViewerSheet(
                         Text("Mencionar")
                     }
                 }
-                if (onDownloadFile != null && !activeLink.path.replace('\\', '/').contains("/.gemini/antigravity-cli/brain/")) {
+                if (onDownloadFile != null) {
                     OutlinedButton(
                         onClick = {
                             onDownloadFile(activeLink.path)
@@ -574,8 +723,11 @@ fun FileViewerSheet(
                 startLine = activeLink.startLine,
                 endLine = activeLink.endLine,
                 renderMarkdown = renderMarkdown,
+                fontScale = effectiveFontScale,
                 onOpenNestedFileLink = { nested ->
-                    if (linkStack.lastOrNull() != nested) {
+                    if (onOpenImageFile != null && isPreviewableImagePath(nested.path)) {
+                        onOpenImageFile(nested.path)
+                    } else if (linkStack.lastOrNull() != nested) {
                         linkStack = linkStack + nested
                     }
                 },
@@ -594,10 +746,19 @@ fun FileBrowserSheet(
     onReadFile: suspend (path: String) -> Result<HostFileReadResult>,
     onMentionFile: (String) -> Unit,
     onDownloadFile: ((String) -> Unit)? = null,
+    onOpenImageFile: ((String) -> Unit)? = null,
+    fontScale: Float = AppSettings.DEFAULT_FILE_VIEWER_FONT_SCALE,
+    onFontScaleChange: ((Float) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
+    var localFontScale by remember { mutableStateOf(fontScale) }
+    val effectiveFontScale = if (onFontScaleChange != null) fontScale else localFontScale
+    val updateFontScale: (Float) -> Unit = { next ->
+        localFontScale = next
+        onFontScaleChange?.invoke(next)
+    }
     var query by remember { mutableStateOf("") }
     var loadingList by remember { mutableStateOf(true) }
     var listError by remember { mutableStateOf<String?>(null) }
@@ -695,6 +856,10 @@ fun FileBrowserSheet(
                             },
                         )
                     }
+                    FileFontScalePill(
+                        scale = effectiveFontScale,
+                        onScaleChange = updateFontScale,
+                    )
                     OutlinedButton(
                         onClick = {
                             onMentionFile(activePath)
@@ -725,6 +890,12 @@ fun FileBrowserSheet(
                     error = fileError,
                     fileResult = fileResult,
                     renderMarkdown = renderMarkdown,
+                    fontScale = effectiveFontScale,
+                    onOpenNestedFileLink = { nested ->
+                        if (onOpenImageFile != null && isPreviewableImagePath(nested.path)) {
+                            onOpenImageFile(nested.path)
+                        }
+                    },
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
             } else {
@@ -825,6 +996,10 @@ fun FileBrowserSheet(
                                         },
                                         modifier =
                                             Modifier.clickable {
+                                                if (onOpenImageFile != null && isPreviewableImagePath(entry.path)) {
+                                                    onOpenImageFile(entry.path)
+                                                    return@clickable
+                                                }
                                                 readJob?.cancel()
                                                 selectedPath = entry.path
                                                 loadingFile = true

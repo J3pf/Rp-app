@@ -1578,6 +1578,8 @@ private fun SharedChatScreen(
                 showFileBrowser = false
             },
             onDownloadFile = { path -> appController.exportFile(agent, path) },
+            fontScale = settings.fileViewerFontScale,
+            onFontScaleChange = appController::setFileViewerFontScale,
             onDismiss = { showFileBrowser = false },
         )
     }
@@ -1598,6 +1600,8 @@ private fun SharedChatScreen(
                     null
                 },
             onDownloadFile = { path -> appController.exportFile(agent, path) },
+            fontScale = settings.fileViewerFontScale,
+            onFontScaleChange = appController::setFileViewerFontScale,
             onDismiss = { openedFileLink = null },
         )
     }

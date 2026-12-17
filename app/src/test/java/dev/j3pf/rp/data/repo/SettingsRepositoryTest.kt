@@ -65,6 +65,7 @@ class SettingsRepositoryTest {
         assertEquals(emptySet<String>(), s.mutedAgents)
         assertEquals("auto", s.appTheme)
         assertEquals(1.0f, s.chatFontScale)
+        assertEquals(AppSettings.DEFAULT_FILE_VIEWER_FONT_SCALE, s.fileViewerFontScale)
         assertEquals("normal", s.chatMessageSpacing)
         assertNull(s.selectedMeshMachine)
         assertNull(s.selectedMeshGroup)
@@ -78,6 +79,17 @@ class SettingsRepositoryTest {
         assertEquals(0.80f, repo.current().chatFontScale)
         repo.setChatFontScale(1.1f)
         assertEquals(1.1f, repo.current().chatFontScale)
+    }
+
+    @Test
+    fun fileViewerFontScalePersistsAndClampsToSupportedBounds() = runTest {
+        assertEquals(0.90f, repo.current().fileViewerFontScale)
+        repo.setFileViewerFontScale(2.5f)
+        assertEquals(1.30f, repo.current().fileViewerFontScale)
+        repo.setFileViewerFontScale(0.2f)
+        assertEquals(0.70f, repo.current().fileViewerFontScale)
+        repo.setFileViewerFontScale(0.80f)
+        assertEquals(0.80f, repo.current().fileViewerFontScale)
     }
 
     @Test

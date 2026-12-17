@@ -107,4 +107,25 @@ class FileMentionTest {
         assertEquals("line4", extractCopyableContent(crlf, startLine = 4, endLine = 99))
         assertEquals(crlf, extractCopyableContent(crlf, startLine = 50, endLine = 60))
     }
+
+    @Test
+    fun fileViewerFontScaleStepsAndFormatsWithinBounds() {
+        assertEquals(0.80f, stepFileViewerFontScale(0.90f, -0.10f))
+        assertEquals(0.70f, stepFileViewerFontScale(0.70f, -0.10f))
+        assertEquals(1.00f, stepFileViewerFontScale(0.90f, +0.10f))
+        assertEquals(1.30f, stepFileViewerFontScale(1.30f, +0.10f))
+        assertEquals("70%", formatFileViewerFontScalePercent(0.50f))
+        assertEquals("90%", formatFileViewerFontScalePercent(0.90f))
+        assertEquals("130%", formatFileViewerFontScalePercent(1.90f))
+    }
+
+    @Test
+    fun previewableImagePathMatchesRasterImagesOnly() {
+        assertTrue(isPreviewableImagePath("/brain/uuid/mockup.PNG"))
+        assertTrue(isPreviewableImagePath("/brain/uuid/photo.jpg?v=1#top"))
+        assertTrue(isPreviewableImagePath("assets/banner.webp"))
+        assertTrue(isPreviewableImagePath("anim.gif"))
+        assertFalse(isPreviewableImagePath("icon.svg"))
+        assertFalse(isPreviewableImagePath("plan.md"))
+    }
 }

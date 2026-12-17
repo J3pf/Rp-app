@@ -53,6 +53,7 @@ object SettingsKeys {
     const val K_AGENTS_VIEW_MODE = "agents_view_mode"
     const val K_PINNED_AGENTS = "pinnedAgents"
     const val K_PROMPT_SNIPPETS = "promptSnippets"
+    const val K_FILE_VIEWER_FONT_SCALE = "fileViewerFontScale"
 
     val ALL_NAMES =
         listOf(
@@ -75,6 +76,7 @@ object SettingsKeys {
             K_AGENTS_VIEW_MODE,
             K_PINNED_AGENTS,
             K_PROMPT_SNIPPETS,
+            K_FILE_VIEWER_FONT_SCALE,
         )
 
     val SELECTED = stringPreferencesKey(K_SELECTED_CONTEXT)
@@ -96,6 +98,7 @@ object SettingsKeys {
     val AGENTS_VIEW_MODE = stringPreferencesKey(K_AGENTS_VIEW_MODE)
     val PINNED_AGENTS = stringSetPreferencesKey(K_PINNED_AGENTS)
     val PROMPT_SNIPPETS = stringPreferencesKey(K_PROMPT_SNIPPETS)
+    val FILE_VIEWER_FONT_SCALE = floatPreferencesKey(K_FILE_VIEWER_FONT_SCALE)
 }
 
 class DataStoreSettingsStore(
@@ -122,6 +125,9 @@ class DataStoreSettingsStore(
                     mutedAgents = p[SettingsKeys.MUTED_AGENTS] ?: emptySet(),
                     appTheme = p[SettingsKeys.APP_THEME] ?: "auto",
                     chatFontScale = (p[SettingsKeys.CHAT_FONT_SCALE] ?: 1.0f).coerceIn(0.80f, 1.45f),
+                    fileViewerFontScale =
+                        (p[SettingsKeys.FILE_VIEWER_FONT_SCALE] ?: AppSettings.DEFAULT_FILE_VIEWER_FONT_SCALE)
+                            .coerceIn(AppSettings.MIN_FILE_VIEWER_FONT_SCALE, AppSettings.MAX_FILE_VIEWER_FONT_SCALE),
                     chatMessageSpacing = p[SettingsKeys.CHAT_MESSAGE_SPACING] ?: "normal",
                     selectedMeshMachine = p[SettingsKeys.MESH_SELECTED_MACHINE],
                     selectedMeshGroup = p[SettingsKeys.MESH_SELECTED_GROUP],
@@ -154,6 +160,12 @@ class DataStoreSettingsStore(
     override suspend fun setAppTheme(v: String) = edit { it[SettingsKeys.APP_THEME] = v }
 
     override suspend fun setChatFontScale(v: Float) = edit { it[SettingsKeys.CHAT_FONT_SCALE] = v.coerceIn(0.80f, 1.45f) }
+
+    override suspend fun setFileViewerFontScale(v: Float) =
+        edit {
+            it[SettingsKeys.FILE_VIEWER_FONT_SCALE] =
+                v.coerceIn(AppSettings.MIN_FILE_VIEWER_FONT_SCALE, AppSettings.MAX_FILE_VIEWER_FONT_SCALE)
+        }
 
     override suspend fun setChatMessageSpacing(v: String) = edit { it[SettingsKeys.CHAT_MESSAGE_SPACING] = v }
 

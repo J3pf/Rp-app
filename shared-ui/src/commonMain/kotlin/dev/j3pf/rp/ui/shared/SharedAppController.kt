@@ -3143,6 +3143,10 @@ class SharedAppController(
         scope.launch { settingsStore.setChatFontScale(scale) }
     }
 
+    fun setFileViewerFontScale(scale: Float) {
+        scope.launch { settingsStore.setFileViewerFontScale(scale) }
+    }
+
     fun setChatMessageSpacing(spacing: String) {
         scope.launch { settingsStore.setChatMessageSpacing(spacing) }
     }

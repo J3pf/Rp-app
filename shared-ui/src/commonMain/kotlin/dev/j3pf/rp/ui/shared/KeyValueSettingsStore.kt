@@ -90,6 +90,11 @@ class KeyValueSettingsStore(
         update(SettingsKeys.K_CHAT_FONT_SCALE, clamped.toString()) { copy(chatFontScale = clamped) }
     }
 
+    override suspend fun setFileViewerFontScale(v: Float) {
+        val clamped = v.coerceIn(AppSettings.MIN_FILE_VIEWER_FONT_SCALE, AppSettings.MAX_FILE_VIEWER_FONT_SCALE)
+        update(SettingsKeys.K_FILE_VIEWER_FONT_SCALE, clamped.toString()) { copy(fileViewerFontScale = clamped) }
+    }
+
     override suspend fun setChatMessageSpacing(v: String) {
         update(SettingsKeys.K_CHAT_MESSAGE_SPACING, v) { copy(chatMessageSpacing = v) }
     }
@@ -173,6 +178,9 @@ class KeyValueSettingsStore(
                 runCatching { RpJson.decodeFromString(ListSerializer(String.serializer()), raw) }.getOrNull()
             } ?: AppSettings.DEFAULT_PROMPT_SNIPPETS
         val scale = backing.getString(SettingsKeys.K_CHAT_FONT_SCALE)?.toFloatOrNull() ?: 1.0f
+        val fileViewerScale =
+            backing.getString(SettingsKeys.K_FILE_VIEWER_FONT_SCALE)?.toFloatOrNull()
+                ?: AppSettings.DEFAULT_FILE_VIEWER_FONT_SCALE
         return AppSettings(
             selectedContext = backing.getString(SettingsKeys.K_SELECTED_CONTEXT) ?: AppSettings.ALL,
             directPush = backing.getString(SettingsKeys.K_DIRECT_PUSH)?.toBooleanStrictOrNull() ?: true,
@@ -186,6 +194,11 @@ class KeyValueSettingsStore(
             mutedAgents = mutedSet,
             appTheme = backing.getString(SettingsKeys.K_APP_THEME) ?: "auto",
             chatFontScale = scale.coerceIn(0.80f, 1.45f),
+            fileViewerFontScale =
+                fileViewerScale.coerceIn(
+                    AppSettings.MIN_FILE_VIEWER_FONT_SCALE,
+                    AppSettings.MAX_FILE_VIEWER_FONT_SCALE,
+                ),
             chatMessageSpacing = backing.getString(SettingsKeys.K_CHAT_MESSAGE_SPACING) ?: "normal",
             selectedMeshMachine = backing.getString(SettingsKeys.K_MESH_SELECTED_MACHINE),
             selectedMeshGroup = backing.getString(SettingsKeys.K_MESH_SELECTED_GROUP),

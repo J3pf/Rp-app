@@ -59,6 +59,8 @@ interface SettingsStore {
 
     suspend fun setPromptSnippets(snippets: List<String>) {}
 
+    suspend fun setFileViewerFontScale(v: Float) {}
+
     /** Clears EVERY key (logout path, SE-05). */
     suspend fun wipe()
 }
