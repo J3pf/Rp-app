@@ -86,6 +86,10 @@ actual fun SandboxedHtmlPreview(
                     webView.loadDataWithBaseURL("about:blank", document, "text/html", "UTF-8", null)
                 }
             },
+            onRelease = { webView ->
+                webView.stopLoading()
+                webView.destroy()
+            },
         )
     }
 }

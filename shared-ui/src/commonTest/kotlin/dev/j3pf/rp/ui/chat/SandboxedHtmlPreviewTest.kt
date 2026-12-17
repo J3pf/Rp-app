@@ -9,12 +9,15 @@ class SandboxedHtmlPreviewTest {
     fun sandboxedHtmlStripsScriptsAndMetaTagsAndInjectsStrictCsp() {
         val doc =
             buildSandboxedHtmlDocument(
-                html = "<meta http-equiv=\"refresh\" content=\"0;url=https://evil.example\"><h1>Hola</h1><script>alert(1)</script>",
+                html =
+                    "<meta http-equiv=\"refresh\" content=\"0;url=https://evil.example\">" +
+                        "<h1>Hola</h1><script>alert(1)</script><script src=\"https://x.test/a.js\">",
                 css = "body { color: red; } </style><script>evil()</script>",
             )
-        assertTrue(doc.contains("default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;"))
+        assertTrue(doc.contains("default-src 'none'; base-uri 'none'; form-action 'none';"))
+        assertTrue(doc.contains("object-src 'none'; frame-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;"))
         assertTrue(doc.contains("<h1>Hola</h1>"))
-        assertFalse(doc.contains("<script>alert(1)</script>"))
+        assertFalse(doc.contains("<script"))
         assertFalse(doc.contains("https://evil.example"))
         assertFalse(doc.contains("</style><script>"))
     }

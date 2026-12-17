@@ -2174,6 +2174,26 @@ class SharedAppController(
         if (!target.online || target.redacted) {
             return Result.failure(IllegalStateException("Control Gentle no disponible para esta sesión"))
         }
+        val authPrompt =
+            gentleControlBiometricPrompt(
+                action = req.action,
+                mode = req.mode,
+                enabled = req.enabled,
+                scope = req.scope,
+                profileMode = req.profileMode,
+                policy = req.policy,
+            )
+        if (authPrompt != null) {
+            when (biometricAuthorizer.authenticate(authPrompt.first, authPrompt.second)) {
+                BiometricAuthResult.OK -> {}
+                BiometricAuthResult.UNAVAILABLE ->
+                    return Result.failure(
+                        IllegalStateException("Configura un bloqueo de pantalla para autorizar esta acción"),
+                    )
+                BiometricAuthResult.FAILED ->
+                    return Result.failure(IllegalStateException("Autenticación biométrica cancelada"))
+            }
+        }
         return when (
             val reply =
                 wsClient.request(
@@ -3652,6 +3672,7 @@ fun gentleControlBiometricPrompt(
     enabled: Boolean? = null,
     scope: String? = null,
     profileMode: String? = null,
+    policy: String? = null,
 ): Pair<String, String>? =
     when (action) {
         "set_permission_mode" -> {
@@ -3676,6 +3697,14 @@ fun gentleControlBiometricPrompt(
                 "Cambiar perfil por defecto" to "Autoriza establecer este perfil para nuevas sesiones"
             } else {
                 null
+            }
+        }
+        "set_background_subagents" -> {
+            val normalized = policy?.trim()?.lowercase()
+            if (normalized == "off") {
+                null
+            } else {
+                "Subagentes en segundo plano" to "Autoriza habilitar subagentes autónomos en segundo plano"
             }
         }
         else -> null

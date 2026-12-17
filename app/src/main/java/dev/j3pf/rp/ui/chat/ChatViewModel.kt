@@ -919,6 +919,26 @@ class ChatViewModel
             if (state.value.readOnly || !agent.online || agent.redacted) {
                 return Result.failure(IllegalStateException("Control Gentle no disponible para esta sesión"))
             }
+            val authPrompt =
+                gentleControlBiometricPrompt(
+                    action = req.action,
+                    mode = req.mode,
+                    enabled = req.enabled,
+                    scope = req.scope,
+                    profileMode = req.profileMode,
+                    policy = req.policy,
+                )
+            if (authPrompt != null) {
+                when (gate.authenticate(authPrompt.first, authPrompt.second)) {
+                    dev.j3pf.rp.data.ports.BiometricAuthResult.OK -> {}
+                    dev.j3pf.rp.data.ports.BiometricAuthResult.UNAVAILABLE ->
+                        return Result.failure(
+                            IllegalStateException("Configura un bloqueo de pantalla para autorizar esta acción"),
+                        )
+                    dev.j3pf.rp.data.ports.BiometricAuthResult.FAILED ->
+                        return Result.failure(IllegalStateException("Autenticación biométrica cancelada"))
+                }
+            }
             return when (val r = hostRepo.agentControl(req.copy(agentId = agent.agentId))) {
                 is HostResult.Ok -> Result.success(r.value)
                 is HostResult.Failed -> Result.failure(IllegalStateException(r.message))

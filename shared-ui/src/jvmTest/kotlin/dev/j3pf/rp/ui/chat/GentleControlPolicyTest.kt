@@ -8,6 +8,7 @@ import dev.j3pf.rp.data.ports.SettingsStore
 import dev.j3pf.rp.data.repo.AppSettings
 import dev.j3pf.rp.data.secure.EncryptedKeyValueSecretStore
 import dev.j3pf.rp.data.secure.InMemorySecretKeyValueBacking
+import dev.j3pf.rp.protocol.AgentControlRequest
 import dev.j3pf.rp.protocol.AgentStatus
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.NotifyPrefs
@@ -85,6 +86,9 @@ class GentleControlPolicyTest {
         assertNotNull(gentleControlBiometricPrompt("set_review_mode", enabled = null, scope = "clone"))
         assertNull(gentleControlBiometricPrompt("apply_profile", profileMode = "session"))
         assertNotNull(gentleControlBiometricPrompt("apply_profile", profileMode = "default"))
+        assertNull(gentleControlBiometricPrompt("set_background_subagents", policy = "off"))
+        assertNotNull(gentleControlBiometricPrompt("set_background_subagents", policy = "on"))
+        assertNotNull(gentleControlBiometricPrompt("set_background_subagents", policy = null))
     }
 
     @Test
@@ -127,11 +131,23 @@ class GentleControlPolicyTest {
                     val permRes = controller.setGentlePermissionMode(onlineAgent, "yolo")
                     val revRes = controller.setGentleReviewMode(onlineAgent, enabled = false, scope = "clone")
                     val profRes = controller.applyGentleProfile(onlineAgent, "fast", profileMode = "default")
+                    val directPermRes =
+                        controller.runGentleControlAction(
+                            onlineAgent,
+                            AgentControlRequest(agentId = "", action = "set_permission_mode", mode = "super-yolo"),
+                        )
+                    val directBgRes =
+                        controller.runGentleControlAction(
+                            onlineAgent,
+                            AgentControlRequest(agentId = "", action = "set_background_subagents", policy = "on"),
+                        )
 
                     assertTrue(permRes.isFailure)
                     assertTrue(revRes.isFailure)
                     assertTrue(profRes.isFailure)
-                    assertEquals(3, authCalls)
+                    assertTrue(directPermRes.isFailure)
+                    assertTrue(directBgRes.isFailure)
+                    assertEquals(5, authCalls)
                     assertTrue("Expected zero frames on $result, got $sentFrames", sentFrames.isEmpty())
                 } finally {
                     scope.cancel()

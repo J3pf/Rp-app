@@ -3,7 +3,8 @@ package dev.j3pf.rp.ui.chat
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 
-private val SCRIPT_BLOCK_RE = Regex("<script\\b[^>]*>[\\s\\S]*?</script>", RegexOption.IGNORE_CASE)
+private val SCRIPT_BLOCK_RE = Regex("<script\\b[^>]*>[\\s\\S]*?</script\\s*>", RegexOption.IGNORE_CASE)
+private val SCRIPT_OPEN_RE = Regex("<script\\b[^>]*>", RegexOption.IGNORE_CASE)
 private val META_TAG_RE = Regex("<meta\\b[^>]*>", RegexOption.IGNORE_CASE)
 private val STYLE_CLOSE_RE = Regex("</style", RegexOption.IGNORE_CASE)
 
@@ -17,14 +18,24 @@ fun buildSandboxedHtmlDocument(
     darkSurfaceHex: String = "#11161D",
     textHex: String = "#E6EDF3",
 ): String {
-    val cleanHtml = html.replace(SCRIPT_BLOCK_RE, "").replace(META_TAG_RE, "")
-    val cleanCss = css.orEmpty().replace(STYLE_CLOSE_RE, "/* blocked */")
+    val cleanHtml =
+        html
+            .replace(SCRIPT_BLOCK_RE, "")
+            .replace(SCRIPT_OPEN_RE, "")
+            .replace(META_TAG_RE, "")
+    val cleanCss =
+        css
+            .orEmpty()
+            .replace(STYLE_CLOSE_RE, "/* blocked */")
+            .replace(SCRIPT_BLOCK_RE, "")
+            .replace(SCRIPT_OPEN_RE, "")
     return buildString {
         append("<!doctype html><html><head><meta charset=\"utf-8\">")
         append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
         append(
             "<meta http-equiv=\"Content-Security-Policy\" " +
-                "content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;\">",
+                "content=\"default-src 'none'; base-uri 'none'; form-action 'none'; " +
+                "object-src 'none'; frame-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;\">",
         )
         append("<style>")
         append("html,body{margin:0;padding:10px;background:$darkSurfaceHex;color:$textHex;")
