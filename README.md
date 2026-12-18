@@ -2,7 +2,7 @@
 
 Kotlin Multiplatform + Compose Multiplatform (KMP/CMP) mobile client for **Android and iOS** (phones, tablets, foldables, and iPads) to monitor and control [Pi](https://github.com/earendil-works/pi) and bridged coding agents (Antigravity, Claude Code, Codex, OpenCode, and shell sessions) via a central **RP** relay or zero-infrastructure **Direct Mode** (`/rp serve`).
 
-> **Release**: **`v0.12.2`** · Recommended siblings (GitHub Releases; neither package is published on npm): [`Rp-relay` `v0.12.1`](https://github.com/J3pf/Rp-relay) · [`Rp-plugin` `v0.8.1`](https://github.com/J3pf/Rp-plugin).
+> **Release**: **`v0.14.2`** · Recommended siblings (GitHub Releases; neither package is published on npm): [`Rp-relay` `v0.13.0`](https://github.com/J3pf/Rp-relay) · [`Rp-plugin` `v0.10.1`](https://github.com/J3pf/Rp-plugin).
 
 ## Documentation
 
@@ -32,25 +32,26 @@ Kotlin Multiplatform + Compose Multiplatform (KMP/CMP) mobile client for **Andro
 - **Live sync indicator**: Reopened or reconnected cached chats show a debounced `SyncingBanner` while catching up with fresh history.
 - **In-chat search & filters**: Full-thread search with match highlighting, `1/N` counter, and `↑`/`↓` match navigation, plus tool-call filtering and per-agent drafts.
 - **Inline image attachments & crop/rotate**: Picking an image opens `ImagePreviewCropDialog` for free-form cropping and 90° clockwise rotation before staging; sent messages render inline thumbnails with local caching and on-demand blob download.
-- **Hands-free voice & Thought-to-Prompt**: Text-to-speech playback (`PlatformTtsSpeaker`) with adjustable speech rate, optional auto-send, and an editable *Thought-to-Prompt* voice draft buffer in `HandsFreeControlBar`.
+- **Hands-free voice & Thought-to-Prompt**: Text-to-speech playback (`PlatformTtsSpeaker`) with adjustable speech rate, live capture waveform animation, optional auto-send, and an editable *Thought-to-Prompt* voice draft buffer in `HandsFreeControlBar`.
+- **Editable queued message tray & dynamic Model Picker**: Queue follow-up/steer messages while an agent is working in a compact tray above `ChatComposer` with tap-to-edit (pulls back into the composer without interrupting the turn) and `"Enviar ahora"` (aborts and dispatches immediately); switch models live from `ChatTopBar` (even on turn 0) or `ChatToolsSheet` via the searchable, provider-grouped `ModelPickerSheet` showing reasoning badges and per-1M pricing.
 - **Saved prompt snippets & composer `+`**: Insert or manage reusable prompt snippets via `PromptSnippetsSheet` directly from the composer `+` menu, with downward-clamped `RpModalBottomSheet` gestures preventing Material 3 `1.4.0` sheet bounce loops.
 - **Launcher-aware slash commands**: `SlashCommandCatalog` dynamically adapts command lists, quick shortcuts, and sub-suggestions for `PI`, `ANTIGRAVITY`, `CLAUDE`, `GENTLE_SHELL` (including `gentle-shell-desktop` and `gentle-shell-server`), `CODEX`, and `TERMINAL` (including `/thinking`, `/model`, and `/term` quick keys).
-- **Native Generative UI (`gentle_ui`)**: `GentleUiCard` renders all 12 `gentle_ui` surfaces (`checklist`, `table`, `chart`, `kanban`, `review`, `timeline`, `form`, `diagram`, `sequence`, `erd`, `state`, `html`) natively on Android and iOS with fullscreen inspection and interactive `checklist` / `form` submission back to chat.
+- **Native Generative UI (`gentle_ui`) & Sandboxed HTML**: `GentleUiCard` renders all 12 `gentle_ui` surfaces natively with structured `/gentle-ui:event` dispatch (interactive per-hunk `review` unblocking `wait: true`, `checklist` Run/Stop, `kanban` column move + dispatch, and `form` submission), Compose `Canvas` visual diagrams (`diagram`, `sequence`, `erd`, `state`), and a strict-CSP read-only Android `WebView` (`SandboxedHtmlPreview`, JS/network/file/navigation blocked, pinch-to-zoom when expanded).
 
 ### Host Workspace Control & File Operations
 - **PC-to-mobile file export (`host.file_export`)**: Export and download workspace files directly from `DiffSheet` or `ChatTopBar`, verified with SHA-256 (`sha256Hex`) before saving or handing off to the native iOS ShareSheet (`UIActivityViewController`).
-- **Remote file browser, Diff commenting & Engram memory (`FileBrowserSheet`, `DiffSheet`, `MemoryBrowserSheet`)**: Browse and read repository files (`host.files.list`, `host.file.read`), query persistent **Engram** observations (`host.memory.query` — available on any online unredacted agent when the PC runs `engram run -d` / `engram serve 7437`) and cite them in chat, and review structured Git diffs (`DiffSheet`) with a hunk-by-hunk `"Comentar"` chip and explicit confirmation before `host.git_discard`.
-- **Gentle Control Plane (`GentleControlSheet`)**: One-tap header mode badge (`NORMAL`/`AUTO`/`YOLO`/`SUPER-YOLO`) or menu entry for Gentle Shell, Gentle Shell Desktop, and `gentle-shell-server` sessions: switch permission modes, toggle RDD review mode (`clone`/`global`), apply/clear model profiles, switch recent sessions, and stop active subagents (with live auto-refresh). Escalating permissions beyond `normal`, disabling RDD review, or changing the default profile requires fail-closed biometric authentication.
-- **Gentle Shell Desktop workspaces**: `NewAgentContent` surfaces named Gentle Shell Desktop workspaces (`host.dirs.workspaces` via `gsd workspace list --json`) as one-tap directory chips alongside `herdr`, **Superlogical Rex** (`rex`), and `tmux`.
+- **Remote file browser, Persistent Zoom, Diff commenting & Engram memory (`FileBrowserSheet`, `FileViewerSheet`, `DiffSheet`, `MemoryBrowserSheet`)**: Browse and read repository files (`host.files.list`, `host.file.read`) with persisted `A-`/`A+` text zoom (`fileViewerFontScale`) and fullscreen `file://` raster image preview, query persistent **Engram** observations (`host.memory.query` — available on any online unredacted agent when the PC runs `engram run -d` / `engram serve 7437`) and cite them in chat, and review structured Git diffs (`DiffSheet`) with a hunk-by-hunk `"Comentar"` chip and explicit confirmation before `host.git_discard`.
+- **Gentle Control Plane (`GentleControlSheet`) & `gentle-shell-server` (`GentleServerSheet`)**: One-tap header mode badge (`NORMAL`/`AUTO`/`YOLO`/`SUPER-YOLO`) or menu entry for Gentle Shell, Gentle Shell Desktop, and `gentle-shell-server` sessions: switch permission modes, toggle RDD review mode (`clone`/`global`), apply/clear model profiles, switch recent sessions, inspect subagent threads and cancel subagents, view background jobs (styled scrollable logs + cancel), inspect session-scoped changes (color-coded `+`/`-`/`@@` diffs), toggle 2-step background subagent policy, and check update status (gated by `desktopRpcAvailable` and fail-closed biometric auth). From Agents, `GentleServerSheet` wakes/hibernates/closes `gentle-shell-server` sessions (with direct `"Abrir chat"` handoff) and manages Private Bots, assignments, replies, and daily schedules.
+- **Gentle Shell Desktop workspaces & "Continue Last Session"**: `NewAgentContent` surfaces named Gentle Shell Desktop workspaces (`host.dirs.workspaces`), a `"Continuar última sesión"` toggle (`continueLast` → `--continue` / `resume --last`), `piquota` launcher headroom recommendations, and isolated `.rp-worktrees/` git worktrees across `herdr`, **Superlogical Rex** (`rex`), and `tmux`.
 - **Live terminal (`LiveTerminalSheet`)**: Stream terminal snapshots (`host.term.snapshot` with ETag `ifNoneMatch` polling), send quick keys (`Ctrl+C`, `Esc`, `Tab`, arrows, `Enter`) and input (`host.term.input`) protected by a 60-second in-memory biometric unlock window (`TermUnlockWindow`), or use the collapsible `/term` quick-key bar in the composer.
 - **Dev server ports & localhost preview**: Live `devPorts` chips in chat and multitask cards trigger `host.preview.open` to inspect local dev servers from the phone.
 - **Worktree lifecycle & backends**: Spawn agents in isolated `.rp-worktrees/` git worktrees, surface worktree badges and dedicated cleanup UI (`host.worktree.remove`) on `AgentCard`, `ChatTopBar`, and `ChatToolsSheet`, and manage sessions across `herdr`, **Superlogical Rex** (`rex`), and `tmux`.
 
 ### Agent Inbox, Gallery, Multitasking & Adaptive Layouts
-- **List ↔ 2×2 Gallery, Pinned Agents & Multitask Switcher**: Toggle between the compact List view and a persisted 2×2 dark mini-terminal Gallery (`AGENTS_VIEW_GALLERY`), pin favorite agents locally across Home and the 2×2 `MultitaskSwitcherOverlay`, and jump between active sessions from chat.
+- **List ↔ 2×2 Gallery, Collapsible Project Groups, Pinned Agents & Multitask Switcher**: Toggle between compact List view, persisted collapsible **Project Groups** (`agents_group_by_project`, folding `.rp-worktrees/` under their parent repository with aggregated status dots), and a persisted 2×2 dark mini-terminal Gallery (`AGENTS_VIEW_GALLERY`, with draw-phase animation clocks), pin favorite agents locally, and jump between active sessions from chat.
 - **Quick filters & launcher badges**: Separated `SessionQuickFilter` chips (`ALL`, `ACTIVE`, `AGY`, `PI`, `CLAUDE`, `CODEX`) alongside external launcher recognition (`opencode`, `gemini`, `copilot`, `gentle-shell-server`), preserving Herdr visual tab order while pinning open prompts first.
 - **Adaptive master-detail layout**: Tablets, foldables, and wide landscape viewports render a split-pane Agents + Chat view with a `NavigationRail` (`isMasterDetailWidth`).
-- **Agent State Visuals & Telemetry**: State-driven animated borders (`working` cyan comet, `done` emerald glow, `waiting` amber pulse) driven by a low-power shared clock, OSC 7501 progress (`AgentSummary.progress` `0..100`) on `AgentCard` and 2×2 `AgentGalleryTile`, model/context progress strip (`contextTokens`/`contextWindow`/`contextPercent`), `activeTask`, `gitDirty`, and a collapsible `QuotaDynamicIsland` (`piquota`).
+- **Agent State Visuals & Telemetry**: Dark Precision state-driven animated borders (`working` cyan comet, `done` 5h emerald breathing glow, `waiting` amber pulse) driven by a shared draw-phase clock, OSC 7501 progress (`AgentSummary.progress` `0..100`) on `AgentCard` and 2×2 `AgentGalleryTile`, model/context progress strip (`contextTokens`/`contextWindow`/`contextPercent`), `activeTask`, `gitDirty`, and typed `piquota` v0.17 quota cards (sparklines, burn rate, pace, spend, `resetCredits`, provenance, and best-headroom recommendation).
 
 ### Agent Mesh & Subagents
 - **Hierarchical org-chart topology**: Reingold–Tilford tidy-tree layout (`MeshLayoutEngine`) with orthogonal bus connectors, live `mesh.comm` particles, compact leaf lists, pan/pinch-zoom, recentering, and an accessible list view.
@@ -67,14 +68,14 @@ Kotlin Multiplatform + Compose Multiplatform (KMP/CMP) mobile client for **Andro
 
 ## Download and Install
 
-1. **Download the APK (`v0.12.2`)**:
-   - Release page: **[RP App v0.12.2 — GitHub Releases](https://github.com/J3pf/Rp-app/releases/tag/v0.12.2)**
-   - Direct-channel APK (no Google services): **[rp-v0.12.2-direct.apk](https://github.com/J3pf/Rp-app/releases/download/v0.12.2/rp-v0.12.2-direct.apk)**
+1. **Download the APK (`v0.14.2`)**:
+   - Release page: **[RP App v0.14.2 — GitHub Releases](https://github.com/J3pf/Rp-app/releases/tag/v0.14.2)**
+   - Direct-channel APK (no Google services): **[rp-v0.14.2-direct.apk](https://github.com/J3pf/Rp-app/releases/download/v0.14.2/rp-v0.14.2-direct.apk)**
 2. **Install on Android**:
    - **On device**: Open the downloaded APK and allow unknown-app installation if prompted.
    - **Via ADB**:
      ```bash
-     adb install -r rp-v0.12.2-direct.apk
+     adb install -r rp-v0.14.2-direct.apk
      ```
 3. **Pair your phone**:
    - **Direct Mode (no relay server)**: Run `/rp serve` inside Pi and scan the QR code.
@@ -134,7 +135,7 @@ iosApp/       Xcode iOS 16+ host app (NSAllowsLocalNetworking) + NotificationSer
   - `PlatformTtsSpeaker.ios.kt`, `PlatformImageDecoder.ios.kt`, `QrScannerView.ios.kt` (`AVFoundation`), `IosPushRegistrationBridge.ios.kt`, and `MainViewController.kt`.
 - **`iosApp/`**: SwiftUI entry point (`iOSApp.swift`) wiring `KeychainStoreHelper`, `CryptoKitAeadHelper`, `NWPathMonitor`, privacy cover (`flagSecure`), and APNs token registration, plus `NotificationService` (`ServiceExtension.swift`) decrypting `{k,n,c}` relay push envelopes with `CryptoKit.AES.GCM` (AAD `rp1`) and `promptId` deduplication.
 
-On Linux, `:protocol:compileIosMainKotlinMetadata`, `:relay-client:compileIosMainKotlinMetadata`, `:data-core:compileIosMainKotlinMetadata`, and `:shared-ui:compileIosMainKotlinMetadata` verify `iosMain` compilation against Apple platform metadata alongside JVM/Android tests. Full Xcode framework linking and arm64 Simulator tests run on macOS via `.github/workflows/ios.yml` and `.github/workflows/testflight.yml`.
+On Linux, `:protocol:compileIosMainKotlinMetadata`, `:relay-client:compileIosMainKotlinMetadata`, `:data-core:compileIosMainKotlinMetadata`, and `:shared-ui:compileIosMainKotlinMetadata` verify `iosMain` compilation against Apple platform metadata alongside JVM/Android tests. Full Xcode framework linking and arm64 Simulator tests run on macOS via manual `workflow_dispatch` on `.github/workflows/ios.yml` and `.github/workflows/testflight.yml`.
 
 ## Related Projects
 
