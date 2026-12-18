@@ -3,6 +3,23 @@
 All notable changes to **Rp-app** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.15.0] - 2026-12-17
+
+### Added
+- **Gentle Shell v0.1.37 Deep Integration**:
+  - Structured `/gentle-ui:event` actions in `GentleUiCard` (interactive per-hunk `review` unblocking `wait: true`, `checklist` Run/Stop, `kanban` dispatch, `form` submit), Compose `Canvas` visual diagrams (`diagram`, `sequence`, `erd`, `state`), and strict-CSP `SandboxedHtmlPreview` Android `WebView` with pinch-to-zoom when expanded.
+  - `GentleServerSheet` for waking/hibernating/closing `gentle-shell-server` sessions (with direct `"Abrir chat"` handoff) and managing Private Bots, assignments, replies, and daily schedules.
+  - Expanded `GentleControlSheet` (`desktop-rpc/v1` gated by `desktopRpcAvailable` and fail-closed biometric auth): background jobs with scrollable output + cancel, session-scoped changes with color-coded `+`/`-`/`@@` diffs, subagent thread drilldown, 2-step background subagent policy, and update status.
+  - Editable queued-message tray above `ChatComposer` (`MessageQueueHelper`) with tap-to-edit and `"Enviar ahora"` (abort + immediate send).
+  - Searchable, provider-grouped `ModelPickerSheet` with reasoning badges and per-1M pricing (accessible from `ChatTopBar` even on turn 0 and from `ChatToolsSheet`).
+  - `"Continuar última sesión"` (`continueLast`) toggle in `NewAgentContent` and persisted collapsible Project Groups (`agents_group_by_project`) in `AgentsContent`.
+- **Typed `piquota v0.17` UI & File Viewer Upgrades**: Renders sparklines, burn rate, pace, spend, `resetCredits`, and launcher recommendations; adds persisted `A-`/`A+` zoom (`fileViewerFontScale`) in `FileViewerSheet` / `FileBrowserSheet` and fullscreen preview for `file://` raster image links.
+
+### Fixed & Improved
+- Preserves open `PromptCard` items across chat history replays.
+- Defers `AgentGalleryTile` animation clock reads to draw phase (`onDrawWithContent`) to prevent per-tick recomposition in 2×2 Gallery and Multitask Switcher.
+- Enforces biometric authorization on `runGentleControlAction` (including `set_background_subagents`) and hardens WebView CSP (`base-uri`, `form-action`, `object-src`, `frame-src`, `onRelease` cleanup).
+
 ## [0.14.2] - 2026-12-16
 
 ### Added
