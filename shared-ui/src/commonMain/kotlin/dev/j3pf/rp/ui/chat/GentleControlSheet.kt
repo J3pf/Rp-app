@@ -1,6 +1,7 @@
 package dev.j3pf.rp.ui.chat
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -1426,13 +1427,24 @@ private fun JobsSection(
                             }
                         }
                     }
-                    if (isExpanded && selectedOutput != null) {
+                    if (isExpanded) {
                         HorizontalDivider(color = surfaces.hairline)
-                        Text(
-                            text = selectedOutput.output.ifBlank { "(sin salida)" }.takeLast(3000),
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Surface(
+                            shape = RpShapes.extraSmall,
+                            color = surfaces.insetBlock,
+                            border = BorderStroke(1.dp, surfaces.hairline),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = selectedOutput.output.ifBlank { "(sin salida)" }.takeLast(3000),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier =
+                                    Modifier
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(8.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -1499,13 +1511,42 @@ private fun SessionChangesSection(
                             Text(if (isExpanded) "Ocultar" else "Diff")
                         }
                     }
-                    if (isExpanded && selectedDiff != null) {
+                    if (isExpanded) {
                         HorizontalDivider(color = surfaces.hairline)
-                        Text(
-                            text = selectedDiff.diff.ifBlank { "(sin diff)" }.take(4000),
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        val diffText = selectedDiff.diff.ifBlank { "(sin diff)" }.take(4000)
+                        val diffLines = remember(diffText) { diffText.lines() }
+                        Surface(
+                            shape = RpShapes.extraSmall,
+                            color = surfaces.insetBlock,
+                            border = BorderStroke(1.dp, surfaces.hairline),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier =
+                                    Modifier
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(1.dp),
+                            ) {
+                                for (line in diffLines) {
+                                    val lineColor =
+                                        when {
+                                            line.startsWith("+++") || line.startsWith("---") ->
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            line.startsWith("+") -> semantic.success
+                                            line.startsWith("-") -> semantic.danger
+                                            line.startsWith("@@") -> MaterialTheme.colorScheme.primary
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    Text(
+                                        text = line,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                                        color = lineColor,
+                                        softWrap = false,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

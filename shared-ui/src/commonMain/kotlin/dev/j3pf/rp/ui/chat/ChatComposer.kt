@@ -1098,7 +1098,7 @@ fun ChatComposer(
                                     monospace = true,
                                     onClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onToggleQuickShortcuts?.invoke()
+                                        onToggleQuickShortcuts.invoke()
                                     },
                                 )
                             }
