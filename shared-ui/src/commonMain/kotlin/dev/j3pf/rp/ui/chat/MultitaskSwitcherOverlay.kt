@@ -298,12 +298,13 @@ fun MultitaskSwitcherOverlay(
                             modifier = Modifier.fillMaxSize(),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
+                            val clockProvider = remember(clockMs) { { clockMs.longValue } }
                             MultitaskGridRow(
                                 agents = topRow,
                                 currentAgentId = currentAgentId,
                                 openPromptsByAgent = openPromptsByAgent,
                                 pinnedAgentIds = pinnedAgentIds,
-                                clockMs = clockMs.longValue,
+                                clockMsProvider = clockProvider,
                                 reducedMotion = reducedMotion,
                                 onSelectAgent = { id ->
                                     onDismiss()
@@ -323,7 +324,7 @@ fun MultitaskSwitcherOverlay(
                                 currentAgentId = currentAgentId,
                                 openPromptsByAgent = openPromptsByAgent,
                                 pinnedAgentIds = pinnedAgentIds,
-                                clockMs = clockMs.longValue,
+                                clockMsProvider = clockProvider,
                                 reducedMotion = reducedMotion,
                                 onSelectAgent = { id ->
                                     onDismiss()
@@ -467,7 +468,7 @@ private fun MultitaskGridRow(
     currentAgentId: String,
     openPromptsByAgent: Map<String, Prompt>,
     pinnedAgentIds: Set<String> = emptySet(),
-    clockMs: Long,
+    clockMsProvider: () -> Long,
     reducedMotion: Boolean,
     onSelectAgent: (String) -> Unit,
     onOpenPrompt: ((String) -> Unit)?,
@@ -484,7 +485,7 @@ private fun MultitaskGridRow(
                     agent = agent,
                     isCurrent = agent.agentId == currentAgentId,
                     openPrompt = openPromptsByAgent[agent.agentId],
-                    clockMs = clockMs,
+                    clockMsProvider = clockMsProvider,
                     reducedMotion = reducedMotion,
                     onClick = { onSelectAgent(agent.agentId) },
                     onOpenPrompt = onOpenPrompt,
@@ -539,7 +540,7 @@ fun AgentGalleryTile(
     agent: AgentSummary,
     isCurrent: Boolean,
     openPrompt: Prompt?,
-    clockMs: Long,
+    clockMsProvider: () -> Long,
     reducedMotion: Boolean,
     onClick: () -> Unit,
     onOpenPrompt: ((String) -> Unit)?,
@@ -566,21 +567,8 @@ fun AgentGalleryTile(
             else -> mutedColor
         }
 
-    val pulseAlpha =
-        if (reducedMotion || (!isWorking && !isWaiting && !isDone)) {
-            if (isCurrent) 0.92f else 0.35f
-        } else {
-            val periodMs =
-                when {
-                    isDone -> 5200.0
-                    isWaiting -> 2400.0
-                    else -> 3400.0
-                }
-            val wave = (0.5 + 0.5 * sin(2.0 * PI * (clockMs % periodMs.toLong()) / periodMs)).toFloat()
-            0.35f + 0.55f * wave
-        }
-
     val useNeonOrbit = isWorking && !reducedMotion && !isCurrent
+    val usePulsingBorder = !useNeonOrbit && !isCurrent && !reducedMotion && (isWaiting || isWorking || isDone)
     val cardContainerColor =
         if (isCurrent || isWorking || isWaiting) {
             surfaces.activeCard
@@ -589,7 +577,7 @@ fun AgentGalleryTile(
         }
     val cardBorder =
         when {
-            useNeonOrbit -> null
+            useNeonOrbit || usePulsingBorder -> null
             isCurrent ->
                 BorderStroke(
                     width = 1.5.dp,
@@ -602,73 +590,97 @@ fun AgentGalleryTile(
                             ),
                         ),
                 )
-            isWaiting || isWorking || isDone -> BorderStroke(1.5.dp, statusColor.copy(alpha = pulseAlpha))
+            isWaiting || isWorking || isDone -> BorderStroke(1.5.dp, statusColor.copy(alpha = 0.65f))
             else -> BorderStroke(1.dp, surfaces.hairline)
         }
     val neonOrbitModifier =
-        if (useNeonOrbit) {
-            Modifier.drawWithCache {
-                if (size.minDimension <= 0f) {
-                    return@drawWithCache onDrawWithContent { drawContent() }
-                }
-                val radius = (maxOf(size.width, size.height) * 0.62f).coerceAtLeast(1f)
-                val corner = CornerRadius(16.dp.toPx(), 16.dp.toPx())
-                val glowStroke = Stroke(width = 3.5.dp.toPx())
-                val coreStroke = Stroke(width = 1.6.dp.toPx())
-                val glowBrush =
-                    Brush.radialGradient(
-                        colors =
-                            listOf(
-                                Color(0xFF00E5FF).copy(alpha = 0.40f),
-                                Color(0xFF7C4DFF).copy(alpha = 0.22f),
-                                Color.Transparent,
-                            ),
-                        center = Offset.Zero,
-                        radius = (radius * 1.1f).coerceAtLeast(1f),
-                    )
-                val coreBrush =
-                    Brush.radialGradient(
-                        colors =
-                            listOf(
-                                Color(0xFFFFFFFF),
-                                Color(0xFF00E5FF),
-                                Color(0xFF818CF8),
-                                Color(0xFF00B0FF).copy(alpha = 0.18f),
-                            ),
-                        center = Offset.Zero,
-                        radius = radius,
-                    )
-                onDrawWithContent {
-                    drawContent()
-                    val orbit = cardOrbitPhase(clockMs, WORKING_ORBIT_PERIOD_MS)
-                    val angle = orbit * 2.0 * PI
-                    val cx = size.width * 0.5f + cos(angle).toFloat() * size.width * 0.55f
-                    val cy = size.height * 0.5f + sin(angle).toFloat() * size.height * 0.55f
-                    drawRoundRect(
-                        color = statusColor.copy(alpha = 0.26f),
-                        cornerRadius = corner,
-                        style = Stroke(width = 1.dp.toPx()),
-                    )
-                    translate(left = cx, top = cy) {
-                        drawRoundRect(
-                            brush = glowBrush,
-                            topLeft = Offset(-cx, -cy),
-                            size = size,
-                            cornerRadius = corner,
-                            style = glowStroke,
+        when {
+            useNeonOrbit ->
+                Modifier.drawWithCache {
+                    if (size.minDimension <= 0f) {
+                        return@drawWithCache onDrawWithContent { drawContent() }
+                    }
+                    val radius = (maxOf(size.width, size.height) * 0.62f).coerceAtLeast(1f)
+                    val corner = CornerRadius(16.dp.toPx(), 16.dp.toPx())
+                    val glowStroke = Stroke(width = 3.5.dp.toPx())
+                    val coreStroke = Stroke(width = 1.6.dp.toPx())
+                    val glowBrush =
+                        Brush.radialGradient(
+                            colors =
+                                listOf(
+                                    Color(0xFF00E5FF).copy(alpha = 0.40f),
+                                    Color(0xFF7C4DFF).copy(alpha = 0.22f),
+                                    Color.Transparent,
+                                ),
+                            center = Offset.Zero,
+                            radius = (radius * 1.1f).coerceAtLeast(1f),
                         )
+                    val coreBrush =
+                        Brush.radialGradient(
+                            colors =
+                                listOf(
+                                    Color(0xFFFFFFFF),
+                                    Color(0xFF00E5FF),
+                                    Color(0xFF818CF8),
+                                    Color(0xFF00B0FF).copy(alpha = 0.18f),
+                                ),
+                            center = Offset.Zero,
+                            radius = radius,
+                        )
+                    onDrawWithContent {
+                        drawContent()
+                        val orbit = cardOrbitPhase(clockMsProvider(), WORKING_ORBIT_PERIOD_MS)
+                        val angle = orbit * 2.0 * PI
+                        val cx = size.width * 0.5f + cos(angle).toFloat() * size.width * 0.55f
+                        val cy = size.height * 0.5f + sin(angle).toFloat() * size.height * 0.55f
                         drawRoundRect(
-                            brush = coreBrush,
-                            topLeft = Offset(-cx, -cy),
-                            size = size,
+                            color = statusColor.copy(alpha = 0.26f),
                             cornerRadius = corner,
-                            style = coreStroke,
+                            style = Stroke(width = 1.dp.toPx()),
+                        )
+                        translate(left = cx, top = cy) {
+                            drawRoundRect(
+                                brush = glowBrush,
+                                topLeft = Offset(-cx, -cy),
+                                size = size,
+                                cornerRadius = corner,
+                                style = glowStroke,
+                            )
+                            drawRoundRect(
+                                brush = coreBrush,
+                                topLeft = Offset(-cx, -cy),
+                                size = size,
+                                cornerRadius = corner,
+                                style = coreStroke,
+                            )
+                        }
+                    }
+                }
+
+            usePulsingBorder ->
+                Modifier.drawWithCache {
+                    val corner = CornerRadius(16.dp.toPx(), 16.dp.toPx())
+                    val borderStroke = Stroke(width = 1.5.dp.toPx())
+                    val periodMs =
+                        when {
+                            isDone -> 5200.0
+                            isWaiting -> 2400.0
+                            else -> 3400.0
+                        }
+                    val periodLong = periodMs.toLong()
+                    onDrawWithContent {
+                        drawContent()
+                        val wave = (0.5 + 0.5 * sin(2.0 * PI * (clockMsProvider() % periodLong) / periodMs)).toFloat()
+                        val alpha = 0.35f + 0.55f * wave
+                        drawRoundRect(
+                            color = statusColor.copy(alpha = alpha),
+                            cornerRadius = corner,
+                            style = borderStroke,
                         )
                     }
                 }
-            }
-        } else {
-            Modifier
+
+            else -> Modifier
         }
 
     val meta = remember(agent) { resolveAgentCardDisplayMetadata(agent) }

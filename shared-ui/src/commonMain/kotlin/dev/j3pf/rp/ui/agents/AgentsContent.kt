@@ -922,6 +922,7 @@ fun AgentsContent(
                                 isForeground = isForeground,
                             )
                         val cardClockMs = remember { mutableLongStateOf(0L) }
+                        val cardClockProvider = remember(cardClockMs) { { cardClockMs.longValue } }
                         LaunchedEffect(cardFrameMs) {
                             val stepMs = cardFrameMs ?: return@LaunchedEffect
                             while (true) {
@@ -975,7 +976,7 @@ fun AgentsContent(
                                                                     agent = agent,
                                                                     isCurrent = agent.agentId == selectedAgentId,
                                                                     openPrompt = state.openPromptsByAgent[agent.agentId],
-                                                                    clockMs = cardClockMs.longValue,
+                                                                    clockMsProvider = cardClockProvider,
                                                                     reducedMotion = reducedMotion,
                                                                     onClick = { onOpenChat(agent.agentId) },
                                                                     onOpenPrompt = onOpenPrompt,
