@@ -36,11 +36,11 @@ import dev.j3pf.rp.testClient
 import dev.j3pf.rp.ui.theme.RpTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
@@ -58,6 +58,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** T1a Gate A: JVM characterization of OB-5/OB-6 without pretending to exercise OS permission dialogs. */
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
 class OnboardingParityTest {
@@ -70,12 +71,10 @@ class OnboardingParityTest {
     private lateinit var settings: SettingsRepository
     private lateinit var pairViewModel: PairViewModel
     private lateinit var context: Application
-    private lateinit var mainDispatcher: kotlinx.coroutines.test.TestDispatcher
 
     @Before
     fun setUp() {
-        mainDispatcher = UnconfinedTestDispatcher()
-        Dispatchers.setMain(mainDispatcher)
+        Dispatchers.setMain(Dispatchers.Unconfined)
         buildHarness()
     }
 
@@ -121,11 +120,8 @@ class OnboardingParityTest {
             rule.onNodeWithText(batteryLabel).assertIsDisplayed()
             rule.onNodeWithText("Continuar").assertIsDisplayed().performClick()
             rule.runOnIdle { assertEquals(1, doneCalls) }
-            mainDispatcher.scheduler.advanceUntilIdle()
-            // Deadlock probe fix: collecting settings on the composing test's unconfined main left
-            // DataStoreImpl$data$1 blocked when the concurrent build shared the JVM's file cache.
-            // A retry loop on a real IO dispatcher reads the same DataStore atomically; the OB-6
-            // read is deterministic (each iteration starts from the store's freshest state).
+            // Dispatchers.Unconfined avoids starving DataStore's IO-to-callerContext transform
+            // when the test thread blocks waiting for the persisted value on slow CI runners.
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 withTimeout(60_000) { settings.settings.first { it.onboardingDone } }
             }
@@ -210,11 +206,8 @@ class OnboardingParityTest {
             rule.onNodeWithText("Permiso concedido ✓").assertIsDisplayed().assertIsNotEnabled()
             rule.onNodeWithText("Ahora no").assertIsDisplayed().performClick()
             rule.runOnIdle { assertEquals(1, doneCalls) }
-            mainDispatcher.scheduler.advanceUntilIdle()
-            // Deadlock probe fix: collecting settings on the composing test's unconfined main left
-            // DataStoreImpl$data$1 blocked when the concurrent build shared the JVM's file cache.
-            // A retry loop on a real IO dispatcher reads the same DataStore atomically; the OB-6
-            // read is deterministic (each iteration starts from the store's freshest state).
+            // Dispatchers.Unconfined avoids starving DataStore's IO-to-callerContext transform
+            // when the test thread blocks waiting for the persisted value on slow CI runners.
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 withTimeout(60_000) { settings.settings.first { it.onboardingDone } }
             }

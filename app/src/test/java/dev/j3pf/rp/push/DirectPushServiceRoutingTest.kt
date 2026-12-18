@@ -630,6 +630,8 @@ class DirectPushServiceRoutingTest {
             val server2 = okhttp3.mockwebserver.MockWebServer().also { it.start() }
             val server1SocketRef = java.util.concurrent.atomic.AtomicReference<okhttp3.WebSocket?>(null)
             val server2SocketRef = java.util.concurrent.atomic.AtomicReference<okhttp3.WebSocket?>(null)
+            val server1Opened = kotlinx.coroutines.CompletableDeferred<okhttp3.WebSocket>()
+            val server2Opened = kotlinx.coroutines.CompletableDeferred<okhttp3.WebSocket>()
             var directSocket: dev.j3pf.rp.data.net.ReconnectingSocket? = null
 
             try {
@@ -663,6 +665,7 @@ class DirectPushServiceRoutingTest {
                                 response: okhttp3.Response,
                             ) {
                                 server1SocketRef.set(webSocket)
+                                server1Opened.complete(webSocket)
                             }
                         },
                     ),
@@ -675,6 +678,7 @@ class DirectPushServiceRoutingTest {
                                 response: okhttp3.Response,
                             ) {
                                 server2SocketRef.set(webSocket)
+                                server2Opened.complete(webSocket)
                             }
                         },
                     ),
@@ -697,12 +701,13 @@ class DirectPushServiceRoutingTest {
                 withTimeout(5_000) {
                     ws.state.first { it == dev.j3pf.rp.data.net.ConnState.Connected }
                 }
-                val req1 = server1.takeRequest(5, java.util.concurrent.TimeUnit.SECONDS)!!
+                val req1 = kotlin.test.assertNotNull(server1.takeRequest(5, java.util.concurrent.TimeUnit.SECONDS))
                 assertEquals("Bearer tok-old", req1.getHeader("Authorization"))
 
                 // In-place re-pair commits new session before old server's 4001 close arrives.
                 secrets.set(newSession)
-                assertTrue(server1SocketRef.get()!!.close(4001, "revoked old device"))
+                val ws1 = withTimeout(5_000) { server1Opened.await() }
+                assertTrue(ws1.close(4001, "revoked old device"))
                 val staleFatal =
                     withTimeout(5_000) {
                         ws.state.first { it is dev.j3pf.rp.data.net.ConnState.Fatal }
@@ -717,11 +722,12 @@ class DirectPushServiceRoutingTest {
                 withTimeout(5_000) {
                     ws.state.first { it == dev.j3pf.rp.data.net.ConnState.Connected }
                 }
-                val req2 = server2.takeRequest(5, java.util.concurrent.TimeUnit.SECONDS)!!
+                val req2 = kotlin.test.assertNotNull(server2.takeRequest(5, java.util.concurrent.TimeUnit.SECONDS))
                 assertEquals("Bearer tok-new", req2.getHeader("Authorization"))
 
                 // Genuine 4001 on the current session MUST stop the service.
-                assertTrue(server2SocketRef.get()!!.close(4001, "revoked current device"))
+                val ws2 = withTimeout(5_000) { server2Opened.await() }
+                assertTrue(ws2.close(4001, "revoked current device"))
                 val genuineFatal =
                     withTimeout(5_000) {
                         ws.state.first { it is dev.j3pf.rp.data.net.ConnState.Fatal }
