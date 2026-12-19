@@ -5,10 +5,14 @@ import dev.j3pf.rp.data.net.ConnState
 import dev.j3pf.rp.protocol.AgentStatus
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.MachineSummary
+import dev.j3pf.rp.ui.agents.shouldShowAgentsLoadingSkeleton
+import dev.j3pf.rp.ui.agents.shouldShowAgentsSyncingCue
 import dev.j3pf.rp.ui.settings.EXPIRED_QUICK_TUNNEL_HINT
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class CommonTest {
     @Test
@@ -58,6 +62,98 @@ class CommonTest {
         assertEquals(
             "Token revocado · Vuelve a emparejar el dispositivo",
             connectionBannerMessage(ConnState.Fatal(4001, "Token revoked"), expiredQuickTunnel = true),
+        )
+    }
+
+    @Test
+    fun connectionBannerRetryEligibility() {
+        assertTrue(connectionBannerCanRetry(ConnState.Disconnected, expiredQuickTunnel = false, hasRetryCallback = true))
+        assertFalse(connectionBannerCanRetry(ConnState.Disconnected, expiredQuickTunnel = true, hasRetryCallback = true))
+        assertFalse(connectionBannerCanRetry(ConnState.Disconnected, expiredQuickTunnel = false, hasRetryCallback = false))
+        assertFalse(connectionBannerCanRetry(ConnState.Connecting, expiredQuickTunnel = false, hasRetryCallback = true))
+        assertFalse(connectionBannerCanRetry(ConnState.Connected, expiredQuickTunnel = false, hasRetryCallback = true))
+        assertFalse(connectionBannerCanRetry(ConnState.Fatal(4001, "revoked"), expiredQuickTunnel = false, hasRetryCallback = true))
+    }
+
+    @Test
+    fun connectionComposerHintMessages() {
+        assertNull(connectionComposerHintMessage(ConnState.Connected))
+        assertNull(connectionComposerHintMessage(ConnState.Fatal(4001, "Token revoked")))
+        assertNull(connectionComposerHintMessage(ConnState.Connecting, expiredQuickTunnel = true))
+        assertNull(connectionComposerHintMessage(ConnState.Disconnected, expiredQuickTunnel = true))
+        assertEquals(
+            "Reconectando con el relay… puedes escribir y se enviará al conectar",
+            connectionComposerHintMessage(ConnState.Connecting),
+        )
+        assertEquals(
+            "Sin conexión… reintentando automáticamente",
+            connectionComposerHintMessage(ConnState.Disconnected),
+        )
+    }
+
+    @Test
+    fun agentsConnectingSkeletonAndSyncingCueStates() {
+        assertTrue(
+            shouldShowAgentsLoadingSkeleton(
+                isLoading = false,
+                refreshing = false,
+                groupsEmpty = true,
+                conn = ConnState.Connecting,
+                expiredQuickTunnel = false,
+            ),
+        )
+        assertFalse(
+            shouldShowAgentsLoadingSkeleton(
+                isLoading = false,
+                refreshing = false,
+                groupsEmpty = true,
+                conn = ConnState.Connecting,
+                expiredQuickTunnel = true,
+            ),
+        )
+        assertFalse(
+            shouldShowAgentsLoadingSkeleton(
+                isLoading = false,
+                refreshing = false,
+                groupsEmpty = false,
+                conn = ConnState.Connecting,
+                expiredQuickTunnel = false,
+            ),
+        )
+        assertTrue(
+            shouldShowAgentsSyncingCue(
+                groupsEmpty = false,
+                conn = ConnState.Connecting,
+                expiredQuickTunnel = false,
+            ),
+        )
+        assertTrue(
+            shouldShowAgentsSyncingCue(
+                groupsEmpty = false,
+                conn = ConnState.Disconnected,
+                expiredQuickTunnel = false,
+            ),
+        )
+        assertFalse(
+            shouldShowAgentsSyncingCue(
+                groupsEmpty = false,
+                conn = ConnState.Connected,
+                expiredQuickTunnel = false,
+            ),
+        )
+        assertFalse(
+            shouldShowAgentsSyncingCue(
+                groupsEmpty = false,
+                conn = ConnState.Connecting,
+                expiredQuickTunnel = true,
+            ),
+        )
+        assertFalse(
+            shouldShowAgentsSyncingCue(
+                groupsEmpty = true,
+                conn = ConnState.Connecting,
+                expiredQuickTunnel = false,
+            ),
         )
     }
 

@@ -642,7 +642,7 @@ fun MessageList(
     isWorking: Boolean = false,
     syncingHistory: Boolean = false,
     refreshing: Boolean = false,
-    conn: ConnState = ConnState.Disconnected,
+    conn: ConnState = ConnState.Connected,
     chatFontScale: Float = 1.0f,
     chatMessageSpacing: String = "normal",
     unreadCount: Int = 0,
@@ -742,6 +742,13 @@ fun MessageList(
                 Text("Sincronizando historial…", style = MaterialTheme.typography.titleMedium)
                 Text(
                     "Descargando los mensajes recientes de la sesión.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            } else if (conn is ConnState.Disconnected && !hasRawItems) {
+                Text("Sin conexión con el relay", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Esperando reconexión para cargar el historial de la sesión.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                 )

@@ -100,6 +100,7 @@ import dev.j3pf.rp.ui.chat.resolveLiveTerminalTarget
 import dev.j3pf.rp.ui.chat.supportsGentleControl
 import dev.j3pf.rp.ui.chat.supportsModelPicker
 import dev.j3pf.rp.ui.components.ConnectionBanner
+import dev.j3pf.rp.ui.components.ConnectionComposerHint
 import dev.j3pf.rp.ui.components.LocalFileLinkHandler
 import dev.j3pf.rp.ui.components.ParsedFileLink
 import dev.j3pf.rp.ui.components.SyncingBanner
@@ -1366,103 +1367,110 @@ private fun SharedChatScreen(
                         }
                     }
                 }
-                ChatComposer(
-                    state =
-                        ChatComposerState(
-                            agent = agent,
-                            working = working,
-                            text = text,
-                            attachments = emptyList(),
-                            canSend = text.isNotBlank(),
-                            sending = false,
-                            choice = choice,
-                            workingDelivery = workingDelivery,
-                            isVoiceAvailable = false,
-                            isListening = false,
-                            voiceListeningText = "",
-                            voiceInputDescription = "Entrada de voz",
-                            showShortcuts = showQuickShortcuts,
-                            fileSuggestions = fileSuggestions,
-                            queuedMessages = queuedMessages,
-                        ),
-                    actions =
-                        ChatComposerActions(
-                            onTextChange = {
-                                text = it
-                                appController.setDraft(agentId, it)
-                            },
-                            onChoice = { choice = it },
-                            onWorkingDelivery = { workingDelivery = it },
-                            onPickDocuments = {},
-                            onPickImages = {},
-                            onCameraCapture = {},
-                            onRemoveAttachment = {},
-                            onRetryAttachment = {},
-                            onSend = {
-                                ttsSpeaker.stop()
-                                val msg = text
-                                if (MessageQueueHelper.shouldQueueLocally(working, workingDelivery, msg, false)) {
-                                    queuedMessages = MessageQueueHelper.enqueue(queuedMessages, msg)
-                                    text = ""
-                                    appController.setDraft(agentId, "")
-                                } else {
-                                    appController.sendChatMessage(
-                                        session = chatSession,
-                                        text = msg,
-                                        choice = choice,
-                                        workingDelivery = workingDelivery,
-                                        working = working,
-                                        agent = agent,
-                                        onSent = {
-                                            text = ""
-                                            appController.setDraft(agentId, "")
-                                        },
-                                    )
-                                }
-                            },
-                            onVoiceToggle = {},
-                            onVoiceStop = {},
-                            onAbort = { chatSession.abort() },
-                            onDismissShortcuts = { showQuickShortcuts = false },
-                            onToggleQuickShortcuts = { showQuickShortcuts = !showQuickShortcuts },
-                            onOpenPromptSnippets = { showPromptSnippets = true },
-                            onSendTerminalCommand = sendTerminalCommand,
-                            onSelectFileSuggestion = { path ->
-                                val next = applyAtMention(text, path)
-                                text = next
-                                appController.setDraft(agentId, next)
-                                fileSuggestions = emptyList()
-                            },
-                            onEditQueuedMessage = { idx ->
-                                val (popped, rest) = MessageQueueHelper.popAt(queuedMessages, idx)
-                                queuedMessages = rest
-                                if (popped != null) {
-                                    val next = MessageQueueHelper.putAheadOfDraft(popped, text)
+                val bottomExpiredQuickTunnel by appController.isLikelyExpiredQuickTunnel.collectAsState(initial = false)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    ConnectionComposerHint(
+                        state = conn,
+                        expiredQuickTunnel = bottomExpiredQuickTunnel,
+                    )
+                    ChatComposer(
+                        state =
+                            ChatComposerState(
+                                agent = agent,
+                                working = working,
+                                text = text,
+                                attachments = emptyList(),
+                                canSend = text.isNotBlank(),
+                                sending = false,
+                                choice = choice,
+                                workingDelivery = workingDelivery,
+                                isVoiceAvailable = false,
+                                isListening = false,
+                                voiceListeningText = "",
+                                voiceInputDescription = "Entrada de voz",
+                                showShortcuts = showQuickShortcuts,
+                                fileSuggestions = fileSuggestions,
+                                queuedMessages = queuedMessages,
+                            ),
+                        actions =
+                            ChatComposerActions(
+                                onTextChange = {
+                                    text = it
+                                    appController.setDraft(agentId, it)
+                                },
+                                onChoice = { choice = it },
+                                onWorkingDelivery = { workingDelivery = it },
+                                onPickDocuments = {},
+                                onPickImages = {},
+                                onCameraCapture = {},
+                                onRemoveAttachment = {},
+                                onRetryAttachment = {},
+                                onSend = {
+                                    ttsSpeaker.stop()
+                                    val msg = text
+                                    if (MessageQueueHelper.shouldQueueLocally(working, workingDelivery, msg, false)) {
+                                        queuedMessages = MessageQueueHelper.enqueue(queuedMessages, msg)
+                                        text = ""
+                                        appController.setDraft(agentId, "")
+                                    } else {
+                                        appController.sendChatMessage(
+                                            session = chatSession,
+                                            text = msg,
+                                            choice = choice,
+                                            workingDelivery = workingDelivery,
+                                            working = working,
+                                            agent = agent,
+                                            onSent = {
+                                                text = ""
+                                                appController.setDraft(agentId, "")
+                                            },
+                                        )
+                                    }
+                                },
+                                onVoiceToggle = {},
+                                onVoiceStop = {},
+                                onAbort = { chatSession.abort() },
+                                onDismissShortcuts = { showQuickShortcuts = false },
+                                onToggleQuickShortcuts = { showQuickShortcuts = !showQuickShortcuts },
+                                onOpenPromptSnippets = { showPromptSnippets = true },
+                                onSendTerminalCommand = sendTerminalCommand,
+                                onSelectFileSuggestion = { path ->
+                                    val next = applyAtMention(text, path)
                                     text = next
                                     appController.setDraft(agentId, next)
-                                }
-                            },
-                            onSendQueuedNow = { idx ->
-                                val (popped, rest) = MessageQueueHelper.popAt(queuedMessages, idx)
-                                queuedMessages = rest
-                                if (popped != null) {
-                                    chatSession.abort()
-                                    appController.sendChatMessage(
-                                        session = chatSession,
-                                        text = popped,
-                                        choice = choice,
-                                        workingDelivery = Delivery.AUTO,
-                                        working = false,
-                                        agent = agent,
-                                        onSent = {},
-                                    )
-                                }
-                            },
-                            onRemoveQueuedMessage = { idx ->
-                                queuedMessages = MessageQueueHelper.popAt(queuedMessages, idx).second
-                            },
-                        ),
-                )
+                                    fileSuggestions = emptyList()
+                                },
+                                onEditQueuedMessage = { idx ->
+                                    val (popped, rest) = MessageQueueHelper.popAt(queuedMessages, idx)
+                                    queuedMessages = rest
+                                    if (popped != null) {
+                                        val next = MessageQueueHelper.putAheadOfDraft(popped, text)
+                                        text = next
+                                        appController.setDraft(agentId, next)
+                                    }
+                                },
+                                onSendQueuedNow = { idx ->
+                                    val (popped, rest) = MessageQueueHelper.popAt(queuedMessages, idx)
+                                    queuedMessages = rest
+                                    if (popped != null) {
+                                        chatSession.abort()
+                                        appController.sendChatMessage(
+                                            session = chatSession,
+                                            text = popped,
+                                            choice = choice,
+                                            workingDelivery = Delivery.AUTO,
+                                            working = false,
+                                            agent = agent,
+                                            onSent = {},
+                                        )
+                                    }
+                                },
+                                onRemoveQueuedMessage = { idx ->
+                                    queuedMessages = MessageQueueHelper.popAt(queuedMessages, idx).second
+                                },
+                            ),
+                    )
+                }
             }
         },
     ) { padding ->
@@ -1477,6 +1485,7 @@ private fun SharedChatScreen(
                 state = conn,
                 expiredQuickTunnel = expiredQuickTunnel,
                 onRepair = appController::openRepairScanner,
+                onRetry = { chatSession.refresh() },
             )
             SyncingBanner(
                 syncing = conn == ConnState.Connected && syncing && chatState.items.isNotEmpty(),

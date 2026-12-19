@@ -71,6 +71,7 @@ import dev.j3pf.rp.protocol.HostTermSnapshotResult
 import dev.j3pf.rp.protocol.Prompt
 import dev.j3pf.rp.ui.agents.AgentCloseConfirmationDialog
 import dev.j3pf.rp.ui.components.ConnectionBanner
+import dev.j3pf.rp.ui.components.ConnectionComposerHint
 import dev.j3pf.rp.ui.components.LocalFileLinkHandler
 import dev.j3pf.rp.ui.components.ParsedFileLink
 import dev.j3pf.rp.ui.components.SyncingBanner
@@ -453,6 +454,7 @@ fun ChatContent(
                 state = ui.conn,
                 expiredQuickTunnel = expiredQuickTunnel,
                 onRepair = onRepair,
+                onRetry = onRefresh,
             )
             SyncingBanner(
                 syncing = ui.conn == ConnState.Connected && ui.syncingHistory && ui.chat.items.isNotEmpty(),
@@ -544,6 +546,10 @@ fun ChatContent(
                     )
                 }
             } else {
+                ConnectionComposerHint(
+                    state = ui.conn,
+                    expiredQuickTunnel = expiredQuickTunnel,
+                )
                 Composer(
                     ui = ui,
                     working = working,

@@ -2,6 +2,7 @@ package dev.j3pf.rp.ui.agents
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -46,6 +47,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -74,6 +76,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -693,6 +696,7 @@ fun AgentsContent(
                 state = conn,
                 expiredQuickTunnel = expiredQuickTunnel,
                 onRepair = onRepair,
+                onRetry = onRefresh,
             )
 
             RpBrandHeader(
@@ -805,12 +809,57 @@ fun AgentsContent(
                 onRefresh = onRefresh,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) {
+                val showLoadingSkeleton =
+                    shouldShowAgentsLoadingSkeleton(
+                        isLoading = state.isLoading,
+                        refreshing = state.refreshing,
+                        groupsEmpty = state.groups.isEmpty(),
+                        conn = conn,
+                        expiredQuickTunnel = expiredQuickTunnel,
+                    )
+                val showSyncingCue =
+                    shouldShowAgentsSyncingCue(
+                        groupsEmpty = state.groups.isEmpty(),
+                        conn = conn,
+                        expiredQuickTunnel = expiredQuickTunnel,
+                    )
                 when {
-                    (state.isLoading || (state.refreshing && state.groups.isEmpty())) -> {
-                        AgentSkeletonList(
-                            count = 3,
-                            modifier = Modifier.padding(top = 8.dp),
-                        )
+                    showLoadingSkeleton -> {
+                        Column(
+                            modifier = Modifier.fillMaxSize().padding(top = 8.dp),
+                        ) {
+                            if (conn is ConnState.Connecting && !expiredQuickTunnel) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    if (reducedMotion) {
+                                        CircularProgressIndicator(
+                                            progress = { 0.75f },
+                                            modifier = Modifier.size(12.dp),
+                                            strokeWidth = 1.5.dp,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    } else {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(12.dp),
+                                            strokeWidth = 1.5.dp,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                    Text(
+                                        text = "Sincronizando sesiones…",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            AgentSkeletonList(
+                                count = 3,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
                     }
 
                     state.groups.isEmpty() -> {
@@ -930,87 +979,238 @@ fun AgentsContent(
                                 cardClockMs.longValue += stepMs
                             }
                         }
+                        val listAlpha by animateFloatAsState(
+                            targetValue = if (showSyncingCue) 0.72f else 1f,
+                            animationSpec = tween(durationMillis = if (reducedMotion) 0 else 180),
+                            label = "agentsSyncAlpha",
+                        )
                         val searchHighlightState = remember(searchQuery) { SearchHighlightState(query = searchQuery.trim()) }
                         CompositionLocalProvider(
                             LocalCardAnimationClockMs provides cardClockMs,
                             LocalDoneFreshnessNowMs provides doneFreshnessNowMs,
                             LocalSearchHighlight provides searchHighlightState,
                         ) {
-                            AnimatedContent(
-                                targetState = state.viewMode == AppSettings.AGENTS_VIEW_GALLERY,
-                                transitionSpec = {
-                                    fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(140))
-                                },
-                                label = "agentsViewModeTransition",
-                            ) { isGalleryMode ->
-                                Box(modifier = Modifier.fillMaxSize()) {
-                                    LazyColumn(
-                                        state = listState,
-                                        contentPadding = PaddingValues(top = 6.dp, bottom = 28.dp),
-                                        verticalArrangement = Arrangement.spacedBy(if (isGalleryMode) 12.dp else 10.dp),
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                AnimatedVisibility(
+                                    visible = showSyncingCue,
+                                    enter = expandVertically(animationSpec = tween(160)) + fadeIn(animationSpec = tween(140)),
+                                    exit = shrinkVertically(animationSpec = tween(140)) + fadeOut(animationSpec = tween(120)),
+                                ) {
+                                    val syncingColor =
+                                        if (conn is ConnState.Connecting) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.rpSemantic.warning
+                                        }
+                                    Row(
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 20.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        filteredGroups.forEach { g ->
-                                            if (showGroupHeaders) {
-                                                stickyHeader(key = "h-${g.machine.machineId}") {
-                                                    MachineHeader(g.machine)
-                                                }
+                                        if (conn is ConnState.Connecting) {
+                                            if (reducedMotion) {
+                                                CircularProgressIndicator(
+                                                    progress = { 0.75f },
+                                                    modifier = Modifier.size(10.dp),
+                                                    strokeWidth = 1.4.dp,
+                                                    color = syncingColor,
+                                                )
+                                            } else {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(10.dp),
+                                                    strokeWidth = 1.4.dp,
+                                                    color = syncingColor,
+                                                )
                                             }
-                                            if (isGalleryMode) {
-                                                val rows = g.agents.chunked(2)
-                                                items(
-                                                    items = rows,
-                                                    key = { row -> "g-${g.machine.machineId}-${row.first().agentId}" },
-                                                ) { rowAgents ->
-                                                    Row(
-                                                        modifier =
-                                                            Modifier
-                                                                .fillMaxWidth()
-                                                                .padding(horizontal = 14.dp)
-                                                                .animateItem(),
-                                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                                    ) {
-                                                        for (slot in 0 until 2) {
-                                                            val agent = rowAgents.getOrNull(slot)
-                                                            if (agent != null) {
-                                                                AgentGalleryTile(
-                                                                    agent = agent,
-                                                                    isCurrent = agent.agentId == selectedAgentId,
-                                                                    openPrompt = state.openPromptsByAgent[agent.agentId],
-                                                                    clockMsProvider = cardClockProvider,
-                                                                    reducedMotion = reducedMotion,
-                                                                    onClick = { onOpenChat(agent.agentId) },
-                                                                    onOpenPrompt = onOpenPrompt,
-                                                                    onLongClick = { onForget(agent.agentId) },
-                                                                    pinned = agent.agentId in state.pinnedAgentIds,
-                                                                    modifier = Modifier.weight(1f).height(186.dp),
-                                                                )
-                                                            } else {
-                                                                Spacer(modifier = Modifier.weight(1f))
+                                        } else {
+                                            Box(
+                                                modifier =
+                                                    Modifier
+                                                        .size(6.dp)
+                                                        .clip(CircleShape)
+                                                        .background(syncingColor),
+                                            )
+                                        }
+                                        Text(
+                                            text = "Actualizando estado…",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                AnimatedContent(
+                                    targetState = state.viewMode == AppSettings.AGENTS_VIEW_GALLERY,
+                                    transitionSpec = {
+                                        fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(140))
+                                    },
+                                    modifier = Modifier.weight(1f).fillMaxWidth().graphicsLayer { alpha = listAlpha },
+                                    label = "agentsViewModeTransition",
+                                ) { isGalleryMode ->
+                                    Box(modifier = Modifier.fillMaxSize()) {
+                                        LazyColumn(
+                                            state = listState,
+                                            contentPadding = PaddingValues(top = 6.dp, bottom = 28.dp),
+                                            verticalArrangement = Arrangement.spacedBy(if (isGalleryMode) 12.dp else 10.dp),
+                                        ) {
+                                            filteredGroups.forEach { g ->
+                                                if (showGroupHeaders) {
+                                                    stickyHeader(key = "h-${g.machine.machineId}") {
+                                                        MachineHeader(g.machine)
+                                                    }
+                                                }
+                                                if (isGalleryMode) {
+                                                    val rows = g.agents.chunked(2)
+                                                    items(
+                                                        items = rows,
+                                                        key = { row -> "g-${g.machine.machineId}-${row.first().agentId}" },
+                                                    ) { rowAgents ->
+                                                        Row(
+                                                            modifier =
+                                                                Modifier
+                                                                    .fillMaxWidth()
+                                                                    .padding(horizontal = 14.dp)
+                                                                    .animateItem(),
+                                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                        ) {
+                                                            for (slot in 0 until 2) {
+                                                                val agent = rowAgents.getOrNull(slot)
+                                                                if (agent != null) {
+                                                                    AgentGalleryTile(
+                                                                        agent = agent,
+                                                                        isCurrent = agent.agentId == selectedAgentId,
+                                                                        openPrompt = state.openPromptsByAgent[agent.agentId],
+                                                                        clockMsProvider = cardClockProvider,
+                                                                        reducedMotion = reducedMotion,
+                                                                        onClick = { onOpenChat(agent.agentId) },
+                                                                        onOpenPrompt = onOpenPrompt,
+                                                                        onLongClick = { onForget(agent.agentId) },
+                                                                        pinned = agent.agentId in state.pinnedAgentIds,
+                                                                        modifier = Modifier.weight(1f).height(186.dp),
+                                                                    )
+                                                                } else {
+                                                                    Spacer(modifier = Modifier.weight(1f))
+                                                                }
                                                             }
                                                         }
                                                     }
-                                                }
-                                            } else if (groupByProject) {
-                                                val projectGroups = projectGroupsByMachine[g.machine.machineId].orEmpty()
-                                                projectGroups.forEach { pg ->
-                                                    val groupKey = "${g.machine.machineId}:${pg.key}"
-                                                    val isCollapsed = groupKey in collapsedProjectKeys
-                                                    item(key = "proj-$groupKey") {
-                                                        ProjectGroupHeader(
-                                                            group = pg,
-                                                            collapsed = isCollapsed,
-                                                            onToggle = {
-                                                                collapsedProjectKeys =
-                                                                    if (isCollapsed) {
-                                                                        collapsedProjectKeys - groupKey
-                                                                    } else {
-                                                                        collapsedProjectKeys + groupKey
-                                                                    }
-                                                            },
-                                                        )
+                                                } else if (groupByProject) {
+                                                    val projectGroups = projectGroupsByMachine[g.machine.machineId].orEmpty()
+                                                    projectGroups.forEach { pg ->
+                                                        val groupKey = "${g.machine.machineId}:${pg.key}"
+                                                        val isCollapsed = groupKey in collapsedProjectKeys
+                                                        item(key = "proj-$groupKey") {
+                                                            ProjectGroupHeader(
+                                                                group = pg,
+                                                                collapsed = isCollapsed,
+                                                                onToggle = {
+                                                                    collapsedProjectKeys =
+                                                                        if (isCollapsed) {
+                                                                            collapsedProjectKeys - groupKey
+                                                                        } else {
+                                                                            collapsedProjectKeys + groupKey
+                                                                        }
+                                                                },
+                                                            )
+                                                        }
+                                                        if (!isCollapsed) {
+                                                            items(pg.agents, key = { it.agentId }) { a ->
+                                                                AgentCard(
+                                                                    a = a,
+                                                                    modifier = Modifier.animateItem(),
+                                                                    canResume = g.machine.hostOnline,
+                                                                    onClick = { onOpenChat(a.agentId) },
+                                                                    onResume = { onResume(a, g.machine.name) },
+                                                                    onForget = { onForget(a.agentId) },
+                                                                    openPrompt = state.openPromptsByAgent[a.agentId],
+                                                                    onOpenPrompt = onOpenPrompt,
+                                                                    selected = a.agentId == selectedAgentId,
+                                                                    pinned = a.agentId in state.pinnedAgentIds,
+                                                                    onTogglePin = onTogglePin?.let { cb -> { cb(a.agentId) } },
+                                                                )
+                                                            }
+                                                        }
                                                     }
-                                                    if (!isCollapsed) {
-                                                        items(pg.agents, key = { it.agentId }) { a ->
+                                                } else {
+                                                    val activeAgents =
+                                                        g.agents.filter { a ->
+                                                            a.online &&
+                                                                (
+                                                                    a.status == AgentStatus.WORKING ||
+                                                                        a.status == AgentStatus.COMPACTING ||
+                                                                        a.status == AgentStatus.WAITING_INPUT ||
+                                                                        a.openPromptCount > 0
+                                                                )
+                                                        }
+                                                    val recentAgents =
+                                                        g.agents.filterNot { a ->
+                                                            a.online &&
+                                                                (
+                                                                    a.status == AgentStatus.WORKING ||
+                                                                        a.status == AgentStatus.COMPACTING ||
+                                                                        a.status == AgentStatus.WAITING_INPUT ||
+                                                                        a.openPromptCount > 0
+                                                                )
+                                                        }
+                                                    val splitActiveSection = activeAgents.isNotEmpty() && recentAgents.isNotEmpty()
+                                                    if (splitActiveSection) {
+                                                        item(key = "sec-active-${g.machine.machineId}") {
+                                                            AgentsSectionDivider(
+                                                                label = "EN EJECUCIÓN",
+                                                                count = activeAgents.size,
+                                                                accentColor =
+                                                                    if (activeAgents.any {
+                                                                            it.openPromptCount > 0 || it.status == AgentStatus.WAITING_INPUT
+                                                                        }
+                                                                    ) {
+                                                                        semantic.warning
+                                                                    } else {
+                                                                        semantic.working
+                                                                    },
+                                                            )
+                                                        }
+                                                        items(activeAgents, key = { it.agentId }) { a ->
+                                                            AgentCard(
+                                                                a = a,
+                                                                modifier = Modifier.animateItem(),
+                                                                canResume = g.machine.hostOnline,
+                                                                onClick = { onOpenChat(a.agentId) },
+                                                                onResume = { onResume(a, g.machine.name) },
+                                                                onForget = { onForget(a.agentId) },
+                                                                openPrompt = state.openPromptsByAgent[a.agentId],
+                                                                onOpenPrompt = onOpenPrompt,
+                                                                selected = a.agentId == selectedAgentId,
+                                                                pinned = a.agentId in state.pinnedAgentIds,
+                                                                onTogglePin = onTogglePin?.let { cb -> { cb(a.agentId) } },
+                                                            )
+                                                        }
+                                                        item(key = "sec-recent-${g.machine.machineId}") {
+                                                            AgentsSectionDivider(
+                                                                label = "RECIENTES",
+                                                                count = recentAgents.size,
+                                                                accentColor = null,
+                                                                modifier = Modifier.padding(top = 6.dp),
+                                                            )
+                                                        }
+                                                        items(recentAgents, key = { it.agentId }) { a ->
+                                                            AgentCard(
+                                                                a = a,
+                                                                modifier = Modifier.animateItem(),
+                                                                canResume = g.machine.hostOnline,
+                                                                onClick = { onOpenChat(a.agentId) },
+                                                                onResume = { onResume(a, g.machine.name) },
+                                                                onForget = { onForget(a.agentId) },
+                                                                openPrompt = state.openPromptsByAgent[a.agentId],
+                                                                onOpenPrompt = onOpenPrompt,
+                                                                selected = a.agentId == selectedAgentId,
+                                                                pinned = a.agentId in state.pinnedAgentIds,
+                                                                onTogglePin = onTogglePin?.let { cb -> { cb(a.agentId) } },
+                                                            )
+                                                        }
+                                                    } else {
+                                                        items(g.agents, key = { it.agentId }) { a ->
                                                             AgentCard(
                                                                 a = a,
                                                                 modifier = Modifier.animateItem(),
@@ -1027,115 +1227,22 @@ fun AgentsContent(
                                                         }
                                                     }
                                                 }
-                                            } else {
-                                                val activeAgents =
-                                                    g.agents.filter { a ->
-                                                        a.online &&
-                                                            (
-                                                                a.status == AgentStatus.WORKING ||
-                                                                    a.status == AgentStatus.COMPACTING ||
-                                                                    a.status == AgentStatus.WAITING_INPUT ||
-                                                                    a.openPromptCount > 0
-                                                            )
-                                                    }
-                                                val recentAgents =
-                                                    g.agents.filterNot { a ->
-                                                        a.online &&
-                                                            (
-                                                                a.status == AgentStatus.WORKING ||
-                                                                    a.status == AgentStatus.COMPACTING ||
-                                                                    a.status == AgentStatus.WAITING_INPUT ||
-                                                                    a.openPromptCount > 0
-                                                            )
-                                                    }
-                                                val splitActiveSection = activeAgents.isNotEmpty() && recentAgents.isNotEmpty()
-                                                if (splitActiveSection) {
-                                                    item(key = "sec-active-${g.machine.machineId}") {
-                                                        AgentsSectionDivider(
-                                                            label = "EN EJECUCIÓN",
-                                                            count = activeAgents.size,
-                                                            accentColor =
-                                                                if (activeAgents.any {
-                                                                        it.openPromptCount > 0 || it.status == AgentStatus.WAITING_INPUT
-                                                                    }
-                                                                ) {
-                                                                    semantic.warning
-                                                                } else {
-                                                                    semantic.working
-                                                                },
-                                                        )
-                                                    }
-                                                    items(activeAgents, key = { it.agentId }) { a ->
-                                                        AgentCard(
-                                                            a = a,
-                                                            modifier = Modifier.animateItem(),
-                                                            canResume = g.machine.hostOnline,
-                                                            onClick = { onOpenChat(a.agentId) },
-                                                            onResume = { onResume(a, g.machine.name) },
-                                                            onForget = { onForget(a.agentId) },
-                                                            openPrompt = state.openPromptsByAgent[a.agentId],
-                                                            onOpenPrompt = onOpenPrompt,
-                                                            selected = a.agentId == selectedAgentId,
-                                                            pinned = a.agentId in state.pinnedAgentIds,
-                                                            onTogglePin = onTogglePin?.let { cb -> { cb(a.agentId) } },
-                                                        )
-                                                    }
-                                                    item(key = "sec-recent-${g.machine.machineId}") {
-                                                        AgentsSectionDivider(
-                                                            label = "RECIENTES",
-                                                            count = recentAgents.size,
-                                                            accentColor = null,
-                                                            modifier = Modifier.padding(top = 6.dp),
-                                                        )
-                                                    }
-                                                    items(recentAgents, key = { it.agentId }) { a ->
-                                                        AgentCard(
-                                                            a = a,
-                                                            modifier = Modifier.animateItem(),
-                                                            canResume = g.machine.hostOnline,
-                                                            onClick = { onOpenChat(a.agentId) },
-                                                            onResume = { onResume(a, g.machine.name) },
-                                                            onForget = { onForget(a.agentId) },
-                                                            openPrompt = state.openPromptsByAgent[a.agentId],
-                                                            onOpenPrompt = onOpenPrompt,
-                                                            selected = a.agentId == selectedAgentId,
-                                                            pinned = a.agentId in state.pinnedAgentIds,
-                                                            onTogglePin = onTogglePin?.let { cb -> { cb(a.agentId) } },
-                                                        )
-                                                    }
-                                                } else {
-                                                    items(g.agents, key = { it.agentId }) { a ->
-                                                        AgentCard(
-                                                            a = a,
-                                                            modifier = Modifier.animateItem(),
-                                                            canResume = g.machine.hostOnline,
-                                                            onClick = { onOpenChat(a.agentId) },
-                                                            onResume = { onResume(a, g.machine.name) },
-                                                            onForget = { onForget(a.agentId) },
-                                                            openPrompt = state.openPromptsByAgent[a.agentId],
-                                                            onOpenPrompt = onOpenPrompt,
-                                                            selected = a.agentId == selectedAgentId,
-                                                            pinned = a.agentId in state.pinnedAgentIds,
-                                                            onTogglePin = onTogglePin?.let { cb -> { cb(a.agentId) } },
-                                                        )
-                                                    }
-                                                }
                                             }
                                         }
-                                    }
-                                    val bgColor = MaterialTheme.colorScheme.background
-                                    Box(
-                                        modifier =
-                                            Modifier
-                                                .align(Alignment.BottomCenter)
-                                                .fillMaxWidth()
-                                                .height(26.dp)
-                                                .background(
-                                                    Brush.verticalGradient(
-                                                        listOf(Color.Transparent, bgColor),
+                                        val bgColor = MaterialTheme.colorScheme.background
+                                        Box(
+                                            modifier =
+                                                Modifier
+                                                    .align(Alignment.BottomCenter)
+                                                    .fillMaxWidth()
+                                                    .height(26.dp)
+                                                    .background(
+                                                        Brush.verticalGradient(
+                                                            listOf(Color.Transparent, bgColor),
+                                                        ),
                                                     ),
-                                                ),
-                                    )
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1145,6 +1252,26 @@ fun AgentsContent(
         }
     }
 }
+
+internal fun shouldShowAgentsLoadingSkeleton(
+    isLoading: Boolean,
+    refreshing: Boolean,
+    groupsEmpty: Boolean,
+    conn: ConnState,
+    expiredQuickTunnel: Boolean,
+): Boolean =
+    isLoading ||
+        (groupsEmpty && refreshing) ||
+        (groupsEmpty && conn is ConnState.Connecting && !expiredQuickTunnel)
+
+internal fun shouldShowAgentsSyncingCue(
+    groupsEmpty: Boolean,
+    conn: ConnState,
+    expiredQuickTunnel: Boolean,
+): Boolean =
+    !groupsEmpty &&
+        !expiredQuickTunnel &&
+        (conn is ConnState.Connecting || conn is ConnState.Disconnected)
 
 @Composable
 private fun AgentsSectionDivider(

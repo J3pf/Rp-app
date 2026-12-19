@@ -45,6 +45,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -832,6 +833,12 @@ fun connectionBannerMessage(
             if (expiredQuickTunnel) EXPIRED_QUICK_TUNNEL_HINT else "Sin conexión con el relay · reintentando"
     }
 
+fun connectionBannerCanRetry(
+    state: ConnState,
+    expiredQuickTunnel: Boolean = false,
+    hasRetryCallback: Boolean = true,
+): Boolean = state is ConnState.Disconnected && !expiredQuickTunnel && hasRetryCallback
+
 /** Banner flotante de estado de la conexión con el relay (cápsula animada y centrada). */
 @Composable
 fun ConnectionBanner(
@@ -839,12 +846,14 @@ fun ConnectionBanner(
     modifier: Modifier = Modifier,
     expiredQuickTunnel: Boolean = false,
     onRepair: (() -> Unit)? = null,
+    onRetry: (() -> Unit)? = null,
 ) {
     val isVisible = state !is ConnState.Connected
     val text = connectionBannerMessage(state, expiredQuickTunnel = expiredQuickTunnel)
     val fatal = state is ConnState.Fatal
     val showExpired = expiredQuickTunnel && !fatal && isVisible
     val connecting = state is ConnState.Connecting && !showExpired
+    val canRetry = connectionBannerCanRetry(state, expiredQuickTunnel = showExpired, hasRetryCallback = onRetry != null)
 
     AnimatedVisibility(
         visible = isVisible && text != null,
@@ -852,124 +861,227 @@ fun ConnectionBanner(
         exit = shrinkVertically(animationSpec = tween(200, easing = FastOutSlowInEasing)) + fadeOut(animationSpec = tween(150)),
         modifier = modifier.fillMaxWidth(),
     ) {
-        Box(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            val containerColor =
-                if (fatal || showExpired) {
-                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.95f)
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f)
-                }
-
-            val semantic = MaterialTheme.colorScheme.rpSemantic
-            val contentColor =
-                if (fatal || showExpired) {
-                    MaterialTheme.colorScheme.onErrorContainer
-                } else if (connecting) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    semantic.warning
-                }
-
-            val borderColor =
-                if (fatal || showExpired) {
-                    MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-                } else if (connecting) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                } else {
-                    semantic.warning.copy(alpha = 0.45f)
-                }
-
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = containerColor,
-                contentColor = contentColor,
-                border = BorderStroke(1.dp, borderColor),
-                tonalElevation = 4.dp,
-                shadowElevation = 2.dp,
+        val semantic = MaterialTheme.colorScheme.rpSemantic
+        val reducedMotion = LocalReducedMotion.current
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
                 modifier =
-                    if (showExpired && onRepair != null) {
-                        Modifier.clickable(onClick = onRepair)
-                    } else {
-                        Modifier
-                    },
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    val reducedMotion = LocalReducedMotion.current
-                    if (connecting) {
-                        if (reducedMotion) {
-                            CircularProgressIndicator(
-                                progress = { 0.75f },
-                                modifier = Modifier.size(12.dp),
-                                strokeWidth = 1.6.dp,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        } else {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(12.dp),
-                                strokeWidth = 1.6.dp,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    } else if (fatal || showExpired) {
-                        Box(
-                            modifier =
-                                Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.error),
-                        )
+                val containerColor =
+                    if (fatal || showExpired) {
+                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.95f)
                     } else {
-                        val infiniteTransition = rememberInfiniteTransition(label = "connPulsing")
-                        val pulseAlpha by if (reducedMotion) {
-                            remember { mutableFloatStateOf(1f) }
-                        } else {
-                            infiniteTransition.animateFloat(
-                                initialValue = 0.35f,
-                                targetValue = 1f,
-                                animationSpec =
-                                    infiniteRepeatable(
-                                        animation = tween(800, easing = LinearEasing),
-                                        repeatMode = RepeatMode.Reverse,
-                                    ),
-                                label = "pulseAlpha",
-                            )
-                        }
-                        Box(
-                            modifier =
-                                Modifier
-                                    .size(8.dp)
-                                    .graphicsLayer { alpha = pulseAlpha }
-                                    .clip(CircleShape)
-                                    .background(semantic.warning),
-                        )
+                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f)
                     }
 
-                    Text(
-                        text = text.orEmpty(),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (showExpired && onRepair != null) {
+                val contentColor =
+                    if (fatal || showExpired) {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    } else if (connecting) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        semantic.warning
+                    }
+
+                val borderColor =
+                    if (fatal || showExpired) {
+                        MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                    } else if (connecting) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                    } else {
+                        semantic.warning.copy(alpha = 0.45f)
+                    }
+
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = containerColor,
+                    contentColor = contentColor,
+                    border = BorderStroke(1.dp, borderColor),
+                    tonalElevation = 4.dp,
+                    shadowElevation = 2.dp,
+                    modifier =
+                        when {
+                            showExpired && onRepair != null -> Modifier.clickable(onClick = onRepair)
+                            canRetry && onRetry != null -> Modifier.clickable(onClick = onRetry)
+                            else -> Modifier
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (connecting) {
+                            if (reducedMotion) {
+                                CircularProgressIndicator(
+                                    progress = { 0.75f },
+                                    modifier = Modifier.size(12.dp),
+                                    strokeWidth = 1.6.dp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            } else {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(12.dp),
+                                    strokeWidth = 1.6.dp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        } else if (fatal || showExpired) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.error),
+                            )
+                        } else {
+                            val infiniteTransition = rememberInfiniteTransition(label = "connPulsing")
+                            val pulseAlpha by if (reducedMotion) {
+                                remember { mutableFloatStateOf(1f) }
+                            } else {
+                                infiniteTransition.animateFloat(
+                                    initialValue = 0.35f,
+                                    targetValue = 1f,
+                                    animationSpec =
+                                        infiniteRepeatable(
+                                            animation = tween(800, easing = LinearEasing),
+                                            repeatMode = RepeatMode.Reverse,
+                                        ),
+                                    label = "pulseAlpha",
+                                )
+                            }
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .size(8.dp)
+                                        .graphicsLayer { alpha = pulseAlpha }
+                                        .clip(CircleShape)
+                                        .background(semantic.warning),
+                            )
+                        }
+
                         Text(
-                            text = "Actualizar URL",
+                            text = text.orEmpty(),
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
+                        if (showExpired && onRepair != null) {
+                            Text(
+                                text = "Actualizar URL",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        } else if (canRetry) {
+                            Text(
+                                text = "Reintentar",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = semantic.warning,
+                            )
+                        }
                     }
                 }
+            }
+            if (!fatal && !showExpired) {
+                val barColor = if (connecting) MaterialTheme.colorScheme.primary else semantic.warning
+                if (reducedMotion) {
+                    LinearProgressIndicator(
+                        progress = { 0.35f },
+                        modifier = Modifier.fillMaxWidth().height(2.dp),
+                        color = barColor,
+                        trackColor = barColor.copy(alpha = 0.14f),
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth().height(2.dp),
+                        color = barColor,
+                        trackColor = barColor.copy(alpha = 0.14f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+fun connectionComposerHintMessage(
+    state: ConnState,
+    expiredQuickTunnel: Boolean = false,
+): String? {
+    if (expiredQuickTunnel) return null
+    return when (state) {
+        ConnState.Connected, is ConnState.Fatal -> null
+        ConnState.Connecting -> "Reconectando con el relay… puedes escribir y se enviará al conectar"
+        ConnState.Disconnected -> "Sin conexión… reintentando automáticamente"
+    }
+}
+
+/** Discreet connection status cue anchored directly above the chat composer. */
+@Composable
+fun ConnectionComposerHint(
+    state: ConnState,
+    modifier: Modifier = Modifier,
+    expiredQuickTunnel: Boolean = false,
+) {
+    val hint = connectionComposerHintMessage(state, expiredQuickTunnel = expiredQuickTunnel)
+    val connecting = state is ConnState.Connecting
+    val semantic = MaterialTheme.colorScheme.rpSemantic
+    val accentColor = if (connecting) MaterialTheme.colorScheme.primary else semantic.warning
+    val reducedMotion = LocalReducedMotion.current
+
+    AnimatedVisibility(
+        visible = hint != null,
+        enter = expandVertically(animationSpec = tween(180, easing = FastOutSlowInEasing)) + fadeIn(animationSpec = tween(160)),
+        exit = shrinkVertically(animationSpec = tween(160, easing = FastOutSlowInEasing)) + fadeOut(animationSpec = tween(130)),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.94f),
+            border = BorderStroke(0.5.dp, accentColor.copy(alpha = 0.24f)),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (connecting) {
+                    if (reducedMotion) {
+                        CircularProgressIndicator(
+                            progress = { 0.75f },
+                            modifier = Modifier.size(10.dp),
+                            strokeWidth = 1.4.dp,
+                            color = accentColor,
+                        )
+                    } else {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(10.dp),
+                            strokeWidth = 1.4.dp,
+                            color = accentColor,
+                        )
+                    }
+                } else {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(accentColor),
+                    )
+                }
+                Text(
+                    text = hint.orEmpty(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

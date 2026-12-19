@@ -84,6 +84,17 @@ class ChatUiCharacterizationTest {
         rule.onAllNodesWithText("Sincronizando historial…").assertCountEquals(0)
     }
 
+    @Test
+    fun `empty chat while disconnected shows relay offline placeholder`() {
+        rule.setContent {
+            RpTheme {
+                MessageList(displayItems = emptyList(), conn = dev.j3pf.rp.data.net.ConnState.Disconnected)
+            }
+        }
+        rule.onNodeWithText("Sin conexión con el relay").assertIsDisplayed()
+        rule.onNodeWithText("Esperando reconexión para cargar el historial de la sesión.").assertIsDisplayed()
+    }
+
     // ───────────────────────── CH8/CH9 tools ─────────────────────────
 
     @Test
