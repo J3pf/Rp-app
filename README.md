@@ -2,7 +2,7 @@
 
 Kotlin Multiplatform + Compose Multiplatform (KMP/CMP) mobile client for **Android and iOS** (phones, tablets, foldables, and iPads) to monitor and control [Pi](https://github.com/earendil-works/pi) and bridged coding agents (Antigravity, Claude Code, Codex, OpenCode, and shell sessions) via a central **RP** relay or zero-infrastructure **Direct Mode** (`/rp serve`).
 
-> **Release**: **`v0.15.0`** · Recommended siblings (GitHub Releases; neither package is published on npm): [`Rp-relay` `v0.14.0`](https://github.com/J3pf/Rp-relay) · [`Rp-plugin` `v0.11.0`](https://github.com/J3pf/Rp-plugin).
+> **Release**: **`v0.15.1`** · Recommended siblings (GitHub Releases; neither package is published on npm): [`Rp-relay` `v0.14.0`](https://github.com/J3pf/Rp-relay) · [`Rp-plugin` `v0.11.1`](https://github.com/J3pf/Rp-plugin).
 
 ## Documentation
 
@@ -68,14 +68,14 @@ Kotlin Multiplatform + Compose Multiplatform (KMP/CMP) mobile client for **Andro
 
 ## Download and Install
 
-1. **Download the APK (`v0.15.0`)**:
-   - Release page: **[RP App v0.15.0 — GitHub Releases](https://github.com/J3pf/Rp-app/releases/tag/v0.15.0)**
-   - Direct-channel APK (no Google services): **[rp-v0.15.0-direct.apk](https://github.com/J3pf/Rp-app/releases/download/v0.15.0/rp-v0.15.0-direct.apk)**
+1. **Download the APK (`v0.15.1`)**:
+   - Release page: **[RP App v0.15.1 — GitHub Releases](https://github.com/J3pf/Rp-app/releases/tag/v0.15.1)**
+   - Direct-channel APK (no Google services): **[rp-v0.15.1-direct.apk](https://github.com/J3pf/Rp-app/releases/download/v0.15.1/rp-v0.15.1-direct.apk)**
 2. **Install on Android**:
    - **On device**: Open the downloaded APK and allow unknown-app installation if prompted.
    - **Via ADB**:
      ```bash
-     adb install -r rp-v0.15.0-direct.apk
+     adb install -r rp-v0.15.1-direct.apk
      ```
 3. **Pair your phone**:
    - **Direct Mode (no relay server)**: Run `/rp serve` inside Pi and scan the QR code.

@@ -3,6 +3,14 @@
 All notable changes to **Rp-app** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.15.1] - 2026-12-23
+
+### Improved
+- **Relay Connecting & Reconnecting UX**: Adds an indeterminate 2dp progress bar and one-tap `"Reintentar"` action to `ConnectionBanner`, surfaces `ConnectionComposerHint` above the chat composer when offline or reconnecting, displays a Dark Precision connecting shimmer skeleton (or dimmed stale-cache syncing cue) in `AgentsContent`, and provides an explicit disconnected empty state in `ChatComponents`.
+
+### Fixed
+- **Notification Rate-Limit Shedding & Teardown Safety (`DirectPushService`, `NotificationFactory`)**: Moves tray (`350ms`) and working-agent (`250ms`) notification collectors off the main thread onto `Dispatchers.Default` with debounced coalescing (staying well below Android's `5.0/s` `NotificationManager` ceiling during burst reconnects) while keeping `lastTrayState` immediately current, and guards `NotificationFactory.postForegroundIdleIfNeeded` under `workingLock` so an in-flight update cannot recreate an `ongoing` notification after `onDestroy()` calls `unbindForegroundSlot()`.
+
 ## [0.15.0] - 2026-12-17
 
 ### Added

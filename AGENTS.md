@@ -1,6 +1,6 @@
 # AGENTS.md — Rp-app
 
-Android and Kotlin Multiplatform (KMP) client for RemotePi (`v0.15.0`). Provides Dark Precision streaming chat, Direct Mode (`/rp serve`) with fail-closed `enc1` E2E content sealing, agent inbox with collapsible project groups and 2×2 gallery, Agent Mesh topology, pending prompts/authorizations, Android Auto `MessagingStyle` notifications, Gentle Shell v0.1.37 integration (`/gentle-ui:event`, Canvas diagrams, sandboxed HTML WebView, `GentleServerSheet`, `ModelPickerSheet`, editable queued-message tray, expanded `GentleControlSheet`), file browser with persistent zoom, live terminal, Git diff review, and background push notifications.
+Android and Kotlin Multiplatform (KMP) client for RemotePi (`v0.15.1`). Provides Dark Precision streaming chat, Direct Mode (`/rp serve`) with fail-closed `enc1` E2E content sealing, agent inbox with collapsible project groups and 2×2 gallery, Agent Mesh topology, pending prompts/authorizations, Android Auto `MessagingStyle` notifications, Gentle Shell v0.1.37 integration (`/gentle-ui:event`, Canvas diagrams, sandboxed HTML WebView, `GentleServerSheet`, `ModelPickerSheet`, editable queued-message tray, expanded `GentleControlSheet`), file browser with persistent zoom, live terminal, Git diff review, and background push notifications.
 
 ## Tech Stack & Architecture
 
