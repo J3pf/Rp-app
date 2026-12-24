@@ -34,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -281,8 +282,12 @@ class DirectPushPerfTest {
             // Once the single Room observer starts, it drives the working notification cleanly.
             val observerJob = service.startWorkingAgentsObserver()
             try {
+                val expectedId = stableId("working:${workingAgent.agentId}")
                 withTimeout(5_000) {
-                    while (!factory.hasWorkingAgents()) {
+                    while (
+                        !factory.hasWorkingAgents() ||
+                        shadowOf(notificationManager).getNotification(NotificationFactory.WORKING_TAG, expectedId) == null
+                    ) {
                         shadowOf(Looper.getMainLooper()).idle()
                         delay(10)
                     }
@@ -290,11 +295,11 @@ class DirectPushPerfTest {
                 assertNotNull(
                     shadowOf(notificationManager).getNotification(
                         NotificationFactory.WORKING_TAG,
-                        stableId("working:${workingAgent.agentId}"),
+                        expectedId,
                     ),
                 )
             } finally {
-                observerJob.cancel()
+                observerJob.cancelAndJoin()
             }
         }
 
@@ -521,5 +526,85 @@ class DirectPushPerfTest {
             factory.cancelWorking("m:work-1")
             assertEquals(1, restoredOnIdle)
             assertFalse(service.postIdleTrayIfNeeded(idle2))
+
+            // After unbindForegroundSlot() (service teardown), idle posts must be refused so
+            // an in-flight coroutine cannot resurrect an ongoing notification after onDestroy().
+            factory.unbindForegroundSlot()
+            assertFalse(service.postIdleTrayIfNeeded(idle1))
+        }
+
+    @Test
+    fun startTrayStateObserverCoalescesBurstReconnectUpdatesBelowAndroidRateLimit() =
+        runBlocking {
+            val factory =
+                NotificationFactory(
+                    context = context,
+                    channels = NotificationChannels(context),
+                    settings = settings,
+                    deduper = NotificationDeduper(db.dedup()),
+                )
+            factory.bindForegroundSlot(4200) {}
+            val service = Robolectric.buildService(DirectPushService::class.java).get()
+            service.javaClass.getDeclaredField("factory").apply {
+                isAccessible = true
+                set(service, factory)
+            }
+            val nm = context.getSystemService(android.app.NotificationManager::class.java)
+            val shadowNm = org.robolectric.Shadows.shadowOf(nm)
+            nm.cancelAll()
+
+            val trayFlow =
+                kotlinx.coroutines.flow.MutableSharedFlow<DirectPushService.ServiceTrayState>(
+                    extraBufferCapacity = 32,
+                )
+            val postedCount = java.util.concurrent.atomic.AtomicInteger(0)
+            val observerJob =
+                service.startTrayStateObserver(
+                    trayStateFlow = trayFlow,
+                    debounceMs = 150L,
+                    onPostIdle = { st ->
+                        val didPost = service.postIdleTrayIfNeeded(st)
+                        if (didPost) postedCount.incrementAndGet()
+                        didPost
+                    },
+                )
+            try {
+                // Ensure the collector is subscribed before emitting so all 25 items hit debounce().
+                withTimeout(5_000) {
+                    trayFlow.subscriptionCount.first { it > 0 }
+                }
+                for (count in 1..25) {
+                    assertTrue(
+                        trayFlow.tryEmit(
+                            DirectPushService.ServiceTrayState(
+                                pcs = 1,
+                                connected = true,
+                                sleeping = false,
+                                workingCount = 0,
+                                totalAgents = count,
+                                waitingCount = 0,
+                                projectNames = listOf("Proj$count"),
+                            ),
+                        ),
+                    )
+                }
+                withTimeout(5_000) {
+                    while (postedCount.get() < 1) {
+                        delay(10)
+                    }
+                }
+            } finally {
+                observerJob.cancelAndJoin()
+                factory.unbindForegroundSlot()
+            }
+
+            // Coalesced into a single notify() call carrying the final state (25 agents).
+            assertEquals(1, postedCount.get(), "Burst of 25 tray updates must coalesce into 1 notify() call")
+            val posted =
+                shadowNm.allNotifications.filter {
+                    it.extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString()?.contains("25") == true ||
+                        it.extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString()?.contains("25") == true
+                }
+            assertTrue(posted.isNotEmpty(), "Final coalesced notification must reflect all 25 agents")
         }
 }

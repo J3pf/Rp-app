@@ -43,14 +43,18 @@ import dev.j3pf.rp.protocol.Ulid
 import dev.j3pf.rp.util.agentTitle
 import dev.j3pf.rp.util.lastSegment
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -339,7 +343,7 @@ class DirectPushService : LifecycleService() {
                 )
             }.distinctUntilChanged()
 
-        lifecycleScope.launch {
+        val trayStateFlow =
             combine(connAndPower, agentStats) { conn, stats ->
                 ServiceTrayState(
                     pcs = conn.pcs,
@@ -351,23 +355,37 @@ class DirectPushService : LifecycleService() {
                     projectNames = stats.projectNames,
                     expiredQuickTunnel = conn.expiredQuickTunnel,
                 )
-            }.distinctUntilChanged()
-                .collect { st ->
-                    lastTrayState = st
-                    if (st.workingCount == 0 && !factory.hasWorkingAgents()) {
-                        postIdleTrayIfNeeded(st)
-                    }
-                }
-        }
+            }
+        startTrayStateObserver(trayStateFlow)
 
         startWorkingAgentsObserver()
     }
 
-    internal fun startWorkingAgentsObserver(): Job =
-        lifecycleScope.launch {
+    @OptIn(FlowPreview::class)
+    internal fun startTrayStateObserver(
+        trayStateFlow: Flow<ServiceTrayState>,
+        debounceMs: Long = TRAY_UPDATE_DEBOUNCE_MS,
+        onPostIdle: (ServiceTrayState) -> Boolean = ::postIdleTrayIfNeeded,
+    ): Job =
+        lifecycleScope.launch(Dispatchers.Default) {
+            trayStateFlow
+                .distinctUntilChanged()
+                .onEach { lastTrayState = it }
+                .let { flow -> if (debounceMs > 0L) flow.debounce(debounceMs) else flow }
+                .collect { st ->
+                    if (st.workingCount == 0 && !factory.hasWorkingAgents()) {
+                        onPostIdle(st)
+                    }
+                }
+        }
+
+    @OptIn(FlowPreview::class)
+    internal fun startWorkingAgentsObserver(debounceMs: Long = WORKING_UPDATE_DEBOUNCE_MS): Job =
+        lifecycleScope.launch(Dispatchers.Default) {
             agents.agents
                 .map { list -> list.filter { it.status == AgentStatus.WORKING || it.status == AgentStatus.COMPACTING } }
                 .distinctUntilChanged { old, new -> workingRenderKeysEqual(old, new) }
+                .let { flow -> if (debounceMs > 0L) flow.debounce(debounceMs) else flow }
                 .collect { working ->
                     factory.reconcileWorkingAgents(working)
                 }
@@ -639,6 +657,8 @@ class DirectPushService : LifecycleService() {
     companion object {
         private const val NOTIF_ID = 4200
         private const val IDLE_STANDBY_TIMEOUT_MS = 10 * 60_000L
+        private const val TRAY_UPDATE_DEBOUNCE_MS = 350L
+        private const val WORKING_UPDATE_DEBOUNCE_MS = 250L
 
         private const val DIRECT_SOCKET_READ_TIMEOUT_SECONDS = 110L
 

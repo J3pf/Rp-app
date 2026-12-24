@@ -153,6 +153,7 @@ class NotificationFactory internal constructor(
             buildNotification: () -> Notification,
         ): Boolean =
             synchronized(workingLock) {
+                if (foregroundSlotId != notifId) return false
                 if (activeWorkingAgents.isNotEmpty()) return false
                 if (lastPostedForegroundIdleKey == stateKey) return false
                 val n = buildNotification()

@@ -40,6 +40,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -117,7 +118,9 @@ class DirectPushServiceRoutingTest {
 
     @After
     fun tearDown() {
-        workingObserverJob?.cancel()
+        workingObserverJob?.let { job ->
+            runBlocking { withTimeout(10_000) { job.cancelAndJoin() } }
+        }
         workingObserverJob = null
         if (::repositoryScope.isInitialized) {
             repositoryScope.cancel()
