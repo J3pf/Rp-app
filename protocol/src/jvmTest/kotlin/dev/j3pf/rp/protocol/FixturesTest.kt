@@ -84,6 +84,8 @@ class FixturesTest {
                     MsgType.HOST_MEMORY_RESULT -> env.body<HostMemoryResult>()
                     MsgType.HOST_GENTLE_SESSIONS_RESULT -> env.body<HostGentleSessionsResult>()
                     MsgType.HOST_GENTLE_BOTS_RESULT -> env.body<HostGentleBotsResult>()
+                    MsgType.HOST_AGY_CATALOG_RESULT -> env.body<HostAgyCatalogResult>()
+                    MsgType.HOST_AGY_ARTIFACTS_RESULT -> env.body<HostAgyArtifactsResult>()
                     MsgType.MESH_SNAPSHOT, MsgType.MESH_UPDATE -> env.body<MeshSnapshot>()
                     MsgType.MESH_COMM -> env.body<MeshCommEvent>()
                     else -> Unit // mensajes del lado plugin/host que la app no consume
@@ -185,6 +187,14 @@ class FixturesTest {
 
                     MsgType.HOST_GENTLE_BOTS -> {
                         RpJson.encodeToJsonElement(HostGentleBotsRequest.serializer(), env.body<HostGentleBotsRequest>())
+                    }
+
+                    MsgType.HOST_AGY_CATALOG -> {
+                        RpJson.encodeToJsonElement(HostAgyCatalogRequest.serializer(), env.body<HostAgyCatalogRequest>())
+                    }
+
+                    MsgType.HOST_AGY_ARTIFACTS -> {
+                        RpJson.encodeToJsonElement(HostAgyArtifactsRequest.serializer(), env.body<HostAgyArtifactsRequest>())
                     }
 
                     MsgType.USER_MESSAGE -> {

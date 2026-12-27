@@ -66,6 +66,7 @@ import dev.j3pf.rp.ui.agents.AgentsContent
 import dev.j3pf.rp.ui.agents.AgentsUiState
 import dev.j3pf.rp.ui.agents.GentleServerSheet
 import dev.j3pf.rp.ui.agents.indexOpenPromptsByAgent
+import dev.j3pf.rp.ui.chat.AgyControlSheet
 import dev.j3pf.rp.ui.chat.AutoDeliveryBanner
 import dev.j3pf.rp.ui.chat.ChatComposer
 import dev.j3pf.rp.ui.chat.ChatComposerActions
@@ -97,6 +98,7 @@ import dev.j3pf.rp.ui.chat.extractAtMentionQuery
 import dev.j3pf.rp.ui.chat.nextHandsFreeSpeechRate
 import dev.j3pf.rp.ui.chat.rememberPlatformTtsSpeaker
 import dev.j3pf.rp.ui.chat.resolveLiveTerminalTarget
+import dev.j3pf.rp.ui.chat.supportsAgyControl
 import dev.j3pf.rp.ui.chat.supportsGentleControl
 import dev.j3pf.rp.ui.chat.supportsModelPicker
 import dev.j3pf.rp.ui.components.ConnectionBanner
@@ -1078,6 +1080,7 @@ private fun SharedChatScreen(
     var openedFileLink by remember(agentId) { mutableStateOf<ParsedFileLink?>(null) }
     var showMemoryBrowser by remember(agentId) { mutableStateOf(false) }
     var showGentleControl by remember(agentId) { mutableStateOf(false) }
+    var showAgyControl by remember(agentId) { mutableStateOf(false) }
     var showModelPicker by remember(agentId) { mutableStateOf(false) }
     var showPromptSnippets by remember(agentId) { mutableStateOf(false) }
     var showLiveTerminal by remember(agentId) { mutableStateOf(false) }
@@ -1275,6 +1278,12 @@ private fun SharedChatScreen(
                             onOpenModelPicker =
                                 if (!effectiveReadOnly && supportsModelPicker(agent)) {
                                     { showModelPicker = true }
+                                } else {
+                                    null
+                                },
+                            onOpenAgyControl =
+                                if (!effectiveReadOnly && supportsAgyControl(agent)) {
+                                    { showAgyControl = true }
                                 } else {
                                     null
                                 },
@@ -1747,6 +1756,21 @@ private fun SharedChatScreen(
             onSwitchSession = { sessId -> appController.switchGentleSession(agent, sessId) },
             onControlAction = { req -> appController.runGentleControlAction(agent, req) },
             onDismiss = { showGentleControl = false },
+        )
+    }
+
+    if (showAgyControl && agent != null) {
+        AgyControlSheet(
+            agent = agent,
+            onControlAction = { req -> appController.runGentleControlAction(agent, req) },
+            onLoadArtifacts = { cid -> appController.agyArtifacts(agent.machineId, cid) },
+            onOpenArtifactPath = { art ->
+                showAgyControl = false
+                if (art.kind == "markdown") {
+                    openedFileLink = ParsedFileLink(path = art.path)
+                }
+            },
+            onDismiss = { showAgyControl = false },
         )
     }
 

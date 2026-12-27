@@ -73,6 +73,10 @@ import dev.j3pf.rp.protocol.Envelope
 import dev.j3pf.rp.protocol.ErrorCodes
 import dev.j3pf.rp.protocol.HerdrLayout
 import dev.j3pf.rp.protocol.HerdrTarget
+import dev.j3pf.rp.protocol.HostAgyArtifactsRequest
+import dev.j3pf.rp.protocol.HostAgyArtifactsResult
+import dev.j3pf.rp.protocol.HostAgyCatalogRequest
+import dev.j3pf.rp.protocol.HostAgyCatalogResult
 import dev.j3pf.rp.protocol.HostDirs
 import dev.j3pf.rp.protocol.HostFileEntry
 import dev.j3pf.rp.protocol.HostFileExport
@@ -2129,6 +2133,53 @@ class SharedAppController(
             else -> Result.failure(IllegalStateException("Sin respuesta del host"))
         }
 
+    suspend fun agyCatalog(
+        machineId: String,
+        refresh: Boolean = false,
+    ): Result<HostAgyCatalogResult> =
+        when (
+            val reply =
+                wsClient.request(
+                    Envelope.of(
+                        MsgType.HOST_AGY_CATALOG,
+                        HostAgyCatalogRequest(machineId = machineId, refresh = if (refresh) true else null),
+                        id = newId(),
+                    ),
+                    timeoutMs = 15_000L,
+                )
+        ) {
+            is WsReply.Ok ->
+                runCatching { reply.envelope.body<HostAgyCatalogResult>() }
+                    .fold(onSuccess = { Result.success(it) }, onFailure = { Result.failure(it) })
+            is WsReply.Error -> Result.failure(IllegalStateException(reply.message.ifBlank { reply.code }))
+            else -> Result.failure(IllegalStateException("Sin respuesta del host"))
+        }
+
+    suspend fun agyArtifacts(
+        machineId: String,
+        conversationId: String,
+    ): Result<HostAgyArtifactsResult> =
+        when (
+            val reply =
+                wsClient.request(
+                    Envelope.of(
+                        MsgType.HOST_AGY_ARTIFACTS,
+                        HostAgyArtifactsRequest(
+                            machineId = machineId,
+                            conversationId = conversationId,
+                        ),
+                        id = newId(),
+                    ),
+                    timeoutMs = 12_000L,
+                )
+        ) {
+            is WsReply.Ok ->
+                runCatching { reply.envelope.body<HostAgyArtifactsResult>() }
+                    .fold(onSuccess = { Result.success(it) }, onFailure = { Result.failure(it) })
+            is WsReply.Error -> Result.failure(IllegalStateException(reply.message.ifBlank { reply.code }))
+            else -> Result.failure(IllegalStateException("Sin respuesta del host"))
+        }
+
     suspend fun setGentlePermissionMode(
         agent: AgentSummary?,
         mode: String,
@@ -2183,6 +2234,7 @@ class SharedAppController(
                 scope = req.scope,
                 profileMode = req.profileMode,
                 policy = req.policy,
+                agyMode = req.agyMode,
             )
         if (authPrompt != null) {
             when (biometricAuthorizer.authenticate(authPrompt.first, authPrompt.second)) {
@@ -3681,6 +3733,7 @@ fun gentleControlBiometricPrompt(
     scope: String? = null,
     profileMode: String? = null,
     policy: String? = null,
+    agyMode: String? = null,
 ): Pair<String, String>? =
     when (action) {
         "set_permission_mode" -> {
@@ -3715,5 +3768,15 @@ fun gentleControlBiometricPrompt(
                 "Subagentes en segundo plano" to "Autoriza habilitar subagentes autónomos en segundo plano"
             }
         }
+        "set_agy_mode" -> {
+            val normalized = agyMode?.trim()?.lowercase()
+            if (normalized == "auto" || normalized == "accept-edits") {
+                "Cambiar modo AGY" to "Autoriza cambiar el modo por defecto de AGY a ${normalized.uppercase()}"
+            } else {
+                null
+            }
+        }
+        "compact_conversations" ->
+            "Compactar conversaciones AGY" to "Autoriza compactar las conversaciones seleccionadas en disco"
         else -> null
     }

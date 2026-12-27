@@ -230,6 +230,13 @@ data class HostSpawn(
     val sessionId: String? = null,
     val continueLast: Boolean? = null,
     val worktree: HostWorktreeSpec? = null,
+    val model: String? = null,
+    val effort: String? = null,
+    val mode: String? = null,
+    val sandbox: Boolean? = null,
+    val agent: String? = null,
+    val addDirs: List<String>? = null,
+    val resumeConversationId: String? = null,
 )
 
 @Serializable
@@ -521,6 +528,10 @@ data class AgentControlRequest(
     val modelId: String? = null,
     val queueKind: String? = null,
     val queueIndex: Int? = null,
+    val effort: String? = null,
+    val agyMode: String? = null,
+    val name: String? = null,
+    val conversationIds: List<String>? = null,
 )
 
 @Serializable
@@ -755,6 +766,68 @@ data class AgentQueueState(
 )
 
 @Serializable
+data class AgyControlState(
+    val available: Boolean = false,
+    val effort: String? = null,
+    val availableEfforts: List<String> = emptyList(),
+    val showThinking: Boolean? = null,
+    val mode: String? = null,
+    val conversationId: String? = null,
+    val conversationTitle: String? = null,
+    val acpBacked: Boolean? = null,
+    val serverAvailable: Boolean? = null,
+)
+
+@Serializable
+data class HostAgyConversation(
+    val id: String,
+    val title: String = "",
+    val status: String? = null,
+    val sizeLabel: String? = null,
+    val modifiedAt: String? = null,
+)
+
+@Serializable
+data class HostAgyCatalogRequest(
+    val machineId: String,
+    val refresh: Boolean? = null,
+)
+
+@Serializable
+data class HostAgyCatalogResult(
+    val available: Boolean = false,
+    val models: List<AgentModelInfo> = emptyList(),
+    val agents: List<String> = emptyList(),
+    val conversations: List<HostAgyConversation> = emptyList(),
+    val acpAvailable: Boolean? = null,
+    val serverRunning: Boolean? = null,
+    val error: String? = null,
+)
+
+@Serializable
+data class HostAgyArtifact(
+    val name: String,
+    val path: String,
+    val size: Long = 0L,
+    val mtimeMs: Long = 0L,
+    val kind: String = "other",
+)
+
+@Serializable
+data class HostAgyArtifactsRequest(
+    val machineId: String,
+    val conversationId: String,
+)
+
+@Serializable
+data class HostAgyArtifactsResult(
+    val available: Boolean = false,
+    val conversationId: String = "",
+    val artifacts: List<HostAgyArtifact> = emptyList(),
+    val error: String? = null,
+)
+
+@Serializable
 data class AgentControlResult(
     val reqId: String = "",
     val agentId: String? = null,
@@ -776,6 +849,7 @@ data class AgentControlResult(
     val updateStatus: GentleUpdateStatus? = null,
     val models: AgentModelsState? = null,
     val queue: AgentQueueState? = null,
+    val agy: AgyControlState? = null,
     val desktopRpcAvailable: Boolean? = null,
     val error: String? = null,
 )

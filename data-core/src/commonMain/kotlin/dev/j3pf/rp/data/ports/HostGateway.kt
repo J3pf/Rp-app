@@ -4,6 +4,10 @@ import dev.j3pf.rp.protocol.AgentControlRequest
 import dev.j3pf.rp.protocol.AgentControlResult
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.HerdrLayout
+import dev.j3pf.rp.protocol.HostAgyArtifactsRequest
+import dev.j3pf.rp.protocol.HostAgyArtifactsResult
+import dev.j3pf.rp.protocol.HostAgyCatalogRequest
+import dev.j3pf.rp.protocol.HostAgyCatalogResult
 import dev.j3pf.rp.protocol.HostDirs
 import dev.j3pf.rp.protocol.HostFileExportResult
 import dev.j3pf.rp.protocol.HostFileReadResult
@@ -123,6 +127,12 @@ interface HostGateway {
 
     suspend fun gentleBots(req: HostGentleBotsRequest): HostResult<HostGentleBotsResult> =
         HostResult.Failed("Bots privados no soportados")
+
+    suspend fun agyCatalog(req: HostAgyCatalogRequest): HostResult<HostAgyCatalogResult> =
+        HostResult.Failed("Catálogo AGY no soportado")
+
+    suspend fun agyArtifacts(req: HostAgyArtifactsRequest): HostResult<HostAgyArtifactsResult> =
+        HostResult.Failed("Artefactos AGY no soportados")
 
     /** Android keeps today's resume-argument derivation; common callers pass the agent unchanged. */
     suspend fun resumeAgent(agent: AgentSummary): HostResult<HostSpawned>

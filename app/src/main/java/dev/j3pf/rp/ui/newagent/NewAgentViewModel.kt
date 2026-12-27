@@ -7,6 +7,7 @@ import dev.j3pf.rp.data.ports.HostResult
 import dev.j3pf.rp.data.repo.HostRepository
 import dev.j3pf.rp.data.repo.MachinesRepository
 import dev.j3pf.rp.protocol.HerdrTarget
+import dev.j3pf.rp.protocol.HostAgyCatalogRequest
 import dev.j3pf.rp.protocol.HostSpawn
 import dev.j3pf.rp.protocol.HostWorktreeSpec
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -128,7 +129,42 @@ class NewAgentViewModel
             }
         }
 
-        fun setLauncher(l: String) = form.update { it.copy(launcher = l) }
+        fun setLauncher(l: String) {
+            form.update { it.copy(launcher = l) }
+            if (l.equals("agy", ignoreCase = true) || l.equals("antigravity", ignoreCase = true)) {
+                loadAgyCatalog(refresh = false)
+            }
+        }
+
+        fun loadAgyCatalog(refresh: Boolean = true) {
+            val machineId = form.value.machineId ?: return
+            if (!refresh && form.value.agyCatalog != null) return
+            form.update { it.copy(loadingAgyCatalog = true) }
+            viewModelScope.launch {
+                when (val r = hosts.agyCatalog(HostAgyCatalogRequest(machineId = machineId, refresh = if (refresh) true else null))) {
+                    is HostResult.Ok -> form.update { it.copy(agyCatalog = r.value, loadingAgyCatalog = false) }
+                    is HostResult.Failed -> form.update { it.copy(loadingAgyCatalog = false) }
+                }
+            }
+        }
+
+        fun setAgyModel(v: String?) = form.update { it.copy(agyModel = v) }
+
+        fun setAgyEffort(v: String?) = form.update { it.copy(agyEffort = v) }
+
+        fun setAgyMode(v: String?) = form.update { it.copy(agyMode = v) }
+
+        fun setAgySandbox(enabled: Boolean) = form.update { it.copy(agySandbox = enabled) }
+
+        fun setAgyAgent(v: String?) = form.update { it.copy(agyAgent = v) }
+
+        fun setAgyResumeConversation(v: String?) =
+            form.update {
+                it.copy(
+                    agyResumeConversationId = v,
+                    continueLast = if (v != null) false else it.continueLast,
+                )
+            }
 
         fun setBackend(b: String) = form.update { it.copy(backend = b) }
 
@@ -192,6 +228,9 @@ class NewAgentViewModel
                 } else {
                     null
                 }
+            val isAgy =
+                f.launcher.equals("agy", ignoreCase = true) ||
+                    f.launcher.equals("antigravity", ignoreCase = true)
             form.update { it.copy(spawning = true, error = null) }
             viewModelScope.launch {
                 val r =
@@ -204,8 +243,14 @@ class NewAgentViewModel
                             backend = backend,
                             herdrTarget = target,
                             initialPrompt = f.initialPrompt.trim().ifEmpty { null },
-                            continueLast = if (f.continueLast && !f.useWorktree) true else null,
+                            continueLast = if (f.continueLast && !f.useWorktree && (!isAgy || f.agyResumeConversationId == null)) true else null,
                             worktree = worktree,
+                            model = if (isAgy) f.agyModel?.takeIf { it.isNotBlank() } else null,
+                            effort = if (isAgy) f.agyEffort?.takeIf { it.isNotBlank() } else null,
+                            mode = if (isAgy) f.agyMode?.takeIf { it.isNotBlank() && it != "default" } else null,
+                            sandbox = if (isAgy && f.agySandbox) true else null,
+                            agent = if (isAgy) f.agyAgent?.takeIf { it.isNotBlank() } else null,
+                            resumeConversationId = if (isAgy) f.agyResumeConversationId?.takeIf { it.isNotBlank() } else null,
                         ),
                     )
                 form.update {

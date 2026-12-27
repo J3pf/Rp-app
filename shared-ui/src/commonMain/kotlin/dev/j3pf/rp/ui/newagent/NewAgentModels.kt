@@ -1,6 +1,7 @@
 package dev.j3pf.rp.ui.newagent
 
 import dev.j3pf.rp.protocol.HerdrLayout
+import dev.j3pf.rp.protocol.HostAgyCatalogResult
 import dev.j3pf.rp.protocol.HostInfo
 import dev.j3pf.rp.protocol.HostWorkspace
 import dev.j3pf.rp.protocol.MachineSummary
@@ -32,6 +33,14 @@ data class NewAgentForm(
     val useWorktree: Boolean = false,
     val worktreeBranch: String = "",
     val worktreeBaseRef: String = "",
+    val agyModel: String? = null,
+    val agyEffort: String? = null,
+    val agyMode: String? = null,
+    val agySandbox: Boolean = false,
+    val agyAgent: String? = null,
+    val agyResumeConversationId: String? = null,
+    val agyCatalog: HostAgyCatalogResult? = null,
+    val loadingAgyCatalog: Boolean = false,
     val spawning: Boolean = false,
     val error: String? = null,
     val created: Boolean = false,
@@ -80,5 +89,6 @@ fun backendLabel(b: String): String =
         "tmux" -> "tmux"
         "wt" -> "Windows Terminal"
         "console" -> "Consola"
+        "acp" -> "AGY ACP"
         else -> b
     }

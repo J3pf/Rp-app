@@ -122,6 +122,13 @@ fun NewAgentContent(
     onSetUseWorktree: (Boolean) -> Unit = {},
     onSetWorktreeBranch: (String) -> Unit = {},
     onSetWorktreeBaseRef: (String) -> Unit = {},
+    onSetAgyModel: (String?) -> Unit = {},
+    onSetAgyEffort: (String?) -> Unit = {},
+    onSetAgyMode: (String?) -> Unit = {},
+    onSetAgySandbox: (Boolean) -> Unit = {},
+    onSetAgyAgent: (String?) -> Unit = {},
+    onSetAgyResumeConversation: (String?) -> Unit = {},
+    onRefreshAgyCatalog: () -> Unit = {},
     herdrSection: @Composable () -> Unit = {},
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
 ) {
@@ -624,6 +631,22 @@ fun NewAgentContent(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
+                    )
+                }
+
+                val isAgyLauncher =
+                    f.launcher.equals("agy", ignoreCase = true) ||
+                        f.launcher.equals("antigravity", ignoreCase = true)
+                if (isAgyLauncher) {
+                    AgySpawnOptionsCard(
+                        form = f,
+                        onSetModel = onSetAgyModel,
+                        onSetEffort = onSetAgyEffort,
+                        onSetMode = onSetAgyMode,
+                        onSetSandbox = onSetAgySandbox,
+                        onSetAgent = onSetAgyAgent,
+                        onSetResumeConversation = onSetAgyResumeConversation,
+                        onRefreshCatalog = onRefreshAgyCatalog,
                     )
                 }
 

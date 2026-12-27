@@ -927,6 +927,7 @@ class ChatViewModel
                     scope = req.scope,
                     profileMode = req.profileMode,
                     policy = req.policy,
+                    agyMode = req.agyMode,
                 )
             if (authPrompt != null) {
                 when (gate.authenticate(authPrompt.first, authPrompt.second)) {
@@ -940,6 +941,25 @@ class ChatViewModel
                 }
             }
             return when (val r = hostRepo.agentControl(req.copy(agentId = agent.agentId))) {
+                is HostResult.Ok -> Result.success(r.value)
+                is HostResult.Failed -> Result.failure(IllegalStateException(r.message))
+            }
+        }
+
+        suspend fun loadAgyArtifacts(conversationId: String): Result<dev.j3pf.rp.protocol.HostAgyArtifactsResult> {
+            val agent = state.value.agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
+            if (state.value.readOnly || !agent.online || agent.redacted) {
+                return Result.failure(IllegalStateException("Artefactos no disponibles para esta sesión"))
+            }
+            return when (
+                val r =
+                    hostRepo.agyArtifacts(
+                        dev.j3pf.rp.protocol.HostAgyArtifactsRequest(
+                            machineId = agent.machineId,
+                            conversationId = conversationId,
+                        ),
+                    )
+            ) {
                 is HostResult.Ok -> Result.success(r.value)
                 is HostResult.Failed -> Result.failure(IllegalStateException(r.message))
             }

@@ -135,6 +135,7 @@ fun ChatContent(
     onGentleClearProfile: (suspend () -> Result<AgentControlResult>)? = null,
     onGentleSwitchSession: (suspend (String) -> Result<AgentControlResult>)? = null,
     onGentleControlAction: (suspend (dev.j3pf.rp.protocol.AgentControlRequest) -> Result<AgentControlResult>)? = null,
+    onLoadAgyArtifacts: (suspend (String) -> Result<dev.j3pf.rp.protocol.HostAgyArtifactsResult>)? = null,
     onGentleUiAction: ((String) -> Unit)? = null,
     onTermSnapshot: (suspend (String, String?, String?) -> Result<HostTermSnapshotResult>)? = null,
     onTermInput: (suspend (String, String?, String?, List<String>?) -> Result<HostTermInputResult>)? = null,
@@ -175,6 +176,7 @@ fun ChatContent(
     var openedFileLink by remember(agent?.agentId) { mutableStateOf<ParsedFileLink?>(null) }
     var showMemoryBrowser by remember(agent?.agentId) { mutableStateOf(false) }
     var showGentleControl by remember(agent?.agentId) { mutableStateOf(false) }
+    var showAgyControl by remember(agent?.agentId) { mutableStateOf(false) }
     var showModelPicker by remember(agent?.agentId) { mutableStateOf(false) }
     var showPromptSnippets by remember(agent?.agentId) { mutableStateOf(false) }
     var showLiveTerminal by remember(agent?.agentId) { mutableStateOf(false) }
@@ -367,6 +369,12 @@ fun ChatContent(
                         onOpenModelPicker =
                             if (!ui.readOnly && onGentleControlAction != null && supportsModelPicker(agent)) {
                                 { showModelPicker = true }
+                            } else {
+                                null
+                            },
+                        onOpenAgyControl =
+                            if (!ui.readOnly && onGentleControlAction != null && supportsAgyControl(agent)) {
+                                { showAgyControl = true }
                             } else {
                                 null
                             },
@@ -784,6 +792,23 @@ fun ChatContent(
         )
     }
 
+    if (showAgyControl && agent != null && onGentleControlAction != null) {
+        AgyControlSheet(
+            agent = agent,
+            onControlAction = onGentleControlAction,
+            onLoadArtifacts = onLoadAgyArtifacts,
+            onOpenArtifactPath = { art ->
+                showAgyControl = false
+                if (art.kind == "image" && onExportImageFile != null) {
+                    viewingImageFilePath = art.path
+                } else if (onReadFile != null) {
+                    openedFileLink = ParsedFileLink(path = art.path)
+                }
+            },
+            onDismiss = { showAgyControl = false },
+        )
+    }
+
     if (showModelPicker && agent != null && onGentleControlAction != null) {
         ModelPickerSheet(
             onLoadModels = {
@@ -1089,6 +1114,7 @@ fun ChatScreen(
         onGentleClearProfile = vm::clearGentleProfile,
         onGentleSwitchSession = vm::switchGentleSession,
         onGentleControlAction = vm::runGentleControlAction,
+        onLoadAgyArtifacts = vm::loadAgyArtifacts,
         onGentleUiAction = { formattedReply ->
             scope.launch {
                 if (vm.needsAuth()) {

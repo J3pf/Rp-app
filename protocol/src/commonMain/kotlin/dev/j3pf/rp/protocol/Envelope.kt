@@ -115,6 +115,8 @@ object MsgType {
     const val HOST_MEMORY_QUERY = "host.memory.query"
     const val HOST_GENTLE_SESSIONS = "host.gentle_sessions"
     const val HOST_GENTLE_BOTS = "host.gentle_bots"
+    const val HOST_AGY_CATALOG = "host.agy_catalog"
+    const val HOST_AGY_ARTIFACTS = "host.agy_artifacts"
     const val MESH_SUBSCRIBE = "mesh.subscribe"
     const val MESH_UNSUBSCRIBE = "mesh.unsubscribe"
 
@@ -148,6 +150,8 @@ object MsgType {
     const val HOST_MEMORY_RESULT = "host.memory.result"
     const val HOST_GENTLE_SESSIONS_RESULT = "host.gentle_sessions.result"
     const val HOST_GENTLE_BOTS_RESULT = "host.gentle_bots.result"
+    const val HOST_AGY_CATALOG_RESULT = "host.agy_catalog.result"
+    const val HOST_AGY_ARTIFACTS_RESULT = "host.agy_artifacts.result"
     const val AGENT_ARCHIVED_LIST = "agent.archived.list"
     const val AGENT_CLOSED = "agent.closed"
     const val MESH_SNAPSHOT = "mesh.snapshot"

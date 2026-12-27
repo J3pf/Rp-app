@@ -13,6 +13,10 @@ import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.Envelope
 import dev.j3pf.rp.protocol.HerdrLayout
 import dev.j3pf.rp.protocol.HerdrTarget
+import dev.j3pf.rp.protocol.HostAgyArtifactsRequest
+import dev.j3pf.rp.protocol.HostAgyArtifactsResult
+import dev.j3pf.rp.protocol.HostAgyCatalogRequest
+import dev.j3pf.rp.protocol.HostAgyCatalogResult
 import dev.j3pf.rp.protocol.HostDirs
 import dev.j3pf.rp.protocol.HostFileExport
 import dev.j3pf.rp.protocol.HostFileExportResult
@@ -216,6 +220,16 @@ class HostRepository
         override suspend fun gentleBots(req: HostGentleBotsRequest): HostResult<HostGentleBotsResult> =
             ask(MsgType.HOST_GENTLE_BOTS, req, timeoutMs = 15_000) {
                 it.body<HostGentleBotsResult>()
+            }
+
+        override suspend fun agyCatalog(req: HostAgyCatalogRequest): HostResult<HostAgyCatalogResult> =
+            ask(MsgType.HOST_AGY_CATALOG, req, timeoutMs = 15_000) {
+                it.body<HostAgyCatalogResult>()
+            }
+
+        override suspend fun agyArtifacts(req: HostAgyArtifactsRequest): HostResult<HostAgyArtifactsResult> =
+            ask(MsgType.HOST_AGY_ARTIFACTS, req, timeoutMs = 12_000) {
+                it.body<HostAgyArtifactsResult>()
             }
 
         fun currentRelayUrl(): String? = connection.currentRelayUrl()

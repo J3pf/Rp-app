@@ -65,8 +65,6 @@ fun supportsModelPicker(agent: AgentSummary?): Boolean {
             ?.lowercase()
             .orEmpty()
     if (
-        launcher == "agy" ||
-        launcher == "antigravity" ||
         launcher == "claude" ||
         launcher == "claude-code" ||
         launcher == "codex"

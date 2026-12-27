@@ -87,15 +87,17 @@ class ModelPickerTest {
     }
 
     @Test
-    fun `supportsModelPicker allows online pi and gentle-shell agents and excludes external CLIs`() {
+    fun `supportsModelPicker allows online pi, gentle-shell, and agy agents and excludes claude and codex`() {
         val pi = AgentSummary(agentId = "a1", machineId = "m1", online = true, launcher = "pi")
         val gentle = AgentSummary(agentId = "a2", machineId = "m1", online = true, launcher = "gentle-shell")
         val agy = AgentSummary(agentId = "a3", machineId = "m1", online = true, launcher = "agy")
-        val offline = AgentSummary(agentId = "a4", machineId = "m1", online = false, launcher = "pi")
+        val claude = AgentSummary(agentId = "a4", machineId = "m1", online = true, launcher = "claude")
+        val offline = AgentSummary(agentId = "a5", machineId = "m1", online = false, launcher = "pi")
 
         assertTrue(supportsModelPicker(pi))
         assertTrue(supportsModelPicker(gentle))
-        assertFalse(supportsModelPicker(agy))
+        assertTrue(supportsModelPicker(agy))
+        assertFalse(supportsModelPicker(claude))
         assertFalse(supportsModelPicker(offline))
     }
 }

@@ -152,6 +152,7 @@ data class ChatTopBarActions(
     val onBrowseFiles: (() -> Unit)? = null,
     val onBrowseMemory: (() -> Unit)? = null,
     val onOpenGentleControl: (() -> Unit)? = null,
+    val onOpenAgyControl: (() -> Unit)? = null,
     val onOpenModelPicker: (() -> Unit)? = null,
     val onToggleHandsFreeVoice: (() -> Unit)? = null,
     val onStopSpeaking: (() -> Unit)? = null,
@@ -198,6 +199,7 @@ fun ChatTopBar(
     val onBrowseFiles = actions.onBrowseFiles
     val onBrowseMemory = actions.onBrowseMemory
     val onOpenGentleControl = actions.onOpenGentleControl
+    val onOpenAgyControl = actions.onOpenAgyControl
     val onOpenModelPicker = actions.onOpenModelPicker
     val handsFreeVoice = state.handsFreeVoice
     val isSpeaking = state.isSpeaking
@@ -1005,6 +1007,7 @@ fun ChatTopBar(
             canPeekTerminal = canPeekTerminal,
             hasCleanWorktree = onCleanWorktree != null,
             hasModelPicker = onOpenModelPicker != null,
+            hasAgyControl = onOpenAgyControl != null,
             hasHandsFreeVoice = onToggleHandsFreeVoice != null,
             hasToggleQuickShortcuts = onToggleQuickShortcuts != null,
             onDismiss = { showToolsSheet = false },
@@ -1015,6 +1018,7 @@ fun ChatTopBar(
                     ChatToolActionId.LIVE_TERMINAL -> onOpenLiveTerminal?.invoke()
                     ChatToolActionId.MEMORY -> onBrowseMemory?.invoke()
                     ChatToolActionId.GENTLE_CONTROL -> onOpenGentleControl?.invoke()
+                    ChatToolActionId.AGY_CONTROL -> onOpenAgyControl?.invoke()
                     ChatToolActionId.MODEL_PICKER -> onOpenModelPicker?.invoke()
                     ChatToolActionId.SEARCH -> {
                         showSearchBar = !showSearchBar

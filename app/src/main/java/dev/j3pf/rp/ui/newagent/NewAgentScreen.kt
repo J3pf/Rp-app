@@ -35,6 +35,13 @@ fun NewAgentScreen(
         onSetUseWorktree = vm::setUseWorktree,
         onSetWorktreeBranch = vm::setWorktreeBranch,
         onSetWorktreeBaseRef = vm::setWorktreeBaseRef,
+        onSetAgyModel = vm::setAgyModel,
+        onSetAgyEffort = vm::setAgyEffort,
+        onSetAgyMode = vm::setAgyMode,
+        onSetAgySandbox = vm::setAgySandbox,
+        onSetAgyAgent = vm::setAgyAgent,
+        onSetAgyResumeConversation = vm::setAgyResumeConversation,
+        onRefreshAgyCatalog = { vm.loadAgyCatalog(refresh = true) },
         herdrSection = {
             HerdrPlacementSection(
                 ui = ui,

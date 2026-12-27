@@ -66,6 +66,7 @@ internal enum class ChatToolActionId {
     LIVE_TERMINAL,
     MEMORY,
     GENTLE_CONTROL,
+    AGY_CONTROL,
     MODEL_PICKER,
     SEARCH,
     DOWNLOAD,
@@ -131,6 +132,7 @@ internal fun resolveAvailableChatToolActions(
     canPeekTerminal: Boolean,
     hasCleanWorktree: Boolean = false,
     hasModelPicker: Boolean = false,
+    hasAgyControl: Boolean = false,
 ): List<ChatToolActionId> {
     val canHostInteract = !readOnly && agent?.online == true && !agent.redacted
     val isWorktree =
@@ -144,6 +146,7 @@ internal fun resolveAvailableChatToolActions(
         if (canHostInteract && hasLiveTerminal) add(ChatToolActionId.LIVE_TERMINAL)
         if (canHostInteract && hasBrowseMemory) add(ChatToolActionId.MEMORY)
         if (!readOnly && hasGentleControl && supportsGentleControl(agent)) add(ChatToolActionId.GENTLE_CONTROL)
+        if (!readOnly && hasAgyControl && supportsAgyControl(agent)) add(ChatToolActionId.AGY_CONTROL)
         if (!readOnly && hasModelPicker && supportsModelPicker(agent)) add(ChatToolActionId.MODEL_PICKER)
         add(ChatToolActionId.SEARCH)
         if (canHostInteract && hasDownloadFile) add(ChatToolActionId.DOWNLOAD)
@@ -182,6 +185,7 @@ internal fun ChatToolsSheet(
     canPeekTerminal: Boolean,
     hasCleanWorktree: Boolean = false,
     hasModelPicker: Boolean = false,
+    hasAgyControl: Boolean = false,
     hasHandsFreeVoice: Boolean,
     hasToggleQuickShortcuts: Boolean,
     onDismiss: () -> Unit,
@@ -208,6 +212,7 @@ internal fun ChatToolsSheet(
             canPeekTerminal = canPeekTerminal,
             hasCleanWorktree = hasCleanWorktree,
             hasModelPicker = hasModelPicker,
+            hasAgyControl = hasAgyControl,
         )
     val gentleModeRaw =
         agent
@@ -239,6 +244,13 @@ internal fun ChatToolsSheet(
                         icon = Icons.Filled.Tune,
                         badge = gentleModeRaw?.uppercase(),
                         emphasized = gentleModeRaw == "yolo" || gentleModeRaw == "super-yolo",
+                    )
+                ChatToolActionId.AGY_CONTROL ->
+                    ChatToolTileSpec(
+                        id = id,
+                        label = "AGY",
+                        icon = Icons.Filled.Tune,
+                        emphasized = true,
                     )
                 ChatToolActionId.MODEL_PICKER ->
                     ChatToolTileSpec(id = id, label = "Modelo", icon = Icons.Filled.AutoAwesome)
