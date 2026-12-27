@@ -213,36 +213,52 @@ fun AgyControlSheet(
                 }
             } else {
                 val state = agyState
+                val isAcp = state?.acpBacked == true
                 val efforts =
                     state?.availableEfforts?.ifEmpty { listOf("low", "medium", "high", "xhigh") }
                         ?: listOf("low", "medium", "high", "xhigh")
 
-                Text(
-                    text = "Esfuerzo de razonamiento (/effort)",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    efforts.forEach { level ->
-                        val selected = state?.effort.equals(level, ignoreCase = true)
-                        FilterChip(
-                            selected = selected,
-                            enabled = !busy,
-                            onClick = {
-                                runAction(
-                                    AgentControlRequest(
-                                        agentId = agent.agentId,
-                                        action = "set_effort",
-                                        effort = level,
-                                    ),
-                                    "Esfuerzo actualizado a $level",
-                                )
-                            },
-                            label = { Text(level) },
+                if (isAcp) {
+                    Surface(
+                        shape = RpShapes.card,
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "Sesión gestionada vía AGY ACP (modo y modelo nativos)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         )
+                    }
+                } else {
+                    Text(
+                        text = "Esfuerzo de razonamiento (/effort)",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        efforts.forEach { level ->
+                            val selected = state?.effort.equals(level, ignoreCase = true)
+                            FilterChip(
+                                selected = selected,
+                                enabled = !busy,
+                                onClick = {
+                                    runAction(
+                                        AgentControlRequest(
+                                            agentId = agent.agentId,
+                                            action = "set_effort",
+                                            effort = level,
+                                        ),
+                                        "Esfuerzo actualizado a $level",
+                                    )
+                                },
+                                label = { Text(level) },
+                            )
+                        }
                     }
                 }
 
@@ -275,43 +291,45 @@ fun AgyControlSheet(
                     }
                 }
 
-                Surface(
-                    shape = RpShapes.card,
-                    color = surfaces.idleCard,
-                    border = BorderStroke(1.dp, surfaces.hairline),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                if (!isAcp) {
+                    Surface(
+                        shape = RpShapes.card,
+                        color = surfaces.idleCard,
+                        border = BorderStroke(1.dp, surfaces.hairline),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Mostrar razonamiento (/thinking)",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Text(
-                                text = "Muestra el pensamiento completo en el transcript",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Mostrar razonamiento (/thinking)",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Text(
+                                    text = "Muestra el pensamiento completo en el transcript",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = state?.showThinking == true,
+                                enabled = !busy,
+                                onCheckedChange = { checked ->
+                                    runAction(
+                                        AgentControlRequest(
+                                            agentId = agent.agentId,
+                                            action = "set_thinking",
+                                            enabled = checked,
+                                        ),
+                                        if (checked) "Razonamiento activado" else "Razonamiento ocultado",
+                                    )
+                                },
                             )
                         }
-                        Switch(
-                            checked = state?.showThinking == true,
-                            enabled = !busy,
-                            onCheckedChange = { checked ->
-                                runAction(
-                                    AgentControlRequest(
-                                        agentId = agent.agentId,
-                                        action = "set_thinking",
-                                        enabled = checked,
-                                    ),
-                                    if (checked) "Razonamiento activado" else "Razonamiento ocultado",
-                                )
-                            },
-                        )
                     }
                 }
 
