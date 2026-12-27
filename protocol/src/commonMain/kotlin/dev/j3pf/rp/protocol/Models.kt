@@ -904,6 +904,8 @@ data class SubagentInfo(
     val error: String? = null,
     val result: String? = null,
     val tools: List<String> = emptyList(),
+    val swarmRole: String? = null,
+    val workflowPhase: String? = null,
 )
 
 @Serializable

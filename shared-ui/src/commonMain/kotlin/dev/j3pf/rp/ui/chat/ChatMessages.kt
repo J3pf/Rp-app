@@ -1286,6 +1286,24 @@ fun SubagentCard(
                                 )
                             }
                         }
+                        val roleBadge =
+                            info.swarmRole?.takeIf { it.isNotBlank() }?.let { "swarm:$it" }
+                                ?: info.workflowPhase?.takeIf { it.isNotBlank() }?.let { "workflow" }
+                        roleBadge?.let { badge ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = RoundedCornerShape(6.dp),
+                            ) {
+                                Text(
+                                    badge,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
                     info.label?.takeIf { it.isNotBlank() }?.let { label ->
                         Text(

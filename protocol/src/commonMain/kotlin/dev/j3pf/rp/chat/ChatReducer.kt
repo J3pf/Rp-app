@@ -1111,6 +1111,8 @@ object ChatReducer {
                 error = e.str("error") ?: prev?.error,
                 result = e.str("result") ?: prev?.result,
                 tools = if (toolsList.isNotEmpty()) toolsList else (prev?.tools ?: emptyList()),
+                swarmRole = e.str("swarmRole") ?: prev?.swarmRole,
+                workflowPhase = e.str("workflowPhase") ?: prev?.workflowPhase,
             )
 
         val prevTool = s.tools[taskId]

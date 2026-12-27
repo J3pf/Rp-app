@@ -248,13 +248,21 @@ private fun PermissionBody(
 
     var reasonMode by rememberSaveable { mutableStateOf(false) }
     var reason by rememberSaveable { mutableStateOf("") }
+    var editMode by rememberSaveable { mutableStateOf(false) }
+    var editedCommand by rememberSaveable(command) { mutableStateOf(command) }
 
     val opts = p.options
     val allow = opts.firstOrNull { isAllow(it) } ?: opts.firstOrNull()
     val always = opts.firstOrNull { isAlways(it) }
     val deny = opts.lastOrNull { isDeny(it) } ?: opts.takeIf { it.size > 1 }?.last()
+    val canEditCommand = p.allowFreeText && allow != null && p.tool?.name == "bash" && command.isNotBlank()
 
-    fun allowAnswer() = if (allow == null) Answer.confirm(true) else Answer.option(allow.id)
+    fun allowAnswer(editedText: String? = null) =
+        if (allow == null) {
+            Answer.confirm(true)
+        } else {
+            Answer(optionIds = listOf(allow.id), text = editedText?.let(TextOrSealed::Clear))
+        }
 
     fun denyAnswer(text: String? = null) =
         if (deny == null) {
@@ -262,6 +270,48 @@ private fun PermissionBody(
         } else {
             Answer(optionIds = listOf(deny.id), text = text?.let(TextOrSealed::Clear))
         }
+
+    if (editMode && canEditCommand) {
+        OutlinedTextField(
+            value = editedCommand,
+            onValueChange = { editedCommand = it },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RpShapes.small,
+            label = { Text("Comando a ejecutar") },
+            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = monoFont),
+            minLines = 2,
+            maxLines = 6,
+            enabled = !busy,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = { editMode = false },
+                enabled = !busy,
+                shape = RpShapes.pill,
+                border = BorderStroke(1.dp, surfaces.hairline),
+            ) {
+                Text("Volver")
+            }
+            Button(
+                onClick = {
+                    val trimmed = editedCommand.trim()
+                    if (trimmed.isNotEmpty()) {
+                        onAnswer(allowAnswer(trimmed))
+                    }
+                },
+                enabled = !busy && editedCommand.isNotBlank(),
+                shape = RpShapes.pill,
+                colors =
+                    ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+            ) {
+                Text("Permitir editado", fontWeight = FontWeight.SemiBold)
+            }
+        }
+        return
+    }
 
     if (reasonMode) {
         OutlinedTextField(
@@ -310,6 +360,19 @@ private fun PermissionBody(
         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
     ) {
         Text(allow?.label ?: "Permitir", fontWeight = FontWeight.SemiBold)
+    }
+    if (canEditCommand) {
+        FilledTonalButton(
+            onClick = {
+                editedCommand = command
+                editMode = true
+            },
+            enabled = !busy,
+            shape = RpShapes.pill,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) {
+            Text("Editar y permitir", fontWeight = FontWeight.Medium)
+        }
     }
     if (always != null && always != allow) {
         FilledTonalButton(
