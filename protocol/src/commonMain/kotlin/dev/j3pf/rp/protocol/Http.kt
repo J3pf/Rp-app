@@ -131,6 +131,7 @@ data class HostBackends(
     val tmux: String? = null,
     val wt: Boolean = false,
     val console: Boolean = false,
+    val acp: String? = null,
 )
 
 @Serializable

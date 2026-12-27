@@ -63,6 +63,11 @@ data class NewAgentUi(
                     if (b.wt) add("wt")
                     if (b.console) add("console")
                 }
+                val launcher = form.launcher ?: host?.defaultLauncher
+                val acpSupported = host?.backends?.acp != null || form.agyCatalog?.acpAvailable == true
+                if (launcher == "agy" && acpSupported && "acp" !in this) {
+                    add("acp")
+                }
             }
 
     val effectiveBackend: String?
