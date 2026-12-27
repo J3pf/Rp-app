@@ -820,14 +820,19 @@ class SharedAppController(
                     val h = hs[curId]
                     if (h != null && h.roots.isNotEmpty()) {
                         val root = h.roots.first()
+                        val resolvedLauncher = _newAgentForm.value.launcher ?: h.defaultLauncher ?: h.launchers.firstOrNull()
                         _newAgentForm.update {
                             it.copy(
                                 path = root,
-                                launcher = it.launcher ?: h.defaultLauncher ?: h.launchers.firstOrNull(),
+                                launcher = resolvedLauncher,
                                 backend = it.backend ?: h.defaultBackend,
                             )
                         }
                         loadHostDirs(curId, root)
+                        val normalizedLauncher = resolvedLauncher?.trim()?.lowercase()
+                        if (normalizedLauncher == "agy" || normalizedLauncher == "antigravity") {
+                            loadNewAgentAgyCatalog(refresh = false)
+                        }
                     }
                 }
             }
