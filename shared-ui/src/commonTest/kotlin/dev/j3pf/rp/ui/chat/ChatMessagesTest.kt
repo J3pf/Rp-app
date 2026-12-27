@@ -26,6 +26,12 @@ class ChatMessagesTest {
         assertEquals(SlashCommandCatalogs.ANTIGRAVITY, SlashCommandCatalogs.resolve(agyAgent))
         assertTrue(SlashCommandCatalogs.ANTIGRAVITY.commands.contains("/goal"))
         assertTrue(SlashCommandCatalogs.ANTIGRAVITY.commands.contains("/plan"))
+        assertTrue(SlashCommandCatalogs.ANTIGRAVITY.commands.contains("/effort"))
+        assertTrue(SlashCommandCatalogs.ANTIGRAVITY.commands.contains("/swarm"))
+        assertTrue(SlashCommandCatalogs.ANTIGRAVITY.commands.contains("/teamwork"))
+        assertTrue(!SlashCommandCatalogs.ANTIGRAVITY.commands.contains("/teamwork-preview"))
+        assertTrue(SlashCommandCatalogs.ANTIGRAVITY.subSuggestions["/effort"]?.contains("xhigh") == true)
+        assertTrue(SlashCommandCatalogs.ANTIGRAVITY.subSuggestions["/thinking"]?.contains("on") == true)
 
         val claudeAgent =
             AgentSummary(

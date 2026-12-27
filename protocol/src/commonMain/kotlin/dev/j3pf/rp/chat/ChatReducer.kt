@@ -183,9 +183,19 @@ object ChatReducer {
                 }
 
                 else -> {
-                    val text = msg.str("text") ?: extractText(msg["content"])
+                    val isErrorNote = msg.str("kind") == "error" || msg.str("error") != null
+                    val text = msg.str("text") ?: msg.str("error") ?: extractText(msg["content"])
                     if (!text.isNullOrBlank()) {
-                        upsertInto(items, itemKeys, SystemNote(entryKey, NoteKind.CUSTOM, text))
+                        upsertInto(
+                            items,
+                            itemKeys,
+                            SystemNote(
+                                entryKey,
+                                if (isErrorNote) NoteKind.ERROR else NoteKind.CUSTOM,
+                                text,
+                                detail = msg.str("detail"),
+                            ),
+                        )
                     }
                 }
             }
@@ -670,6 +680,25 @@ object ChatReducer {
 
             "subagent_update" -> {
                 subagentUpdate(s, e, now)
+            }
+
+            "error" -> {
+                val msg = e.str("message") ?: e.str("error") ?: e.str("text")
+                if (msg.isNullOrBlank()) {
+                    s
+                } else {
+                    s.copy(
+                        items =
+                            appendUniqueSystemNote(
+                                s.items,
+                                seq,
+                                "error",
+                                NoteKind.ERROR,
+                                msg,
+                                detail = e.str("detail"),
+                            ),
+                    )
+                }
             }
 
             else -> {

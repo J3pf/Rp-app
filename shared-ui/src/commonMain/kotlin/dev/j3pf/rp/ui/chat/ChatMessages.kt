@@ -69,6 +69,7 @@ import dev.j3pf.rp.chat.Block
 import dev.j3pf.rp.chat.ChatItem
 import dev.j3pf.rp.chat.DiffKind
 import dev.j3pf.rp.chat.DiffLine
+import dev.j3pf.rp.chat.NoteKind
 import dev.j3pf.rp.chat.PromptCard
 import dev.j3pf.rp.chat.SubagentCardItem
 import dev.j3pf.rp.chat.SystemNote
@@ -1173,32 +1174,43 @@ private fun SystemNoteView(
     spacingMode: String = "normal",
 ) {
     var open by rememberSaveable(n.key) { mutableStateOf(false) }
+    val isError = n.kind == NoteKind.ERROR
+    val noteColor = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline
+    val containerColor =
+        if (isError) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.28f) else Color.Transparent
+    val prefix = if (isError) "⚠ " else "• "
     Column(
         Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (n.detail != null) {
             Surface(
-                color = Color.Transparent,
+                color = containerColor,
+                shape = RoundedCornerShape(6.dp),
                 modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { open = !open },
             ) {
                 Text(
-                    "• ${n.text}",
+                    "$prefix${n.text}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.outline,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 0.dp),
+                    color = noteColor,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = if (isError) 3.dp else 0.dp),
                 )
             }
             AnimatedVisibility(open) {
                 Mono(n.detail.orEmpty(), maxHeight = 240)
             }
         } else {
-            Text(
-                "• ${n.text}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.outline,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 0.dp),
-            )
+            Surface(
+                color = containerColor,
+                shape = RoundedCornerShape(6.dp),
+            ) {
+                Text(
+                    "$prefix${n.text}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = noteColor,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = if (isError) 3.dp else 0.dp),
+                )
+            }
         }
     }
 }

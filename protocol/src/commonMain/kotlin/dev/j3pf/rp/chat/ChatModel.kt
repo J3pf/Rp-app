@@ -133,7 +133,7 @@ data class PromptCard(
     val answer: Answer? = null,
 ) : ChatItem
 
-enum class NoteKind { COMPACTION, MODEL_CHANGE, SESSION_RENAMED, THINKING_LEVEL, BRANCH_SUMMARY, BASH, CUSTOM, INFO }
+enum class NoteKind { COMPACTION, MODEL_CHANGE, SESSION_RENAMED, THINKING_LEVEL, BRANCH_SUMMARY, BASH, ERROR, CUSTOM, INFO }
 
 data class SystemNote(
     override val key: String,
