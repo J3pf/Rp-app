@@ -2655,6 +2655,23 @@ class SharedAppController(
         _newAgentForm.update(transform)
     }
 
+    fun loadNewAgentAgyCatalog(refresh: Boolean = false) {
+        val f = _newAgentForm.value
+        val machineId = f.machineId ?: return
+        if (!refresh && f.agyCatalog != null) return
+        _newAgentForm.update { it.copy(loadingAgyCatalog = true) }
+        scope.launch {
+            val catalog = agyCatalog(machineId, refresh = refresh).getOrNull()
+            _newAgentForm.update {
+                if (it.machineId == machineId) {
+                    it.copy(agyCatalog = catalog, loadingAgyCatalog = false)
+                } else {
+                    it.copy(loadingAgyCatalog = false)
+                }
+            }
+        }
+    }
+
     fun createNewAgent() {
         val f = _newAgentForm.value
         val onlineHostMachines = _machines.value.filter { it.hostOnline || _hosts.value[it.machineId]?.online == true }
@@ -2685,6 +2702,8 @@ class SharedAppController(
                 } else {
                     null
                 }
+            val effectiveLauncher = f.launcher ?: host?.defaultLauncher
+            val isAgy = effectiveLauncher == "agy"
             val reply =
                 wsClient.request(
                     Envelope.of(
@@ -2699,6 +2718,13 @@ class SharedAppController(
                             initialPrompt = f.initialPrompt.trim().ifEmpty { null },
                             continueLast = if (f.continueLast && !f.useWorktree) true else null,
                             worktree = worktree,
+                            model = if (isAgy) f.agyModel?.trim()?.ifEmpty { null } else null,
+                            effort = if (isAgy) f.agyEffort?.trim()?.ifEmpty { null } else null,
+                            mode = if (isAgy) f.agyMode?.trim()?.ifEmpty { null } else null,
+                            sandbox = if (isAgy && f.agySandbox) true else null,
+                            agent = if (isAgy) f.agyAgent?.trim()?.ifEmpty { null } else null,
+                            resumeConversationId =
+                                if (isAgy && !f.useWorktree) f.agyResumeConversationId?.trim()?.ifEmpty { null } else null,
                         ),
                         id = newId(),
                     ),
@@ -3770,10 +3796,10 @@ fun gentleControlBiometricPrompt(
         }
         "set_agy_mode" -> {
             val normalized = agyMode?.trim()?.lowercase()
-            if (normalized == "auto" || normalized == "accept-edits") {
-                "Cambiar modo AGY" to "Autoriza cambiar el modo por defecto de AGY a ${normalized.uppercase()}"
-            } else {
+            if (normalized == "default" || normalized == "plan") {
                 null
+            } else {
+                "Cambiar modo AGY" to "Autoriza cambiar el modo por defecto de AGY a ${(normalized ?: "otro").uppercase()}"
             }
         }
         "compact_conversations" ->

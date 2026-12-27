@@ -387,7 +387,10 @@ fun RemotePiApp(controller: SharedAppController? = null) {
                                     onEnterDir = appController::enterNewAgentSubDir,
                                     onUpDir = appController::upNewAgentDir,
                                     canGoUp = canGoUp,
-                                    onSetLauncher = { l -> appController.updateNewAgentForm { it.copy(launcher = l) } },
+                                    onSetLauncher = { l ->
+                                        appController.updateNewAgentForm { it.copy(launcher = l) }
+                                        if (l == "agy") appController.loadNewAgentAgyCatalog()
+                                    },
                                     onSetBackend = { b -> appController.updateNewAgentForm { it.copy(backend = b) } },
                                     onSetName = { n -> appController.updateNewAgentForm { it.copy(name = n) } },
                                     onSetPrompt = { p -> appController.updateNewAgentForm { it.copy(initialPrompt = p) } },
@@ -410,6 +413,21 @@ fun RemotePiApp(controller: SharedAppController? = null) {
                                     },
                                     onSetWorktreeBranch = { b -> appController.updateNewAgentForm { it.copy(worktreeBranch = b) } },
                                     onSetWorktreeBaseRef = { r -> appController.updateNewAgentForm { it.copy(worktreeBaseRef = r) } },
+                                    onSetAgyModel = { m -> appController.updateNewAgentForm { it.copy(agyModel = m) } },
+                                    onSetAgyEffort = { e -> appController.updateNewAgentForm { it.copy(agyEffort = e) } },
+                                    onSetAgyMode = { m -> appController.updateNewAgentForm { it.copy(agyMode = m) } },
+                                    onSetAgySandbox = { on -> appController.updateNewAgentForm { it.copy(agySandbox = on) } },
+                                    onSetAgyAgent = { a -> appController.updateNewAgentForm { it.copy(agyAgent = a) } },
+                                    onSetAgyResumeConversation = { cid ->
+                                        appController.updateNewAgentForm {
+                                            it.copy(
+                                                agyResumeConversationId = cid,
+                                                continueLast = if (cid != null) false else it.continueLast,
+                                                useWorktree = if (cid != null) false else it.useWorktree,
+                                            )
+                                        }
+                                    },
+                                    onRefreshAgyCatalog = { appController.loadNewAgentAgyCatalog(refresh = true) },
                                     herdrSection = {
                                         HerdrPlacementSection(
                                             ui = newAgentUi,
@@ -1766,7 +1784,7 @@ private fun SharedChatScreen(
             onLoadArtifacts = { cid -> appController.agyArtifacts(agent.machineId, cid) },
             onOpenArtifactPath = { art ->
                 showAgyControl = false
-                if (art.kind == "markdown") {
+                if (art.kind == "markdown" || art.kind == "image") {
                     openedFileLink = ParsedFileLink(path = art.path)
                 }
             },

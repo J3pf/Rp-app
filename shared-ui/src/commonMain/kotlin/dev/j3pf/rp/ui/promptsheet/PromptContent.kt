@@ -254,7 +254,7 @@ private fun PermissionBody(
     val opts = p.options
     val allow = opts.firstOrNull { isAllow(it) } ?: opts.firstOrNull()
     val always = opts.firstOrNull { isAlways(it) }
-    val deny = opts.lastOrNull { isDeny(it) } ?: opts.takeIf { it.size > 1 }?.last()
+    val deny = opts.firstOrNull { isDeny(it) } ?: opts.takeIf { it.size > 1 }?.last()
     val canEditCommand = p.allowFreeText && allow != null && p.tool?.name == "bash" && command.isNotBlank()
 
     fun allowAnswer(editedText: String? = null) =
@@ -736,7 +736,13 @@ private fun QuestionnaireBody(
  * Un permiso de herramienta llega como `confirm` con `tool`, así que esta rama no lo alcanza.
  */
 private fun isReviewConsent(p: Prompt): Boolean =
-    p.kind == PromptKind.SELECT && p.category == PromptCategory.PERMISSION && p.danger == Danger.HIGH
+    p.kind == PromptKind.SELECT &&
+        p.category == PromptCategory.PERMISSION &&
+        p.danger == Danger.HIGH &&
+        p.tool == null &&
+        !p.allowFreeText &&
+        p.source?.tool != "agy-gate" &&
+        p.source?.tool != "claude-gate"
 
 @Composable
 private fun ReviewConsentBody(
