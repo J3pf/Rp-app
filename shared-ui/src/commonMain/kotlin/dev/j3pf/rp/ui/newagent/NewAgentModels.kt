@@ -71,7 +71,10 @@ data class NewAgentUi(
             }
 
     val effectiveBackend: String?
-        get() = form.backend ?: host?.defaultBackend ?: backends.firstOrNull()
+        get() =
+            form.backend?.takeIf { it in backends }
+                ?: host?.defaultBackend?.takeIf { it in backends }
+                ?: backends.firstOrNull()
 
     val canCreate: Boolean
         get() =

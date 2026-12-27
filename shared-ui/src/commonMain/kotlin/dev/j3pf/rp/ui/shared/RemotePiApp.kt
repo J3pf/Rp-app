@@ -388,8 +388,16 @@ fun RemotePiApp(controller: SharedAppController? = null) {
                                     onUpDir = appController::upNewAgentDir,
                                     canGoUp = canGoUp,
                                     onSetLauncher = { l ->
-                                        appController.updateNewAgentForm { it.copy(launcher = l) }
-                                        if (l == "agy") appController.loadNewAgentAgyCatalog()
+                                        val isAgy =
+                                            l.equals("agy", ignoreCase = true) ||
+                                                l.equals("antigravity", ignoreCase = true)
+                                        appController.updateNewAgentForm {
+                                            it.copy(
+                                                launcher = l,
+                                                backend = if (!isAgy && it.backend == "acp") null else it.backend,
+                                            )
+                                        }
+                                        if (isAgy) appController.loadNewAgentAgyCatalog()
                                     },
                                     onSetBackend = { b -> appController.updateNewAgentForm { it.copy(backend = b) } },
                                     onSetName = { n -> appController.updateNewAgentForm { it.copy(name = n) } },
@@ -408,6 +416,7 @@ fun RemotePiApp(controller: SharedAppController? = null) {
                                             it.copy(
                                                 useWorktree = on,
                                                 continueLast = if (on) false else it.continueLast,
+                                                agyResumeConversationId = if (on) null else it.agyResumeConversationId,
                                             )
                                         }
                                     },
@@ -1110,6 +1119,7 @@ private fun SharedChatScreen(
     var handsFreeSpeechRate by rememberSaveable(agentId) { mutableFloatStateOf(1.0f) }
     var refreshing by remember { mutableStateOf(false) }
     var viewingMediaBlob by remember(agentId) { mutableStateOf<AttachmentRef?>(null) }
+    var viewingImageFilePath by remember(agentId) { mutableStateOf<String?>(null) }
     val uriHandler = LocalUriHandler.current
     val mediaScope = rememberCoroutineScope()
     val mediaThumbnailCache = remember(agentId) { mutableStateMapOf<String, ImageBitmap>() }
@@ -1657,6 +1667,45 @@ private fun SharedChatScreen(
         )
     }
 
+    val activeImageFilePath = viewingImageFilePath
+    if (activeImageFilePath != null && agent != null) {
+        val loadedFileImg by produceState<Triple<Boolean, ImageBitmap?, String?>>(
+            initialValue = Triple(true, null, null),
+            key1 = activeImageFilePath,
+            key2 = agent.agentId,
+        ) {
+            value = Triple(true, null, null)
+            val exported = appController.exportAgentFileForPreview(agent, activeImageFilePath)
+            val ref = exported.getOrNull()
+            if (ref == null) {
+                value = Triple(false, null, exported.exceptionOrNull()?.message ?: "No se pudo cargar la imagen")
+                return@produceState
+            }
+            val cached = mediaThumbnailCache[ref.blobId]
+            if (cached != null) {
+                value = Triple(false, cached, null)
+                return@produceState
+            }
+            val bytes = appController.downloadChatImageBytes(ref.blobId, ref.sha256)
+            val decoded = bytes?.let { withContext(Dispatchers.Default) { decodeChatImageBitmap(it, maxDim = 2048) } }
+            if (decoded != null) {
+                putCachedMedia(ref.blobId, decoded)
+                value = Triple(false, decoded, null)
+            } else {
+                value = Triple(false, null, "No se pudo decodificar la imagen")
+            }
+        }
+        ImagePreviewCropDialog(
+            image = loadedFileImg.second,
+            loading = loadedFileImg.first,
+            error = loadedFileImg.third,
+            isNewAttachment = false,
+            canCrop = false,
+            onDismiss = { viewingImageFilePath = null },
+            onConfirm = { viewingImageFilePath = null },
+        )
+    }
+
     if (showInfo && agent != null) {
         InfoDialog(
             agent = agent,
@@ -1784,7 +1833,9 @@ private fun SharedChatScreen(
             onLoadArtifacts = { cid -> appController.agyArtifacts(agent.machineId, cid) },
             onOpenArtifactPath = { art ->
                 showAgyControl = false
-                if (art.kind == "markdown" || art.kind == "image") {
+                if (art.kind == "image") {
+                    viewingImageFilePath = art.path
+                } else if (art.kind == "markdown") {
                     openedFileLink = ParsedFileLink(path = art.path)
                 }
             },

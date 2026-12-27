@@ -64,6 +64,7 @@ import dev.j3pf.rp.protocol.AppHello
 import dev.j3pf.rp.protocol.AppInfo
 import dev.j3pf.rp.protocol.AppWelcome
 import dev.j3pf.rp.protocol.ArchivedAgentSummary
+import dev.j3pf.rp.protocol.AttachmentRef
 import dev.j3pf.rp.protocol.ContentCodec
 import dev.j3pf.rp.protocol.Danger
 import dev.j3pf.rp.protocol.Delivery
@@ -2439,6 +2440,52 @@ class SharedAppController(
         }
     }
 
+    suspend fun exportAgentFileForPreview(
+        agent: AgentSummary?,
+        path: String,
+    ): Result<AttachmentRef> {
+        val target = agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
+        if (!target.online || target.redacted) {
+            return Result.failure(IllegalStateException("Vista previa de imágenes no disponible"))
+        }
+        val cwd =
+            target.cwd?.takeIf { it.isNotBlank() }
+                ?: return Result.failure(IllegalStateException("El agente no tiene carpeta de trabajo"))
+        val cleanPath = path.trim()
+        if (cleanPath.isEmpty()) return Result.failure(IllegalStateException("Ruta vacía"))
+        return when (
+            val reply =
+                wsClient.request(
+                    Envelope.of(
+                        MsgType.HOST_FILE_EXPORT,
+                        HostFileExport(machineId = target.machineId, cwd = cwd, path = cleanPath),
+                        id = newId(),
+                    ),
+                    timeoutMs = 45_000L,
+                )
+        ) {
+            is WsReply.Ok -> {
+                val res = runCatching { reply.envelope.body<HostFileExportResult>() }.getOrNull()
+                if (res == null) {
+                    Result.failure(IllegalStateException("Respuesta inválida al exportar archivo"))
+                } else {
+                    Result.success(
+                        AttachmentRef(
+                            blobId = res.blobId,
+                            name = res.name,
+                            mime = res.mime,
+                            size = res.size,
+                            sha256 = res.sha256,
+                        ),
+                    )
+                }
+            }
+            is WsReply.Error -> Result.failure(IllegalStateException(reply.message.ifBlank { reply.code }))
+            WsReply.Timeout -> Result.failure(IllegalStateException("Tiempo de espera agotado al exportar imagen"))
+            WsReply.NotConnected -> Result.failure(IllegalStateException("Sin conexión con el relay"))
+        }
+    }
+
     fun exportFile(
         agent: AgentSummary?,
         path: String,
@@ -2537,11 +2584,12 @@ class SharedAppController(
     fun pickNewAgentMachine(machineId: String) {
         val host = _hosts.value[machineId]
         val rootPath = host?.roots?.firstOrNull().orEmpty()
+        val initialLauncher = host?.defaultLauncher ?: host?.launchers?.firstOrNull()
         _newAgentForm.value =
             NewAgentForm(
                 machineId = machineId,
                 path = rootPath,
-                launcher = host?.defaultLauncher ?: host?.launchers?.firstOrNull(),
+                launcher = initialLauncher,
                 backend = host?.defaultBackend,
             )
         if (rootPath.isNotBlank()) {
@@ -2549,6 +2597,9 @@ class SharedAppController(
         }
         if (host?.backends?.herdr != null) {
             loadNewAgentHerdrLayout()
+        }
+        if (initialLauncher.equals("agy", ignoreCase = true) || initialLauncher.equals("antigravity", ignoreCase = true)) {
+            loadNewAgentAgyCatalog(refresh = false)
         }
     }
 
@@ -2666,7 +2717,7 @@ class SharedAppController(
                 if (it.machineId == machineId) {
                     it.copy(agyCatalog = catalog, loadingAgyCatalog = false)
                 } else {
-                    it.copy(loadingAgyCatalog = false)
+                    it
                 }
             }
         }

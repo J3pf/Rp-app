@@ -45,14 +45,21 @@ class NewAgentViewModel
                     val h = hs[curId]
                     if (h != null && h.roots.isNotEmpty()) {
                         val root = h.roots.first()
+                        val resolvedLauncher = form.value.launcher ?: h.defaultLauncher ?: h.launchers.firstOrNull()
                         form.update {
                             it.copy(
                                 path = root,
-                                launcher = it.launcher ?: h.defaultLauncher ?: h.launchers.firstOrNull(),
+                                launcher = resolvedLauncher,
                                 backend = it.backend ?: h.defaultBackend,
                             )
                         }
                         loadDirs(root)
+                        if (
+                            resolvedLauncher.equals("agy", ignoreCase = true) ||
+                            resolvedLauncher.equals("antigravity", ignoreCase = true)
+                        ) {
+                            loadAgyCatalog(refresh = false)
+                        }
                     }
                 }
             }.launchIn(viewModelScope)
@@ -61,15 +68,19 @@ class NewAgentViewModel
         fun pickMachine(id: String) {
             val host = hosts.hosts.value[id]
             val initialPath = host?.roots?.firstOrNull().orEmpty()
+            val initialLauncher = host?.defaultLauncher ?: host?.launchers?.firstOrNull()
             form.value =
                 NewAgentForm(
                     machineId = id,
                     path = initialPath,
-                    launcher = host?.defaultLauncher ?: host?.launchers?.firstOrNull(),
+                    launcher = initialLauncher,
                     backend = host?.defaultBackend,
                 )
             loadDirs(initialPath)
             if (host?.backends?.herdr != null) loadLayout()
+            if (initialLauncher.equals("agy", ignoreCase = true) || initialLauncher.equals("antigravity", ignoreCase = true)) {
+                loadAgyCatalog(refresh = false)
+            }
         }
 
         fun openDir(path: String) {
@@ -130,8 +141,14 @@ class NewAgentViewModel
         }
 
         fun setLauncher(l: String) {
-            form.update { it.copy(launcher = l) }
-            if (l.equals("agy", ignoreCase = true) || l.equals("antigravity", ignoreCase = true)) {
+            val isAgy = l.equals("agy", ignoreCase = true) || l.equals("antigravity", ignoreCase = true)
+            form.update {
+                it.copy(
+                    launcher = l,
+                    backend = if (!isAgy && it.backend == "acp") null else it.backend,
+                )
+            }
+            if (isAgy) {
                 loadAgyCatalog(refresh = false)
             }
         }
@@ -142,8 +159,18 @@ class NewAgentViewModel
             form.update { it.copy(loadingAgyCatalog = true) }
             viewModelScope.launch {
                 when (val r = hosts.agyCatalog(HostAgyCatalogRequest(machineId = machineId, refresh = if (refresh) true else null))) {
-                    is HostResult.Ok -> form.update { it.copy(agyCatalog = r.value, loadingAgyCatalog = false) }
-                    is HostResult.Failed -> form.update { it.copy(loadingAgyCatalog = false) }
+                    is HostResult.Ok ->
+                        form.update {
+                            if (it.machineId == machineId) {
+                                it.copy(agyCatalog = r.value, loadingAgyCatalog = false)
+                            } else {
+                                it
+                            }
+                        }
+                    is HostResult.Failed ->
+                        form.update {
+                            if (it.machineId == machineId) it.copy(loadingAgyCatalog = false) else it
+                        }
                 }
             }
         }
@@ -163,6 +190,7 @@ class NewAgentViewModel
                 it.copy(
                     agyResumeConversationId = v,
                     continueLast = if (v != null) false else it.continueLast,
+                    useWorktree = if (v != null) false else it.useWorktree,
                 )
             }
 
@@ -196,6 +224,7 @@ class NewAgentViewModel
                 it.copy(
                     useWorktree = enabled,
                     continueLast = if (enabled) false else it.continueLast,
+                    agyResumeConversationId = if (enabled) null else it.agyResumeConversationId,
                 )
             }
 
@@ -250,7 +279,8 @@ class NewAgentViewModel
                             mode = if (isAgy) f.agyMode?.takeIf { it.isNotBlank() && it != "default" } else null,
                             sandbox = if (isAgy && f.agySandbox) true else null,
                             agent = if (isAgy) f.agyAgent?.takeIf { it.isNotBlank() } else null,
-                            resumeConversationId = if (isAgy) f.agyResumeConversationId?.takeIf { it.isNotBlank() } else null,
+                            resumeConversationId =
+                                if (isAgy && !f.useWorktree) f.agyResumeConversationId?.takeIf { it.isNotBlank() } else null,
                         ),
                     )
                 form.update {

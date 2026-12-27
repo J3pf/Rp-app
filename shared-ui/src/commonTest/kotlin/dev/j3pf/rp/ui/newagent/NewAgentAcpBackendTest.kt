@@ -44,4 +44,31 @@ class NewAgentAcpBackendTest {
             )
         assertTrue("acp" in catalogUi.backends)
     }
+
+    @Test
+    fun `JD-05 effectiveBackend ignores stale acp selection after switching launcher away from agy`() {
+        val host =
+            HostInfo(
+                machineId = "M1",
+                hostname = "devbox",
+                online = true,
+                backends = HostBackends(herdr = "0.9.0", tmux = "3.4", acp = "1.6.4"),
+                defaultBackend = "herdr",
+                launchers = listOf("pi", "agy"),
+                defaultLauncher = "pi",
+            )
+
+        val agyWithAcp = NewAgentUi(host = host, form = NewAgentForm(machineId = "M1", launcher = "agy", backend = "acp"))
+        assertEquals("acp", agyWithAcp.effectiveBackend)
+
+        // Switching launcher to "pi" while form.backend still holds "acp" must NOT resolve to "acp"
+        val switchedToPi = NewAgentUi(host = host, form = NewAgentForm(machineId = "M1", launcher = "pi", backend = "acp"))
+        assertFalse("acp" in switchedToPi.backends)
+        assertEquals("herdr", switchedToPi.effectiveBackend)
+
+        // When defaultBackend is also unavailable, falls back to first available backend
+        val hostNoDefault = host.copy(defaultBackend = "acp")
+        val fallbackUi = NewAgentUi(host = hostNoDefault, form = NewAgentForm(machineId = "M1", launcher = "pi", backend = "acp"))
+        assertEquals("herdr", fallbackUi.effectiveBackend)
+    }
 }
