@@ -316,6 +316,58 @@ class ComposeUiTest {
     }
 
     @Test
+    fun `cuestionario no reinicia FreshInteractionGuard al recomponer el padre sin cambiar de pagina`() {
+        var nowMs = 1_000L
+        var answer: Answer? = null
+        val parentTick = androidx.compose.runtime.mutableIntStateOf(0)
+        val prompt =
+            Prompt(
+                promptId = "pq-recompose",
+                agentId = "m:a",
+                kind = PromptKind.QUESTIONNAIRE,
+                category = PromptCategory.QUESTION,
+                title = "Decision",
+                questions =
+                    listOf(
+                        QuestionDef(
+                            header = "Paso",
+                            question = "Elige opcion",
+                            options = listOf(PromptOption("0", "Continuar"), PromptOption("1", "Abortar")),
+                        ),
+                    ),
+            )
+        rule.setContent {
+            val tick = parentTick.intValue
+            CompositionLocalProvider(
+                LocalFreshInteractionClock provides { nowMs },
+                LocalFreshInteractionArmingMs provides 500L,
+            ) {
+                RpTheme {
+                    androidx.compose.foundation.layout.Column {
+                        androidx.compose.material3.Text("tick:$tick")
+                        PromptContent(prompt, busy = false, onAnswer = { answer = it })
+                    }
+                }
+            }
+        }
+
+        // Advance past arming window and select option
+        nowMs = 1_600L
+        rule.onNodeWithText("Continuar").performClick()
+        // Trigger a parent recomposition without changing the questionnaire page
+        parentTick.intValue = 1
+        rule.waitForIdle()
+        // Tap Submit only 50ms after parent recomposition — must NOT be swallowed by re-arming
+        nowMs = 1_650L
+        rule.onNodeWithText("Enviar").performClick()
+        rule.waitForIdle()
+        assertEquals(
+            Answer.questionnaire(listOf(QuestionAnswer(0, optionIds = listOf("0")))),
+            answer,
+        )
+    }
+
+    @Test
     fun `compositor con adjuntos muestra progreso y permite quitar`() {
         var removed: String? = null
         var sent = false

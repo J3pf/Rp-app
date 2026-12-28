@@ -52,7 +52,6 @@ import dev.j3pf.rp.protocol.PromptOption
 import dev.j3pf.rp.protocol.QuestionAnswer
 import dev.j3pf.rp.protocol.QuestionDef
 import dev.j3pf.rp.protocol.TextOrSealed
-import dev.j3pf.rp.ui.components.FreshInteractionGuard
 import dev.j3pf.rp.ui.components.RpMarkdown
 import dev.j3pf.rp.ui.components.TagChip
 import dev.j3pf.rp.ui.components.rememberFreshInteractionGuard
@@ -123,7 +122,7 @@ fun PromptContent(
             }
             PromptRenderMode.QUESTIONNAIRE -> {
                 PromptHeader(prompt)
-                QuestionnaireBody(prompt.promptId, prompt.questions!!, busy, interactionGuard, onAnswer)
+                QuestionnaireBody(prompt.promptId, prompt.questions!!, busy, onAnswer)
             }
             PromptRenderMode.PERMISSION -> {
                 PromptHeader(prompt)
@@ -708,7 +707,6 @@ private fun QuestionnaireBody(
     promptId: String,
     questions: List<QuestionDef>,
     busy: Boolean,
-    interactionGuard: FreshInteractionGuard,
     onAnswer: (Answer) -> Unit,
 ) {
     if (questions.isEmpty()) return
@@ -722,7 +720,7 @@ private fun QuestionnaireBody(
     val safePage = page.coerceIn(0, questions.lastIndex)
     val q = questions[safePage]
     val pageTargetKey = listOf("questionnaire", promptId, safePage, q.options.size)
-    interactionGuard.observeTarget(pageTargetKey)
+    val interactionGuard = rememberFreshInteractionGuard(pageTargetKey)
     val sel = selected[safePage].orEmpty()
     val answered = sel.isNotEmpty() || !texts[safePage].isNullOrBlank()
 

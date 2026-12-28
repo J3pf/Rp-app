@@ -972,6 +972,7 @@ class SharedAppController(
                         _deferredPromptIds.value = emptySet()
                         localFallbackDoneAgents.value = emptySet()
                         agentSeenById.value = emptyMap()
+                        _parkedProfileDrafts.value = emptyMap()
                         _archivedAgents.value = emptyList()
                         _archivedNextBefore.value = null
                         _archivedError.value = null

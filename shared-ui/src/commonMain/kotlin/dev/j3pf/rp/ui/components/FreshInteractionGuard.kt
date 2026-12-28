@@ -2,7 +2,9 @@ package dev.j3pf.rp.ui.components
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import dev.j3pf.rp.ui.util.currentTimeMillis
 
 /**
@@ -90,8 +92,8 @@ val LocalFreshInteractionClock = compositionLocalOf<() -> Long> { ::currentTimeM
 @Composable
 fun rememberFreshInteractionGuard(targetKey: Any?): FreshInteractionGuard {
     val armingWindowMs = LocalFreshInteractionArmingMs.current
-    val clock = LocalFreshInteractionClock.current
-    val guard = remember(armingWindowMs, clock) { FreshInteractionGuard(armingWindowMs, clock) }
+    val latestClock by rememberUpdatedState(LocalFreshInteractionClock.current)
+    val guard = remember(armingWindowMs) { FreshInteractionGuard(armingWindowMs) { latestClock() } }
     guard.observeTarget(targetKey)
     return guard
 }

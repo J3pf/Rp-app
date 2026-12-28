@@ -338,4 +338,22 @@ class Phase4And5ControllerTest {
             assertFalse("fast-local" in controller.parkedProfileDrafts.value)
             assertEquals(listOf("get_profile_editor", "save_profile", "save_profile"), sentRequests.map { it.action })
         }
+
+    @Test
+    fun logoutClearsParkedProfileDraftsAcrossSessions() =
+        runBlocking {
+            val scope = CoroutineScope(Dispatchers.Unconfined)
+            val controller = createController(scope = scope)
+            val baseJson =
+                buildJsonObject {
+                    put("default", buildJsonObject { put("model", JsonPrimitive("anthropic/claude-sonnet-4-5")) })
+                }
+            val base = ParsedProfileConfig(defaultRoute = AgentRoute(model = "anthropic/claude-sonnet-4-5"))
+            val edited = base.copy(defaultRoute = AgentRoute(model = "openai/o3-pro"))
+            controller.parkProfileDraft("work", base, baseJson, edited)
+            assertTrue("work" in controller.parkedProfileDrafts.value)
+
+            controller.logout()
+            assertTrue(controller.parkedProfileDrafts.value.isEmpty())
+        }
 }

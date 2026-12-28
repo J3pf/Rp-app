@@ -359,7 +359,10 @@ class Phase4And5UiTest {
         // Save returns stale -> displays neutral Spanish rebase banner
         rule.onNodeWithText("Guardar").performScrollTo().performClick()
         rule.waitForIdle()
-        assertTrue(controlRequests.any { it.action == "save_profile" && it.profile == "fast-local" })
+        val saveReq = controlRequests.firstOrNull { it.action == "save_profile" && it.profile == "fast-local" }
+        assertTrue(saveReq != null)
+        assertEquals(editorState.profiles["fast-local"], saveReq!!.profileBase)
+        assertTrue("revision" !in saveReq.profileBase!!)
         rule.onNodeWithText("El perfil cambió en escritorio — recarga y revisa tus cambios").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Recargar y mantener cambios").assertIsDisplayed()
     }

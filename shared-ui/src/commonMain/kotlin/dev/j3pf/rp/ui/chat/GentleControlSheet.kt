@@ -76,8 +76,6 @@ import dev.j3pf.rp.ui.theme.rpSurfaces
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
 import kotlin.math.roundToLong
 
 private data class PermissionModeSpec(
@@ -346,19 +344,7 @@ fun GentleControlSheet(
             busyAction = "profile_save:$profileName"
             infoMessage = null
             errorMessage = null
-            val revision = profileEditor?.revision?.takeIf { it.isNotBlank() }
-            val profileBase =
-                when {
-                    revision != null ->
-                        buildJsonObject {
-                            for ((k, v) in baseJson) {
-                                put(k, v)
-                            }
-                            put("revision", JsonPrimitive(revision))
-                        }
-                    baseJson.isNotEmpty() -> baseJson
-                    else -> null
-                }
+            val profileBase = baseJson.takeIf { it.isNotEmpty() }
             actionRunner(
                 AgentControlRequest(
                     agentId = "",
