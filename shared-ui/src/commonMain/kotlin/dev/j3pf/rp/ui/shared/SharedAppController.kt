@@ -879,11 +879,20 @@ class SharedAppController(
                     scope.launch {
                         launch {
                             session.historySnapshots.collect { snapshot ->
+                                val pendingOutboxIds =
+                                    storeLock.withLock {
+                                        outboxStore.values
+                                            .asSequence()
+                                            .filter { it.agentId == agentId }
+                                            .map { it.clientMsgId }
+                                            .toSet()
+                                    }
                                 val reconciled =
                                     heldDraftReconciler.reconcileOnHistorySnapshot(
                                         relayId = currentRelayId(),
                                         agentId = agentId,
                                         snapshotItems = snapshot.items,
+                                        pendingOutboxClientMsgIds = pendingOutboxIds,
                                     )
                                 if (reconciled.hasRestored) {
                                     restoreRestoredDrafts(agentId, reconciled.restoredTexts, reconciled.notice)

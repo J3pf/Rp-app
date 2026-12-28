@@ -124,6 +124,38 @@ class HeldDraftReconcilerTest {
             assertFalse(arrivedRes.hasRestored)
             assertNull(arrivedRes.notice)
             assertTrue(store.list("r1", "m1:a1").isEmpty())
+
+            // Case C: Still queued in outbox on reconnect -> defer restore instead of causing duplicate send.
+            reconciler.holdBeforeSend(
+                relayId = "r1",
+                agentId = "m1:a1",
+                clientMsgId = "cm-3",
+                text = "queued msg",
+                visibleItems = listOf(UserMsg(key = "entry:0", text = "continue", at = 1L)),
+                now = 300L,
+            )
+            reconciler.onSendResult("cm-3", SendResult.Queued)
+            val deferredRes =
+                reconciler.reconcileOnHistorySnapshot(
+                    relayId = "r1",
+                    agentId = "m1:a1",
+                    snapshotItems = listOf(UserMsg(key = "entry:0", text = "continue", at = 1L)),
+                    pendingOutboxClientMsgIds = setOf("cm-3"),
+                )
+            assertFalse(deferredRes.hasRestored)
+            assertTrue(store.get("cm-3")?.lost == true)
+
+            // Once removed from outbox without appearing in history, next snapshot restores it cleanly.
+            val restoredAfterDrop =
+                reconciler.reconcileOnHistorySnapshot(
+                    relayId = "r1",
+                    agentId = "m1:a1",
+                    snapshotItems = listOf(UserMsg(key = "entry:0", text = "continue", at = 1L)),
+                    pendingOutboxClientMsgIds = emptySet(),
+                )
+            assertEquals(listOf("queued msg"), restoredAfterDrop.restoredTexts)
+            assertEquals(HeldDraftNotices.UNCONFIRMED_RESTORED, restoredAfterDrop.notice)
+            assertTrue(store.get("cm-3") == null)
         }
 
     @Test

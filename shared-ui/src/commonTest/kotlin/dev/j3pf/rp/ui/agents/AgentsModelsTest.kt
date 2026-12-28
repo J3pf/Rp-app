@@ -8,6 +8,10 @@ import dev.j3pf.rp.protocol.HerdrInfo
 import dev.j3pf.rp.protocol.MachineSummary
 import dev.j3pf.rp.protocol.ModelInfo
 import dev.j3pf.rp.protocol.Prompt
+import dev.j3pf.rp.protocol.PromptCategory
+import dev.j3pf.rp.protocol.PromptKind
+import dev.j3pf.rp.protocol.PromptOption
+import dev.j3pf.rp.protocol.PromptTool
 import dev.j3pf.rp.protocol.formatCompactTokens
 import dev.j3pf.rp.protocol.parseHerdrTabMeta
 import dev.j3pf.rp.ui.chat.SlashCommandCatalogs
@@ -403,5 +407,26 @@ class AgentsModelsTest {
         val (visible, overflow) = selectCardSubagentChips(subs, maxVisible = 3)
         assertEquals(listOf("runner", "waiter", "failed"), visible.map { it.agent })
         assertEquals(2, overflow)
+    }
+
+    @Test
+    fun triageActionKindRoutesEditableBashAndAgyRunCommandToOpenOnly() {
+        val base =
+            Prompt(
+                promptId = "p-edit",
+                agentId = "m1:a1",
+                kind = PromptKind.SELECT,
+                category = PromptCategory.PERMISSION,
+                title = "Run command",
+                allowFreeText = true,
+                options = listOf(PromptOption("allow", "Allow")),
+            )
+        val bashEditable = base.copy(tool = PromptTool(name = "bash"))
+        val agyRunEditable = base.copy(tool = PromptTool(name = "run_command"))
+        val nonEditableRun = agyRunEditable.copy(allowFreeText = false)
+
+        assertEquals(TriagePromptActionKind.OPEN_ONLY, resolveTriagePromptActionKind(bashEditable))
+        assertEquals(TriagePromptActionKind.OPEN_ONLY, resolveTriagePromptActionKind(agyRunEditable))
+        assertEquals(TriagePromptActionKind.PERMISSION, resolveTriagePromptActionKind(nonEditableRun))
     }
 }

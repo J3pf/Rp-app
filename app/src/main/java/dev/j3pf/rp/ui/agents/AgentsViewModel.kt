@@ -270,6 +270,7 @@ class AgentsViewModel
         fun sendQuickMessage(
             agentId: String,
             text: String,
+            hasActivity: Boolean = true,
             onDone: (Boolean) -> Unit,
         ) {
             val chatRepository = chats
@@ -287,7 +288,7 @@ class AgentsViewModel
             viewModelScope.launch {
                 if (requiresAuth) {
                     val authGate = gate
-                    if (authGate == null) {
+                    if (!hasActivity || authGate == null) {
                         _lifecycleState.update { it.copy(message = "Configura un bloqueo de pantalla para enviar en modo Auto") }
                         onDone(false)
                         return@launch

@@ -1,11 +1,13 @@
 package dev.j3pf.rp.ui.shared
 
 import dev.j3pf.rp.data.chat.HeldDraftNotices
+import dev.j3pf.rp.data.db.InMemoryHeldDraftStore
 import dev.j3pf.rp.data.db.KeyValueAgentSeenStore
 import dev.j3pf.rp.data.db.KeyValueChatQueueStore
 import dev.j3pf.rp.data.db.KeyValueDraftStore
 import dev.j3pf.rp.data.db.KeyValueHeldDraftStore
 import dev.j3pf.rp.data.net.ConnState
+import dev.j3pf.rp.data.ports.HeldDraftRecord
 import dev.j3pf.rp.data.secure.EncryptedKeyValueSecretStore
 import dev.j3pf.rp.data.secure.InMemorySecretKeyValueBacking
 import dev.j3pf.rp.data.secure.Session
@@ -24,6 +26,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlin.test.Test
@@ -105,6 +108,7 @@ class Phase1ResilienceTest {
         val scope = CoroutineScope(Dispatchers.Unconfined)
         val secrets = EncryptedKeyValueSecretStore(InMemorySecretKeyValueBacking()).apply { save(sampleSession()) }
         val conn = MutableStateFlow<ConnState>(ConnState.Connected)
+        val heldStore = InMemoryHeldDraftStore()
         val controller =
             SharedAppController(
                 scope = scope,
@@ -112,20 +116,21 @@ class Phase1ResilienceTest {
                 isSocketConnected = { false },
                 sendSocketText = { false },
                 connState = conn,
+                heldDraftStore = heldStore,
             )
 
         val session = controller.chatSessions.open("m1:a1")
-        // Send while transport is dropped -> SendResult.Queued marks held draft lost = true.
+        // Send while transport is dropped -> SendResult.Queued keeps message in outbox and marks held draft lost = true.
         controller.sendChatMessage(
             session = session,
-            text = "check migrations",
+            text = "queued in outbox",
             choice = DeliveryChoice.AUTO,
             workingDelivery = Delivery.FOLLOW_UP,
             working = false,
             onSent = { controller.setDraft("m1:a1", "") },
         )
 
-        // Post-reconnect snapshot arrives WITHOUT "check migrations" -> restore with unconfirmed notice.
+        // While the item is still pending in outbox, snapshot arrival defers restore to avoid duplicate sends.
         val missingSnapshot =
             AgentHistory(
                 agentId = "m1:a1",
@@ -133,12 +138,31 @@ class Phase1ResilienceTest {
                 entries = listOf(userEntry("u0", "older msg")),
             )
         controller.wsClient.onText(Envelope.of(MsgType.AGENT_HISTORY, missingSnapshot).encode())
+        assertEquals("", controller.getDraft("m1:a1"))
+        assertEquals(null, controller.actionMessage.value)
+
+        // A lost held draft no longer in outbox (e.g. dropped mid-flight / outbox exhausted) restores on missing snapshot.
+        runBlocking {
+            heldStore.put(
+                HeldDraftRecord(
+                    relayId = "relay-1",
+                    agentId = "m1:a1",
+                    clientMsgId = "cm-dropped-midflight",
+                    text = "check migrations",
+                    baselineUserMsgCount = 0,
+                    createdAt = 100L,
+                    lost = true,
+                ),
+            )
+        }
+        controller.wsClient.onText(Envelope.of(MsgType.AGENT_HISTORY, missingSnapshot).encode())
 
         assertEquals("check migrations", controller.getDraft("m1:a1"))
         assertEquals(HeldDraftNotices.UNCONFIRMED_RESTORED, controller.actionMessage.value)
 
         // Send again while disconnected, then snapshot arrives WITH the message -> drop silently.
         controller.consumeActionMessage()
+        controller.setDraft("m1:a1", "")
         controller.sendChatMessage(
             session = session,
             text = "confirmed msg",

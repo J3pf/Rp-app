@@ -99,7 +99,14 @@ fun AgentsScreen(
         },
         onDeferPrompt = vm::deferPrompt,
         quickSendBusy = quickSendBusy,
-        onQuickSend = vm::sendQuickMessage,
+        onQuickSend = { agentId, text, onDone ->
+            vm.sendQuickMessage(
+                agentId = agentId,
+                text = text,
+                hasActivity = activity != null,
+                onDone = onDone,
+            )
+        },
         onNewAgentWithDraft = onNewAgentWithDraft ?: { onNewAgent() },
     )
 

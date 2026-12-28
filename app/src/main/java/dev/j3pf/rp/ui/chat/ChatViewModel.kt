@@ -241,6 +241,7 @@ class ChatViewModel
                             relayId = chats.currentRelayId(),
                             agentId = agentId,
                             snapshotItems = snapshot.items,
+                            pendingOutboxClientMsgIds = chats.pendingOutboxClientMsgIds(agentId),
                         )
                     if (reconciled.hasRestored) {
                         restoreRestoredDrafts(reconciled.restoredTexts, reconciled.notice)

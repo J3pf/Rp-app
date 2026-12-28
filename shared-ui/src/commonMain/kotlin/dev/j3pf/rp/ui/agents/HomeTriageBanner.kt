@@ -71,8 +71,8 @@ internal fun resolveTriagePromptActionKind(prompt: Prompt): TriagePromptActionKi
         return TriagePromptActionKind.OPEN_ONLY
     }
     if (prompt.category == PromptCategory.PERMISSION) {
-        val isEditableBash = prompt.allowFreeText && prompt.tool?.name == "bash"
-        return if (isEditableBash) TriagePromptActionKind.OPEN_ONLY else TriagePromptActionKind.PERMISSION
+        val isEditableCommand = prompt.allowFreeText && prompt.tool?.name in setOf("bash", "run_command")
+        return if (isEditableCommand) TriagePromptActionKind.OPEN_ONLY else TriagePromptActionKind.PERMISSION
     }
     if (prompt.kind == PromptKind.CONFIRM && prompt.options.isEmpty()) {
         return TriagePromptActionKind.CONFIRM

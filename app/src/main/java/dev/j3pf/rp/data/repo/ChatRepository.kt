@@ -438,6 +438,14 @@ class ChatRepository
 
         internal fun currentRelayId(): String = secrets.current()?.relayId ?: "local"
 
+        internal suspend fun pendingOutboxClientMsgIds(agentId: String): Set<String> =
+            outboxDao
+                .all(currentRelayId())
+                .asSequence()
+                .filter { it.agentId == agentId }
+                .map { it.clientMsgId }
+                .toSet()
+
         private val registry =
             ChatSessionRegistry<ChatSession>(
                 create = { agentId -> ChatSession(agentId) },

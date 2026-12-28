@@ -120,6 +120,7 @@ class HeldDraftReconciler(
         relayId: String,
         agentId: String,
         snapshotItems: List<ChatItem>,
+        pendingOutboxClientMsgIds: Set<String> = emptySet(),
     ): HeldDraftReconcileResult {
         val lostRecords =
             store
@@ -130,9 +131,11 @@ class HeldDraftReconciler(
 
         val restored = mutableListOf<String>()
         for (record in lostRecords) {
-            store.delete(record.clientMsgId)
             val confirmedCount = countConfirmedMatchingUserMessages(snapshotItems, record.text)
-            if (confirmedCount <= record.baselineUserMsgCount) {
+            if (confirmedCount > record.baselineUserMsgCount) {
+                store.delete(record.clientMsgId)
+            } else if (record.clientMsgId !in pendingOutboxClientMsgIds) {
+                store.delete(record.clientMsgId)
                 restored += record.text
             }
         }
