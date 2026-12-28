@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -1433,67 +1435,76 @@ private fun SubagentMiniChipsRow(
     val surfaces = MaterialTheme.colorScheme.rpSurfaces
     val monoFont = LocalRpMonoFontFamily.current
 
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        visible.forEach { sub ->
-            val dotColor =
-                when (sub.status.lowercase()) {
-                    "running" -> semantic.working
-                    "waiting", "waiting_input" -> semantic.warning
-                    "error", "failed" -> semantic.danger
-                    "done" -> semantic.success
-                    else -> MaterialTheme.colorScheme.outline
-                }
-            val labelText =
-                if (!redacted && !sub.label.isNullOrBlank()) {
-                    "${sub.agent} · ${sub.label}"
-                } else {
-                    sub.agent
-                }
-            Surface(
-                onClick = { onClickSubagent(sub.taskId) },
-                shape = RpShapes.pill,
-                color = dotColor.copy(alpha = 0.11f),
-                border = BorderStroke(1.dp, dotColor.copy(alpha = 0.30f)),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(top = 2.dp)) {
+        val spacing = 6.dp
+        val maxChipWidth = ((maxWidth - spacing) / 2f).coerceAtLeast(110.dp)
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(spacing),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            visible.forEach { sub ->
+                val dotColor =
+                    when (sub.status.lowercase()) {
+                        "running" -> semantic.working
+                        "waiting", "waiting_input" -> semantic.warning
+                        "error", "failed" -> semantic.danger
+                        "done", "completed" -> semantic.success
+                        else -> MaterialTheme.colorScheme.outline
+                    }
+                val labelText =
+                    if (!redacted && !sub.label.isNullOrBlank()) {
+                        if (sub.label!!.length > 18) sub.label!! else "${sub.agent} · ${sub.label}"
+                    } else {
+                        sub.agent
+                    }
+                Surface(
+                    modifier =
+                        Modifier
+                            .widthIn(max = maxChipWidth)
+                            .clip(RpShapes.pill)
+                            .clickable { onClickSubagent(sub.taskId) },
+                    shape = RpShapes.pill,
+                    color = dotColor.copy(alpha = 0.11f),
+                    border = BorderStroke(1.dp, dotColor.copy(alpha = 0.30f)),
                 ) {
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(5.5.dp)
-                                .clip(CircleShape)
-                                .background(dotColor),
-                    )
-                    Text(
-                        text = labelText,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(5.5.dp)
+                                    .clip(CircleShape)
+                                    .background(dotColor),
+                        )
+                        Text(
+                            text = labelText,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
-        }
-        if (overflow > 0) {
-            Surface(
-                shape = RpShapes.pill,
-                color = surfaces.elevatedDeck,
-                border = BorderStroke(1.dp, surfaces.hairline),
-            ) {
-                Text(
-                    text = "+$overflow",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont, fontSize = 11.sp),
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                )
+            if (overflow > 0) {
+                Surface(
+                    shape = RpShapes.pill,
+                    color = surfaces.elevatedDeck,
+                    border = BorderStroke(1.dp, surfaces.hairline),
+                ) {
+                    Text(
+                        text = "+$overflow",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont, fontSize = 11.sp),
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                    )
+                }
             }
         }
     }

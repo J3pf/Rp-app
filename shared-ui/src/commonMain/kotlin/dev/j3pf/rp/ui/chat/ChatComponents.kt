@@ -154,7 +154,8 @@ fun AttachmentChip(
                     if (onPreview != null) {
                         Surface(
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.62f),
+                            color = Color.Black.copy(alpha = 0.74f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.26f)),
                             modifier =
                                 Modifier
                                     .align(Alignment.BottomStart)
@@ -165,7 +166,7 @@ fun AttachmentChip(
                                 Icon(
                                     imageVector = Icons.Filled.Crop,
                                     contentDescription = "Ver o recortar imagen",
-                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    tint = Color.White,
                                     modifier = Modifier.size(12.dp),
                                 )
                             }
@@ -200,20 +201,20 @@ fun AttachmentChip(
             Surface(
                 onClick = onRemove,
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.78f),
-                border = BorderStroke(1.dp, surfaces.topHighlight),
+                color = Color.Black.copy(alpha = 0.80f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.32f)),
                 modifier =
                     Modifier
                         .align(Alignment.TopEnd)
                         .padding(3.dp)
-                        .size(20.dp),
+                        .size(22.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "Quitar",
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(12.dp),
+                        tint = Color.White,
+                        modifier = Modifier.size(13.dp),
                     )
                 }
             }
