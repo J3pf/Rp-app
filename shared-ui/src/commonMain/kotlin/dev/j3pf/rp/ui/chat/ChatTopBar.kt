@@ -128,6 +128,7 @@ data class ChatTopBarState(
     val showBackButton: Boolean = true,
     val handsFreeVoice: Boolean = false,
     val isSpeaking: Boolean = false,
+    val activeProfileName: String? = null,
 )
 
 @Immutable
@@ -152,6 +153,7 @@ data class ChatTopBarActions(
     val onBrowseFiles: (() -> Unit)? = null,
     val onBrowseMemory: (() -> Unit)? = null,
     val onOpenGentleControl: (() -> Unit)? = null,
+    val onOpenProfileQuickSwitch: (() -> Unit)? = null,
     val onOpenAgyControl: (() -> Unit)? = null,
     val onOpenModelPicker: (() -> Unit)? = null,
     val onToggleHandsFreeVoice: (() -> Unit)? = null,
@@ -199,8 +201,10 @@ fun ChatTopBar(
     val onBrowseFiles = actions.onBrowseFiles
     val onBrowseMemory = actions.onBrowseMemory
     val onOpenGentleControl = actions.onOpenGentleControl
+    val onOpenProfileQuickSwitch = actions.onOpenProfileQuickSwitch
     val onOpenAgyControl = actions.onOpenAgyControl
     val onOpenModelPicker = actions.onOpenModelPicker
+    val activeProfileName = state.activeProfileName
     val handsFreeVoice = state.handsFreeVoice
     val isSpeaking = state.isSpeaking
     val onToggleHandsFreeVoice = actions.onToggleHandsFreeVoice
@@ -349,6 +353,26 @@ fun ChatTopBar(
                                             } else {
                                                 MaterialTheme.colorScheme.onSecondaryContainer
                                             },
+                                    )
+                                }
+                            }
+                            if (!readOnly && onOpenProfileQuickSwitch != null && supportsGentleControl(agent)) {
+                                val profileLabel =
+                                    activeProfileName?.trim()?.takeIf { it.isNotEmpty() } ?: "Perfil"
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                                    modifier = Modifier.clickable { onOpenProfileQuickSwitch() },
+                                ) {
+                                    Text(
+                                        text = "$profileLabel ▾",
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = monoFont,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     )
                                 }
                             }

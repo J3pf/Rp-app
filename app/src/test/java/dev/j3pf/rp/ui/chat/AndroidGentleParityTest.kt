@@ -92,6 +92,8 @@ class AndroidGentleParityTest {
         assertNull(gentleControlBiometricPrompt(action = "set_review_mode", enabled = true, scope = "clone"))
         assertNotNull(gentleControlBiometricPrompt(action = "apply_profile", profileMode = "default"))
         assertNull(gentleControlBiometricPrompt(action = "apply_profile", profileMode = "session"))
+        assertNull(gentleControlBiometricPrompt(action = "get_profile_editor"))
+        assertNotNull(gentleControlBiometricPrompt(action = "save_profile"))
     }
 
     @Test

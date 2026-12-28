@@ -86,6 +86,8 @@ class GentleControlPolicyTest {
         assertNotNull(gentleControlBiometricPrompt("set_review_mode", enabled = null, scope = "clone"))
         assertNull(gentleControlBiometricPrompt("apply_profile", profileMode = "session"))
         assertNotNull(gentleControlBiometricPrompt("apply_profile", profileMode = "default"))
+        assertNull(gentleControlBiometricPrompt("get_profile_editor"))
+        assertNotNull(gentleControlBiometricPrompt("save_profile"))
         assertNull(gentleControlBiometricPrompt("set_background_subagents", policy = "off"))
         assertNotNull(gentleControlBiometricPrompt("set_background_subagents", policy = "on"))
         assertNotNull(gentleControlBiometricPrompt("set_background_subagents", policy = null))

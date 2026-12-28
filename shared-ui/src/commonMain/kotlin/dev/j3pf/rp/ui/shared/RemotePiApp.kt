@@ -91,6 +91,7 @@ import dev.j3pf.rp.ui.chat.MessageQueueHelper
 import dev.j3pf.rp.ui.chat.ModelPickerSheet
 import dev.j3pf.rp.ui.chat.MultitaskGroupingMode
 import dev.j3pf.rp.ui.chat.MultitaskSwitcherOverlay
+import dev.j3pf.rp.ui.chat.ProfileQuickSwitchSheet
 import dev.j3pf.rp.ui.chat.PromptSnippetsSheet
 import dev.j3pf.rp.ui.chat.TodoBanner
 import dev.j3pf.rp.ui.chat.applyAtMention
@@ -1141,6 +1142,10 @@ private fun SharedChatScreen(
     var openedFileLink by remember(agentId) { mutableStateOf<ParsedFileLink?>(null) }
     var showMemoryBrowser by remember(agentId) { mutableStateOf(false) }
     var showGentleControl by remember(agentId) { mutableStateOf(false) }
+    var focusGentleProfiles by remember(agentId) { mutableStateOf(false) }
+    var showProfileQuickSwitch by remember(agentId) { mutableStateOf(false) }
+    var activeProfileName by remember(agentId) { mutableStateOf<String?>(null) }
+    val parkedProfileDrafts by appController.parkedProfileDrafts.collectAsState()
     var showAgyControl by remember(agentId) { mutableStateOf(false) }
     var showModelPicker by remember(agentId) { mutableStateOf(false) }
     var showPromptSnippets by remember(agentId) { mutableStateOf(false) }
@@ -1276,6 +1281,7 @@ private fun SharedChatScreen(
                             showBackButton = showBackButton,
                             handsFreeVoice = handsFreeVoice,
                             isSpeaking = isSpeaking,
+                            activeProfileName = activeProfileName,
                         ),
                     actions =
                         ChatTopBarActions(
@@ -1333,7 +1339,16 @@ private fun SharedChatScreen(
                                 },
                             onOpenGentleControl =
                                 if (!effectiveReadOnly && supportsGentleControl(agent)) {
-                                    { showGentleControl = true }
+                                    {
+                                        focusGentleProfiles = false
+                                        showGentleControl = true
+                                    }
+                                } else {
+                                    null
+                                },
+                            onOpenProfileQuickSwitch =
+                                if (!effectiveReadOnly && supportsGentleControl(agent)) {
+                                    { showProfileQuickSwitch = true }
                                 } else {
                                     null
                                 },
@@ -1842,7 +1857,35 @@ private fun SharedChatScreen(
             onClearProfile = { appController.clearGentleProfile(agent) },
             onSwitchSession = { sessId -> appController.switchGentleSession(agent, sessId) },
             onControlAction = { req -> appController.runGentleControlAction(agent, req) },
-            onDismiss = { showGentleControl = false },
+            parkedProfileDrafts = parkedProfileDrafts,
+            onParkProfileDraft = appController::parkProfileDraft,
+            onMarkProfileDraftStale = appController::markProfileDraftStale,
+            onRebaseProfileDraft = appController::rebaseProfileDraft,
+            onDiscardProfileDraft = appController::discardProfileDraft,
+            onProfileChanged = { activeProfileName = it },
+            initialFocusProfiles = focusGentleProfiles,
+            onDismiss = {
+                showGentleControl = false
+                focusGentleProfiles = false
+            },
+        )
+    }
+
+    if (showProfileQuickSwitch && agent != null) {
+        ProfileQuickSwitchSheet(
+            onLoadEditor = { appController.getGentleProfileEditor(agent) },
+            onLoadFallbackState = { appController.getGentleControlState(agent) },
+            onApplyProfileSession = { profile, confirmation ->
+                appController.applyGentleProfile(agent, profile, profileMode = "session", confirmation = confirmation)
+            },
+            unsavedProfileNames = parkedProfileDrafts.keys,
+            onProfileApplied = { activeProfileName = it },
+            onOpenFullEditor = {
+                showProfileQuickSwitch = false
+                focusGentleProfiles = true
+                showGentleControl = true
+            },
+            onDismiss = { showProfileQuickSwitch = false },
         )
     }
 

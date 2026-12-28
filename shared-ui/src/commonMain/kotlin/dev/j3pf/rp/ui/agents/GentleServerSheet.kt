@@ -22,6 +22,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
@@ -33,12 +35,14 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -59,7 +63,11 @@ import dev.j3pf.rp.protocol.HostGentleBotDaily
 import dev.j3pf.rp.protocol.HostGentleBotReply
 import dev.j3pf.rp.protocol.HostGentleBotsRequest
 import dev.j3pf.rp.protocol.HostGentleBotsResult
+import dev.j3pf.rp.protocol.HostGentleSessionDetails
 import dev.j3pf.rp.protocol.HostGentleSessionItem
+import dev.j3pf.rp.protocol.HostGentleSessionSubagents
+import dev.j3pf.rp.protocol.HostGentleSessionTodo
+import dev.j3pf.rp.protocol.HostGentleSessionsCapabilities
 import dev.j3pf.rp.protocol.HostGentleSessionsRequest
 import dev.j3pf.rp.protocol.HostGentleSessionsResult
 import dev.j3pf.rp.protocol.MachineSummary
@@ -85,6 +93,26 @@ private val WEEKDAY_LABELS =
         6 to "S",
         0 to "D",
     )
+
+internal data class CloseAsleepOption(
+    val label: String,
+    val seconds: Int,
+)
+
+internal val CLOSE_ASLEEP_OPTIONS =
+    listOf(
+        CloseAsleepOption("Nunca", 0),
+        CloseAsleepOption("30 min", 1800),
+        CloseAsleepOption("2 h", 7200),
+        CloseAsleepOption("6 h", 21600),
+        CloseAsleepOption("24 h", 86400),
+    )
+
+internal fun isGentleSessionIdleAwake(session: HostGentleSessionItem): Boolean {
+    if (session.hibernated || session.closed) return false
+    val state = session.state?.trim()?.lowercase()
+    return state.isNullOrEmpty() || state == "idle" || state == "done"
+}
 
 private fun findLiveAgentForSession(
     agents: List<AgentSummary>,
@@ -137,6 +165,13 @@ fun GentleServerSheet(
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var noticeMsg by remember { mutableStateOf<String?>(null) }
     var sessions by remember { mutableStateOf<List<HostGentleSessionItem>>(emptyList()) }
+    var capabilities by remember { mutableStateOf<HostGentleSessionsCapabilities?>(null) }
+    var closeAsleepSeconds by remember { mutableStateOf<Int?>(null) }
+    var closeAsleepBusy by remember { mutableStateOf(false) }
+    var expandedSessionId by remember { mutableStateOf<String?>(null) }
+    var loadingDetailsSessionId by remember { mutableStateOf<String?>(null) }
+    var detailsBySessionId by remember { mutableStateOf<Map<String, HostGentleSessionDetails>>(emptyMap()) }
+    var detailsErrorBySessionId by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var serverAvailable by remember { mutableStateOf(true) }
 
     var bots by remember { mutableStateOf<List<HostGentleBot>>(emptyList()) }
@@ -157,6 +192,18 @@ fun GentleServerSheet(
     var repliesByAssignment by remember { mutableStateOf<Map<String, List<HostGentleBotReply>>>(emptyMap()) }
     var replyDraft by remember { mutableStateOf("") }
 
+    fun loadCloseAsleep(machineId: String) {
+        scope.launch {
+            onGentleSessions(HostGentleSessionsRequest(machineId = machineId, action = "get_close_asleep"))
+                .onSuccess { res ->
+                    if (res.ok) {
+                        closeAsleepSeconds = res.closeAsleepSeconds ?: 0
+                    }
+                    res.capabilities?.let { capabilities = it }
+                }
+        }
+    }
+
     fun loadSessions() {
         val mId = selectedMachineId.ifBlank { return }
         scope.launch {
@@ -166,9 +213,59 @@ fun GentleServerSheet(
                 .onSuccess { res ->
                     serverAvailable = res.available
                     sessions = res.sessions
-                    if (!res.ok) errorMsg = res.error ?: "No se pudieron listar sesiones"
+                    res.capabilities?.let { capabilities = it }
+                    if (!res.ok) {
+                        errorMsg = res.error ?: "No se pudieron listar sesiones"
+                    } else if (res.capabilities?.closeAsleep == true) {
+                        loadCloseAsleep(mId)
+                    }
                 }.onFailure { errorMsg = it.message ?: "Error al consultar gentle-shell-server" }
             loading = false
+        }
+    }
+
+    fun toggleSessionPreview(sess: HostGentleSessionItem) {
+        val mId = selectedMachineId.ifBlank { return }
+        if (expandedSessionId == sess.id) {
+            expandedSessionId = null
+            return
+        }
+        expandedSessionId = sess.id
+        loadingDetailsSessionId = sess.id
+        detailsErrorBySessionId = detailsErrorBySessionId - sess.id
+        if (capabilities?.holdsAsleep == true) {
+            scope.launch {
+                onGentleSessions(
+                    HostGentleSessionsRequest(
+                        machineId = mId,
+                        action = "hold",
+                        sessionId = sess.id,
+                    ),
+                )
+            }
+        }
+        scope.launch {
+            onGentleSessions(
+                HostGentleSessionsRequest(
+                    machineId = mId,
+                    action = "details",
+                    sessionId = sess.id,
+                ),
+            ).onSuccess { res ->
+                res.capabilities?.let { capabilities = it }
+                if (res.ok && res.details != null) {
+                    detailsBySessionId = detailsBySessionId + (sess.id to res.details!!)
+                } else {
+                    detailsErrorBySessionId =
+                        detailsErrorBySessionId + (sess.id to (res.error ?: "Vista previa no disponible"))
+                }
+            }.onFailure { err ->
+                detailsErrorBySessionId =
+                    detailsErrorBySessionId + (sess.id to (err.message ?: "Error al cargar detalles"))
+            }
+            if (loadingDetailsSessionId == sess.id) {
+                loadingDetailsSessionId = null
+            }
         }
     }
 
@@ -213,6 +310,11 @@ fun GentleServerSheet(
         if (selectedMachineId.isNotBlank()) {
             selectedBot = null
             noticeMsg = null
+            capabilities = null
+            closeAsleepSeconds = null
+            expandedSessionId = null
+            detailsBySessionId = emptyMap()
+            detailsErrorBySessionId = emptyMap()
             if (activeTab == GentleServerTab.SESSIONS) loadSessions() else loadBots()
         }
     }
@@ -637,7 +739,68 @@ fun GentleServerSheet(
                             }
                         }
                     } else if (activeTab == GentleServerTab.SESSIONS) {
-                        if (sessions.isEmpty()) {
+                        if (capabilities?.closeAsleep == true) {
+                            CloseAsleepSelectorCard(
+                                selectedSeconds = closeAsleepSeconds,
+                                busy = closeAsleepBusy,
+                                onSelectSeconds = { targetSeconds ->
+                                    val mId = selectedMachineId.ifBlank { return@CloseAsleepSelectorCard }
+                                    scope.launch {
+                                        closeAsleepBusy = true
+                                        errorMsg = null
+                                        onGentleSessions(
+                                            HostGentleSessionsRequest(
+                                                machineId = mId,
+                                                action = "set_close_asleep",
+                                                seconds = targetSeconds,
+                                            ),
+                                        ).onSuccess { res ->
+                                            if (res.ok) {
+                                                closeAsleepSeconds = res.closeAsleepSeconds ?: targetSeconds
+                                                val chosenLabel =
+                                                    CLOSE_ASLEEP_OPTIONS.firstOrNull { it.seconds == targetSeconds }?.label
+                                                        ?: "${targetSeconds}s"
+                                                noticeMsg = "Auto-cierre de sesiones dormidas: $chosenLabel"
+                                            } else {
+                                                errorMsg = res.error ?: "No se pudo actualizar el auto-cierre"
+                                            }
+                                        }.onFailure { errorMsg = it.message ?: "Error al actualizar auto-cierre" }
+                                        closeAsleepBusy = false
+                                    }
+                                },
+                            )
+                        }
+
+                        val closedSessions = remember(sessions) { sessions.filter { it.closed } }
+                        val listedSessions = remember(sessions) { sessions.filterNot { it.closed } }
+
+                        if (closedSessions.isNotEmpty()) {
+                            ClosedSessionsUndoBanner(
+                                closedSessions = closedSessions,
+                                onUndo = { sess ->
+                                    scope.launch {
+                                        errorMsg = null
+                                        onGentleSessions(
+                                            HostGentleSessionsRequest(
+                                                machineId = selectedMachineId,
+                                                action = "undo",
+                                                sessionId = sess.id,
+                                            ),
+                                        ).onSuccess { res ->
+                                            if (res.ok) {
+                                                noticeMsg = "Cierre deshecho: ${sess.title.ifBlank { sess.id }}"
+                                                onRefreshAgents()
+                                                loadSessions()
+                                            } else {
+                                                errorMsg = res.error ?: "No se pudo deshacer el cierre"
+                                            }
+                                        }.onFailure { errorMsg = it.message ?: "Error al deshacer cierre" }
+                                    }
+                                },
+                            )
+                        }
+
+                        if (listedSessions.isEmpty() && closedSessions.isEmpty()) {
                             Text(
                                 text = "No hay sesiones registradas en gentle-shell-server.",
                                 style = MaterialTheme.typography.bodyMedium,
@@ -645,20 +808,34 @@ fun GentleServerSheet(
                                 modifier = Modifier.padding(vertical = 20.dp),
                             )
                         } else {
-                            for (sess in sessions) {
+                            for (sess in listedSessions) {
+                                val isExpanded = expandedSessionId == sess.id
+                                val details = detailsBySessionId[sess.id]
+                                val detailsErr = detailsErrorBySessionId[sess.id]
+                                val isLoadingDetails = loadingDetailsSessionId == sess.id
+                                val failureText = sess.failed?.takeIf { it.isNotBlank() } ?: sess.error?.takeIf { it.isNotBlank() }
+                                val canRestartIfIdle =
+                                    capabilities?.restartIfIdle == true && isGentleSessionIdleAwake(sess)
                                 Surface(
                                     shape = RpShapes.small,
                                     color = surfaces.activeCard,
                                     border =
                                         BorderStroke(
                                             1.dp,
-                                            if (sess.hibernated) semantic.warning.copy(alpha = 0.55f) else surfaces.hairline,
+                                            when {
+                                                failureText != null -> semantic.danger.copy(alpha = 0.55f)
+                                                sess.hibernated -> semantic.warning.copy(alpha = 0.55f)
+                                                else -> surfaces.hairline
+                                            },
                                         ),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Row(
-                                            modifier = Modifier.fillMaxWidth(),
+                                            modifier =
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { toggleSessionPreview(sess) },
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
@@ -687,6 +864,12 @@ fun GentleServerSheet(
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                                 )
                                             }
+                                            Icon(
+                                                imageVector = if (isExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                                contentDescription = if (isExpanded) "Ocultar vista previa" else "Ver vista previa",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp),
+                                            )
                                         }
                                         sess.cwd?.takeIf { it.isNotBlank() }?.let { cwd ->
                                             Text(
@@ -697,7 +880,23 @@ fun GentleServerSheet(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                         }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        GentleSessionRowMetadata(
+                                            failureText = failureText,
+                                            todo = sess.todo,
+                                            subagents = sess.subagents,
+                                            questionTitle = sess.question?.title,
+                                        )
+                                        if (isExpanded) {
+                                            GentleSessionPreviewCard(
+                                                loading = isLoadingDetails,
+                                                error = detailsErr,
+                                                details = details,
+                                            )
+                                        }
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
                                             if (sess.hibernated) {
                                                 Button(
                                                     onClick = {
@@ -759,6 +958,40 @@ fun GentleServerSheet(
                                                 ) {
                                                     Text("Hibernar")
                                                 }
+                                                if (canRestartIfIdle) {
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            scope.launch {
+                                                                errorMsg = null
+                                                                onGentleSessions(
+                                                                    HostGentleSessionsRequest(
+                                                                        machineId = selectedMachineId,
+                                                                        action = "restart_if_idle",
+                                                                        sessionId = sess.id,
+                                                                    ),
+                                                                ).onSuccess { res ->
+                                                                    if (res.ok) {
+                                                                        val label = sess.title.ifBlank { sess.id }
+                                                                        noticeMsg = "Reinicio seguro solicitado: $label"
+                                                                        onRefreshAgents()
+                                                                        loadSessions()
+                                                                    } else {
+                                                                        errorMsg = res.error ?: "No se pudo reiniciar la sesión"
+                                                                    }
+                                                                }.onFailure { errorMsg = it.message }
+                                                            }
+                                                        },
+                                                        shape = RpShapes.pill,
+                                                    ) {
+                                                        Text("Reiniciar si está inactiva")
+                                                    }
+                                                }
+                                            }
+                                            TextButton(
+                                                onClick = { toggleSessionPreview(sess) },
+                                                shape = RpShapes.pill,
+                                            ) {
+                                                Text(if (isExpanded) "Ocultar" else "Vista previa")
                                             }
                                             OutlinedButton(
                                                 onClick = {
@@ -943,6 +1176,384 @@ fun GentleServerSheet(
                 }
             }
             Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CloseAsleepSelectorCard(
+    selectedSeconds: Int?,
+    busy: Boolean,
+    onSelectSeconds: (Int) -> Unit,
+) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    Surface(
+        shape = RpShapes.small,
+        color = surfaces.idleCard,
+        border = BorderStroke(1.dp, surfaces.hairline),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Schedule,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = "Auto-cerrar dormidas",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                if (busy) {
+                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                for (opt in CLOSE_ASLEEP_OPTIONS) {
+                    val selected = selectedSeconds == opt.seconds
+                    FilterChip(
+                        selected = selected,
+                        enabled = !busy,
+                        onClick = { onSelectSeconds(opt.seconds) },
+                        shape = RpShapes.pill,
+                        label = { Text(opt.label) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClosedSessionsUndoBanner(
+    closedSessions: List<HostGentleSessionItem>,
+    onUndo: (HostGentleSessionItem) -> Unit,
+) {
+    val semantic = MaterialTheme.colorScheme.rpSemantic
+    Surface(
+        shape = RpShapes.small,
+        color = semantic.warning.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, semantic.warning.copy(alpha = 0.40f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text =
+                    if (closedSessions.size == 1) {
+                        "Sesión cerrada recientemente"
+                    } else {
+                        "Sesiones cerradas recientemente (${closedSessions.size})"
+                    },
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = semantic.warning,
+            )
+            for (sess in closedSessions) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = sess.title.ifBlank { sess.id },
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedButton(
+                        onClick = { onUndo(sess) },
+                        shape = RpShapes.pill,
+                    ) {
+                        Text("Deshacer cierre")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GentleSessionRowMetadata(
+    failureText: String?,
+    todo: HostGentleSessionTodo?,
+    subagents: HostGentleSessionSubagents?,
+    questionTitle: String?,
+) {
+    val semantic = MaterialTheme.colorScheme.rpSemantic
+    val monoFont = LocalRpMonoFontFamily.current
+
+    if (!failureText.isNullOrBlank()) {
+        Surface(
+            shape = RpShapes.extraSmall,
+            color = semantic.danger.copy(alpha = 0.14f),
+            border = BorderStroke(1.dp, semantic.danger.copy(alpha = 0.40f)),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                text = "Error: $failureText",
+                style = MaterialTheme.typography.labelSmall,
+                color = semantic.danger,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
+    }
+
+    val hasTodo = todo != null && todo.total > 0
+    val hasSubagents = subagents != null && (subagents.shown.isNotEmpty() || subagents.more > 0)
+    val hasQuestion = !questionTitle.isNullOrBlank()
+    if (!hasTodo && !hasSubagents && !hasQuestion) return
+
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (hasTodo) {
+            Surface(
+                shape = RpShapes.extraSmall,
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+            ) {
+                Text(
+                    text = "Tareas ${todo.done}/${todo.total}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+        }
+        if (hasQuestion) {
+            Surface(
+                shape = RpShapes.extraSmall,
+                color = semantic.warning.copy(alpha = 0.16f),
+            ) {
+                Text(
+                    text = "Pregunta: ${questionTitle.take(40)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = semantic.warning,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+        }
+        if (hasSubagents) {
+            for (sub in subagents.shown.take(3)) {
+                Surface(
+                    shape = RpShapes.extraSmall,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                ) {
+                    Text(
+                        text = "${sub.name.ifBlank { sub.agent }} · ${sub.state}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
+            val overflow = subagents.more + (subagents.shown.size - 3).coerceAtLeast(0)
+            if (overflow > 0) {
+                Surface(
+                    shape = RpShapes.extraSmall,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                ) {
+                    Text(
+                        text = "+$overflow",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GentleSessionPreviewCard(
+    loading: Boolean,
+    error: String?,
+    details: HostGentleSessionDetails?,
+) {
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val semantic = MaterialTheme.colorScheme.rpSemantic
+    val monoFont = LocalRpMonoFontFamily.current
+
+    Surface(
+        shape = RpShapes.extraSmall,
+        color = surfaces.insetBlock,
+        border = BorderStroke(1.dp, surfaces.hairline),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (loading && details == null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Text(
+                        text = "Cargando vista previa sin despertar…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else if (!error.isNullOrBlank()) {
+                Text(
+                    text = error,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = semantic.danger,
+                )
+            } else if (details != null) {
+                val asked = details.asked?.trim()?.takeIf { it.isNotEmpty() }
+                val said = details.said?.trim()?.takeIf { it.isNotEmpty() }
+                val todo = details.todo
+                val subagents = details.subagents
+                val question = details.question
+
+                if (asked != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Último prompt",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = asked,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (said != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Última respuesta",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = said,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 6,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (todo != null && todo.total > 0) {
+                    val progress = (todo.done.toFloat() / todo.total.toFloat()).coerceIn(0f, 1f)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Progreso (${todo.done}/${todo.total})",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            if (todo.blocked > 0) {
+                                Text(
+                                    text = "${todo.blocked} bloqueadas",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = semantic.danger,
+                                )
+                            }
+                        }
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier.fillMaxWidth().height(4.dp),
+                        )
+                        todo.now?.takeIf { it.isNotBlank() }?.let { nowTask ->
+                            Text(
+                                text = "Ahora: $nowTask",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                if (subagents != null && (subagents.shown.isNotEmpty() || subagents.more > 0)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Subagentes",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            for (sub in subagents.shown.take(6)) {
+                                Surface(
+                                    shape = RpShapes.extraSmall,
+                                    color = surfaces.activeCard,
+                                    border = BorderStroke(1.dp, surfaces.hairline),
+                                ) {
+                                    Text(
+                                        text = "${sub.name.ifBlank { sub.agent }} · ${sub.state}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                            if (subagents.more > 0) {
+                                Text(
+                                    text = "+${subagents.more} más",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                if (question != null) {
+                    Text(
+                        text = "Pregunta pendiente: ${question.title.ifBlank { question.method }}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = semantic.warning,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (asked == null && said == null && (todo == null || todo.total == 0) && subagents == null && question == null) {
+                    Text(
+                        text = "Sin actividad reciente registrada.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
     }
 }

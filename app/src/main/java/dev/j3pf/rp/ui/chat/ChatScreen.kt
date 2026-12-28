@@ -135,6 +135,11 @@ fun ChatContent(
     onGentleClearProfile: (suspend () -> Result<AgentControlResult>)? = null,
     onGentleSwitchSession: (suspend (String) -> Result<AgentControlResult>)? = null,
     onGentleControlAction: (suspend (dev.j3pf.rp.protocol.AgentControlRequest) -> Result<AgentControlResult>)? = null,
+    parkedProfileDrafts: Map<String, ParkedProfileDraft> = emptyMap(),
+    onParkProfileDraft: ((String, ParsedProfileConfig, kotlinx.serialization.json.JsonObject, ParsedProfileConfig) -> Unit)? = null,
+    onMarkProfileDraftStale: ((String, String?) -> Unit)? = null,
+    onRebaseProfileDraft: ((String, ParsedProfileConfig, kotlinx.serialization.json.JsonObject) -> Unit)? = null,
+    onDiscardProfileDraft: ((String) -> Unit)? = null,
     onLoadAgyArtifacts: (suspend (String) -> Result<dev.j3pf.rp.protocol.HostAgyArtifactsResult>)? = null,
     onGentleUiAction: ((String) -> Unit)? = null,
     onTermSnapshot: (suspend (String, String?, String?) -> Result<HostTermSnapshotResult>)? = null,
@@ -176,6 +181,9 @@ fun ChatContent(
     var openedFileLink by remember(agent?.agentId) { mutableStateOf<ParsedFileLink?>(null) }
     var showMemoryBrowser by remember(agent?.agentId) { mutableStateOf(false) }
     var showGentleControl by remember(agent?.agentId) { mutableStateOf(false) }
+    var focusGentleProfiles by remember(agent?.agentId) { mutableStateOf(false) }
+    var showProfileQuickSwitch by remember(agent?.agentId) { mutableStateOf(false) }
+    var activeProfileName by remember(agent?.agentId) { mutableStateOf<String?>(null) }
     var showAgyControl by remember(agent?.agentId) { mutableStateOf(false) }
     var showModelPicker by remember(agent?.agentId) { mutableStateOf(false) }
     var showPromptSnippets by remember(agent?.agentId) { mutableStateOf(false) }
@@ -314,6 +322,7 @@ fun ChatContent(
                         showBackButton = showBackButton,
                         handsFreeVoice = handsFreeVoice,
                         isSpeaking = isSpeaking,
+                        activeProfileName = activeProfileName,
                     ),
                 actions =
                     ChatTopBarActions(
@@ -362,7 +371,21 @@ fun ChatContent(
                                 onGentleClearProfile != null &&
                                 onGentleSwitchSession != null
                             ) {
-                                { showGentleControl = true }
+                                {
+                                    focusGentleProfiles = false
+                                    showGentleControl = true
+                                }
+                            } else {
+                                null
+                            },
+                        onOpenProfileQuickSwitch =
+                            if (
+                                !ui.readOnly &&
+                                onGentleControlAction != null &&
+                                onGentleApplyProfile != null &&
+                                supportsGentleControl(agent)
+                            ) {
+                                { showProfileQuickSwitch = true }
                             } else {
                                 null
                             },
@@ -788,7 +811,47 @@ fun ChatContent(
             onClearProfile = onGentleClearProfile,
             onSwitchSession = onGentleSwitchSession,
             onControlAction = onGentleControlAction,
-            onDismiss = { showGentleControl = false },
+            parkedProfileDrafts = parkedProfileDrafts,
+            onParkProfileDraft = onParkProfileDraft,
+            onMarkProfileDraftStale = onMarkProfileDraftStale,
+            onRebaseProfileDraft = onRebaseProfileDraft,
+            onDiscardProfileDraft = onDiscardProfileDraft,
+            onProfileChanged = { activeProfileName = it },
+            initialFocusProfiles = focusGentleProfiles,
+            onDismiss = {
+                showGentleControl = false
+                focusGentleProfiles = false
+            },
+        )
+    }
+
+    if (
+        showProfileQuickSwitch &&
+        agent != null &&
+        onGentleControlAction != null &&
+        onGentleApplyProfile != null
+    ) {
+        ProfileQuickSwitchSheet(
+            onLoadEditor = {
+                onGentleControlAction(
+                    dev.j3pf.rp.protocol.AgentControlRequest(
+                        agentId = agent.agentId,
+                        action = "get_profile_editor",
+                    ),
+                )
+            },
+            onLoadFallbackState = onGentleControlLoad,
+            onApplyProfileSession = { profile, confirmation ->
+                onGentleApplyProfile(profile, "session", confirmation)
+            },
+            unsavedProfileNames = parkedProfileDrafts.keys,
+            onProfileApplied = { activeProfileName = it },
+            onOpenFullEditor = {
+                showProfileQuickSwitch = false
+                focusGentleProfiles = true
+                showGentleControl = true
+            },
+            onDismiss = { showProfileQuickSwitch = false },
         )
     }
 
@@ -911,6 +974,7 @@ fun ChatScreen(
     }
     var busyPrompt by remember { mutableStateOf<String?>(null) }
     var authenticatingSend by remember { mutableStateOf(false) }
+    val parkedProfileDrafts by vm.parkedProfileDrafts.collectAsStateWithLifecycle()
 
     LaunchedEffect(ui.message) {
         ui.message?.let {
@@ -1120,6 +1184,11 @@ fun ChatScreen(
         onGentleClearProfile = vm::clearGentleProfile,
         onGentleSwitchSession = vm::switchGentleSession,
         onGentleControlAction = vm::runGentleControlAction,
+        parkedProfileDrafts = parkedProfileDrafts,
+        onParkProfileDraft = vm::parkProfileDraft,
+        onMarkProfileDraftStale = vm::markProfileDraftStale,
+        onRebaseProfileDraft = vm::rebaseProfileDraft,
+        onDiscardProfileDraft = vm::discardProfileDraft,
         onLoadAgyArtifacts = vm::loadAgyArtifacts,
         onGentleUiAction = { formattedReply ->
             scope.launch {

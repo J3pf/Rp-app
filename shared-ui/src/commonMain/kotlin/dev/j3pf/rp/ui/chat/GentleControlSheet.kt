@@ -58,6 +58,7 @@ import dev.j3pf.rp.protocol.GentleChangesState
 import dev.j3pf.rp.protocol.GentleJobOutput
 import dev.j3pf.rp.protocol.GentleJobsState
 import dev.j3pf.rp.protocol.GentlePermissionsState
+import dev.j3pf.rp.protocol.GentleProfileEditorState
 import dev.j3pf.rp.protocol.GentleProfilesState
 import dev.j3pf.rp.protocol.GentleReviewState
 import dev.j3pf.rp.protocol.GentleSessionItem
@@ -74,6 +75,9 @@ import dev.j3pf.rp.ui.theme.rpSemantic
 import dev.j3pf.rp.ui.theme.rpSurfaces
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlin.math.roundToLong
 
 private data class PermissionModeSpec(
@@ -126,7 +130,7 @@ private val PERMISSION_MODES =
 
 private val ACTIVE_SUBAGENT_STATUSES = setOf("running", "queued", "waiting")
 
-internal fun supportsGentleControl(agent: AgentSummary?): Boolean {
+fun supportsGentleControl(agent: AgentSummary?): Boolean {
     if (agent == null || !agent.online || agent.redacted) return false
     val launcher = agent.launcher?.lowercase()
     return launcher == "gentle-shell" ||
@@ -155,6 +159,20 @@ fun GentleControlSheet(
     onClearProfile: (suspend () -> Result<AgentControlResult>)? = null,
     onSwitchSession: (suspend (String) -> Result<AgentControlResult>)? = null,
     onControlAction: (suspend (AgentControlRequest) -> Result<AgentControlResult>)? = null,
+    parkedProfileDrafts: Map<String, ParkedProfileDraft> = emptyMap(),
+    onParkProfileDraft: (
+        (
+            profileName: String,
+            base: ParsedProfileConfig,
+            baseJson: JsonObject,
+            draft: ParsedProfileConfig,
+        ) -> Unit
+    )? = null,
+    onMarkProfileDraftStale: ((profileName: String, message: String?) -> Unit)? = null,
+    onRebaseProfileDraft: ((profileName: String, freshBase: ParsedProfileConfig, freshBaseJson: JsonObject) -> Unit)? = null,
+    onDiscardProfileDraft: ((profileName: String) -> Unit)? = null,
+    onProfileChanged: ((String?) -> Unit)? = null,
+    initialFocusProfiles: Boolean = false,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -169,6 +187,9 @@ fun GentleControlSheet(
     var review by remember { mutableStateOf<GentleReviewState?>(null) }
     var subagents by remember { mutableStateOf<GentleSubagentsState?>(null) }
     var profiles by remember { mutableStateOf<GentleProfilesState?>(null) }
+    var profileEditor by remember { mutableStateOf<GentleProfileEditorState?>(null) }
+    var editingProfileName by remember { mutableStateOf<String?>(null) }
+    var localParkedDrafts by remember { mutableStateOf(parkedProfileDrafts) }
     var sessions by remember { mutableStateOf<GentleSessionsState?>(null) }
     var jobs by remember { mutableStateOf<GentleJobsState?>(null) }
     var selectedJobOutput by remember { mutableStateOf<GentleJobOutput?>(null) }
@@ -182,11 +203,64 @@ fun GentleControlSheet(
     var profileMode by remember { mutableStateOf("session") }
     var pendingProfileConfirm by remember { mutableStateOf<PendingProfileConfirm?>(null) }
 
+    val effectiveParkedDrafts = if (onParkProfileDraft != null) parkedProfileDrafts else localParkedDrafts
+
+    fun parkDraft(
+        profileName: String,
+        base: ParsedProfileConfig,
+        baseJson: JsonObject,
+        draft: ParsedProfileConfig,
+    ) {
+        if (onParkProfileDraft != null) {
+            onParkProfileDraft(profileName, base, baseJson, draft)
+        } else {
+            localParkedDrafts = ProfileDraftParking.park(localParkedDrafts, profileName, base, baseJson, draft)
+        }
+    }
+
+    fun markDraftStale(
+        profileName: String,
+        message: String?,
+    ) {
+        if (onMarkProfileDraftStale != null) {
+            onMarkProfileDraftStale(profileName, message)
+        } else {
+            localParkedDrafts = ProfileDraftParking.markStale(localParkedDrafts, profileName, message)
+        }
+    }
+
+    fun rebaseDraft(
+        profileName: String,
+        freshBase: ParsedProfileConfig,
+        freshBaseJson: JsonObject,
+    ) {
+        if (onRebaseProfileDraft != null) {
+            onRebaseProfileDraft(profileName, freshBase, freshBaseJson)
+        } else {
+            localParkedDrafts = ProfileDraftParking.rebaseOnReload(localParkedDrafts, profileName, freshBase, freshBaseJson)
+        }
+    }
+
+    fun discardDraft(profileName: String) {
+        if (onDiscardProfileDraft != null) {
+            onDiscardProfileDraft(profileName)
+        } else {
+            localParkedDrafts = ProfileDraftParking.discard(localParkedDrafts, profileName)
+        }
+    }
+
     fun applyResult(res: AgentControlResult) {
         res.permissions?.let { permissions = it }
         res.review?.let { review = it }
         res.subagents?.let { subagents = it }
-        res.profiles?.let { profiles = it }
+        res.profiles?.let {
+            profiles = it
+            onProfileChanged?.invoke(it.active)
+        }
+        res.profileEditor?.let { ed ->
+            profileEditor = ed
+            onProfileChanged?.invoke(ed.binding?.session ?: ed.active)
+        }
         res.sessions?.let { sessions = it }
         res.jobs?.let { jobs = it }
         res.jobOutput?.let { selectedJobOutput = it }
@@ -199,6 +273,25 @@ fun GentleControlSheet(
             errorMessage = res.error?.takeIf { it.isNotBlank() } ?: "No se pudo completar la acción"
         } else {
             errorMessage = null
+        }
+    }
+
+    fun loadProfileEditorState(rebaseProfile: String? = null) {
+        val actionRunner = onControlAction ?: return
+        scope.launch {
+            actionRunner(AgentControlRequest(agentId = "", action = "get_profile_editor")).onSuccess { res ->
+                val ed = res.profileEditor
+                if (ed != null) {
+                    profileEditor = ed
+                    onProfileChanged?.invoke(ed.binding?.session ?: ed.active)
+                    if (rebaseProfile != null) {
+                        val freshJson = (ed.profiles[rebaseProfile] as? JsonObject) ?: JsonObject(emptyMap())
+                        val freshBase = parseProfileConfig(freshJson, ed.workflow)
+                        rebaseDraft(rebaseProfile, freshBase, freshJson)
+                        infoMessage = "Perfil recargado y tus cambios fueron conservados."
+                    }
+                }
+            }
         }
     }
 
@@ -233,11 +326,70 @@ fun GentleControlSheet(
             onLoadState()
                 .onSuccess { res ->
                     applyResult(res)
+                    loadProfileEditorState()
                     if (res.desktopRpcAvailable == true) {
                         loadDesktopRpcExtras()
                     }
                 }.onFailure { errorMessage = it.message ?: "No se pudo cargar el estado de Gentle" }
             loading = false
+        }
+    }
+
+    fun executeSaveProfile(
+        profileName: String,
+        draftConfig: ParsedProfileConfig,
+        baseJson: JsonObject,
+    ) {
+        val actionRunner = onControlAction ?: return
+        if (busyAction != null) return
+        scope.launch {
+            busyAction = "profile_save:$profileName"
+            infoMessage = null
+            errorMessage = null
+            val revision = profileEditor?.revision?.takeIf { it.isNotBlank() }
+            val profileBase =
+                when {
+                    revision != null ->
+                        buildJsonObject {
+                            for ((k, v) in baseJson) {
+                                put(k, v)
+                            }
+                            put("revision", JsonPrimitive(revision))
+                        }
+                    baseJson.isNotEmpty() -> baseJson
+                    else -> null
+                }
+            actionRunner(
+                AgentControlRequest(
+                    agentId = "",
+                    action = "save_profile",
+                    profile = profileName,
+                    profileDraft = draftConfig.toGentleProfileDraft(),
+                    profileBase = profileBase,
+                ),
+            ).onSuccess { res ->
+                val saveRes = res.profileSave
+                when (saveRes?.status) {
+                    "saved" -> {
+                        discardDraft(profileName)
+                        errorMessage = null
+                        infoMessage = "Perfil '$profileName' guardado."
+                        loadProfileEditorState()
+                    }
+                    "stale" -> {
+                        val staleNote = saveRes.notes.firstOrNull()?.text ?: res.error
+                        markDraftStale(profileName, staleNote)
+                        errorMessage = null
+                    }
+                    else -> {
+                        val note = saveRes?.notes?.firstOrNull()?.text ?: res.error
+                        errorMessage = note?.takeIf { it.isNotBlank() } ?: "No se pudo guardar el perfil"
+                    }
+                }
+            }.onFailure { err ->
+                errorMessage = err.message ?: "No se pudo guardar el perfil"
+            }
+            busyAction = null
         }
     }
 
@@ -271,6 +423,8 @@ fun GentleControlSheet(
                                 )
                         }
                     } else if (res.ok) {
+                        onProfileChanged?.invoke(profileName)
+                        loadProfileEditorState()
                         infoMessage =
                             if (targetMode == "default") {
                                 "Perfil '$profileName' establecido por defecto."
@@ -418,6 +572,80 @@ fun GentleControlSheet(
                     CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
                 }
             } else {
+                val currentProfiles = profiles
+                val currentEditor = profileEditor
+                val hasProfilesSection =
+                    (currentProfiles != null && (currentProfiles.available || currentProfiles.items.isNotEmpty())) ||
+                        (currentEditor != null && (currentEditor.canEdit || currentEditor.profiles.isNotEmpty()))
+
+                val renderProfilesBlock: @Composable () -> Unit = {
+                    val effectiveProfiles =
+                        currentProfiles ?: GentleProfilesState(
+                            available = onApplyProfile != null,
+                            active = currentEditor?.binding?.session ?: currentEditor?.active,
+                            items = currentEditor?.profiles?.keys?.toList() ?: emptyList(),
+                        )
+                    ProfilesSection(
+                        state = effectiveProfiles,
+                        editorState = currentEditor,
+                        editingProfileName = editingProfileName,
+                        parkedDrafts = effectiveParkedDrafts,
+                        selectedMode = profileMode,
+                        busy = busyAction != null,
+                        canApply = onApplyProfile != null && (effectiveProfiles.available || currentEditor != null),
+                        canClear = onClearProfile != null && effectiveProfiles.available,
+                        onModeChange = { profileMode = it },
+                        onSelectProfile = { profileName ->
+                            executeApplyProfile(profileName, profileMode, confirmation = null)
+                        },
+                        onStartEditProfile = { profileName ->
+                            editingProfileName = profileName
+                            errorMessage = null
+                            infoMessage = null
+                        },
+                        onCloseEditor = { editingProfileName = null },
+                        onParkDraft = { name, base, baseJson, draft ->
+                            parkDraft(name, base, baseJson, draft)
+                        },
+                        onSaveProfile = { name, draft, baseJson ->
+                            executeSaveProfile(name, draft, baseJson)
+                        },
+                        onReloadAndRebase = { name ->
+                            loadProfileEditorState(rebaseProfile = name)
+                        },
+                        onDiscardDraft = { name ->
+                            discardDraft(name)
+                            infoMessage = "Cambios descartados."
+                        },
+                        onClearProfile = {
+                            val clearHandler = onClearProfile ?: return@ProfilesSection
+                            if (busyAction != null) return@ProfilesSection
+                            scope.launch {
+                                busyAction = "profile:clear"
+                                infoMessage = null
+                                errorMessage = null
+                                clearHandler()
+                                    .onSuccess { res ->
+                                        applyResult(res)
+                                        if (res.ok) {
+                                            onProfileChanged?.invoke(null)
+                                            loadProfileEditorState()
+                                            infoMessage = "Perfil de sesión restablecido."
+                                        }
+                                    }.onFailure { err ->
+                                        errorMessage = err.message ?: "No se pudo restablecer el perfil"
+                                    }
+                                busyAction = null
+                            }
+                        },
+                    )
+                }
+
+                if (initialFocusProfiles && hasProfilesSection) {
+                    renderProfilesBlock()
+                    HorizontalDivider(color = surfaces.hairline)
+                }
+
                 // Section 1: Permission Mode
                 PermissionsSection(
                     state = permissions,
@@ -472,39 +700,9 @@ fun GentleControlSheet(
                 )
 
                 // Section 3: Profiles (when available or saved profiles exist)
-                val currentProfiles = profiles
-                if (currentProfiles != null && (currentProfiles.available || currentProfiles.items.isNotEmpty())) {
+                if (!initialFocusProfiles && hasProfilesSection) {
                     HorizontalDivider(color = surfaces.hairline)
-                    ProfilesSection(
-                        state = currentProfiles,
-                        selectedMode = profileMode,
-                        busy = busyAction != null,
-                        canApply = onApplyProfile != null && currentProfiles.available,
-                        canClear = onClearProfile != null && currentProfiles.available,
-                        onModeChange = { profileMode = it },
-                        onSelectProfile = { profileName ->
-                            executeApplyProfile(profileName, profileMode, confirmation = null)
-                        },
-                        onClearProfile = {
-                            val clearHandler = onClearProfile ?: return@ProfilesSection
-                            if (busyAction != null) return@ProfilesSection
-                            scope.launch {
-                                busyAction = "profile:clear"
-                                infoMessage = null
-                                errorMessage = null
-                                clearHandler()
-                                    .onSuccess { res ->
-                                        applyResult(res)
-                                        if (res.ok) {
-                                            infoMessage = "Perfil de sesión restablecido."
-                                        }
-                                    }.onFailure { err ->
-                                        errorMessage = err.message ?: "No se pudo restablecer el perfil"
-                                    }
-                                busyAction = null
-                            }
-                        },
-                    )
+                    renderProfilesBlock()
                 }
 
                 HorizontalDivider(color = surfaces.hairline)
@@ -952,12 +1150,21 @@ private fun ReviewSection(
 @Composable
 private fun ProfilesSection(
     state: GentleProfilesState,
+    editorState: GentleProfileEditorState?,
+    editingProfileName: String?,
+    parkedDrafts: Map<String, ParkedProfileDraft>,
     selectedMode: String,
     busy: Boolean,
     canApply: Boolean,
     canClear: Boolean,
     onModeChange: (String) -> Unit,
     onSelectProfile: (String) -> Unit,
+    onStartEditProfile: (String) -> Unit,
+    onCloseEditor: () -> Unit,
+    onParkDraft: (profileName: String, base: ParsedProfileConfig, baseJson: JsonObject, draft: ParsedProfileConfig) -> Unit,
+    onSaveProfile: (profileName: String, draft: ParsedProfileConfig, baseJson: JsonObject) -> Unit,
+    onReloadAndRebase: (profileName: String) -> Unit,
+    onDiscardDraft: (profileName: String) -> Unit,
     onClearProfile: () -> Unit,
 ) {
     val surfaces = MaterialTheme.colorScheme.rpSurfaces
@@ -968,6 +1175,47 @@ private fun ProfilesSection(
             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
             selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
         )
+
+    val parsedProfiles =
+        remember(editorState) {
+            val ed = editorState ?: return@remember emptyMap()
+            ed.profiles.mapValues { (_, element) ->
+                parseProfileConfig(element as? JsonObject, ed.workflow)
+            }
+        }
+    val canEditProfiles = editorState?.canEdit == true
+
+    if (editingProfileName != null && editorState != null && canEditProfiles) {
+        val rawJson = (editorState.profiles[editingProfileName] as? JsonObject) ?: JsonObject(emptyMap())
+        val parked = parkedDrafts[editingProfileName]
+        val baseConfig = parked?.base ?: parsedProfiles[editingProfileName] ?: parseProfileConfig(rawJson, editorState.workflow)
+        val baseJson = parked?.baseJson ?: rawJson
+        val draftConfig = parked?.draft ?: baseConfig
+
+        GentleProfileEditorPanel(
+            profileName = editingProfileName,
+            baseConfig = baseConfig,
+            draftConfig = draftConfig,
+            models = editorState.models,
+            agentDefinitions = editorState.agentDefinitions,
+            stale = parked?.stale == true,
+            staleMessage = parked?.staleMessage,
+            busy = busy,
+            onDraftChange = { nextDraft ->
+                onParkDraft(editingProfileName, baseConfig, baseJson, nextDraft)
+            },
+            onSave = { onSaveProfile(editingProfileName, draftConfig, baseJson) },
+            onReloadAndRebase = { onReloadAndRebase(editingProfileName) },
+            onDiscard = { onDiscardDraft(editingProfileName) },
+            onBack = onCloseEditor,
+        )
+        return
+    }
+
+    val allProfileNames =
+        remember(state.items, editorState) {
+            (state.items + editorState?.profiles?.keys.orEmpty()).distinct()
+        }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -1023,36 +1271,18 @@ private fun ProfilesSection(
             )
         }
 
-        if (state.items.isEmpty()) {
-            Text(
-                text = "No hay perfiles guardados en esta PC.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                for (name in state.items) {
-                    val isActive = state.active == name
-                    FilterChip(
-                        selected = isActive,
-                        enabled = !busy && canApply,
-                        onClick = { onSelectProfile(name) },
-                        shape = RpShapes.pill,
-                        colors = chipColors,
-                        border =
-                            if (isActive) {
-                                BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.60f))
-                            } else {
-                                BorderStroke(1.dp, surfaces.hairline)
-                            },
-                        label = { Text(name) },
-                    )
-                }
-            }
-        }
+        ProfileLibraryBrowser(
+            profileNames = allProfileNames,
+            parsedProfiles = parsedProfiles,
+            binding = editorState?.binding,
+            active = editorState?.active ?: state.active,
+            unsavedProfileNames = parkedDrafts.keys,
+            busy = busy,
+            canApply = canApply,
+            canEdit = canEditProfiles,
+            onApplyProfile = onSelectProfile,
+            onEditProfile = if (canEditProfiles) onStartEditProfile else null,
+        )
     }
 }
 

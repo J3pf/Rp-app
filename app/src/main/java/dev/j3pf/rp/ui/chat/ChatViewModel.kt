@@ -42,6 +42,7 @@ import dev.j3pf.rp.protocol.AgentStatus
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.Delivery
 import dev.j3pf.rp.protocol.DeliveryMethod
+import dev.j3pf.rp.protocol.GentleProfileDraft
 import dev.j3pf.rp.protocol.HostFileEntry
 import dev.j3pf.rp.protocol.HostFileReadResult
 import dev.j3pf.rp.protocol.HostMemoryResult
@@ -72,6 +73,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonObject
 import javax.inject.Inject
 import kotlin.math.abs
 
@@ -1078,6 +1080,73 @@ class ChatViewModel
             )
 
         suspend fun clearGentleProfile(): Result<AgentControlResult> = sendGentleControl(action = "clear_profile")
+
+        private val _parkedProfileDrafts = MutableStateFlow<Map<String, ParkedProfileDraft>>(emptyMap())
+        val parkedProfileDrafts: StateFlow<Map<String, ParkedProfileDraft>> = _parkedProfileDrafts.asStateFlow()
+
+        fun parkProfileDraft(
+            profileName: String,
+            base: ParsedProfileConfig,
+            baseJson: JsonObject,
+            draft: ParsedProfileConfig,
+        ) {
+            _parkedProfileDrafts.update { ProfileDraftParking.park(it, profileName, base, baseJson, draft) }
+        }
+
+        fun markProfileDraftStale(
+            profileName: String,
+            message: String? = null,
+        ) {
+            _parkedProfileDrafts.update { ProfileDraftParking.markStale(it, profileName, message) }
+        }
+
+        fun rebaseProfileDraft(
+            profileName: String,
+            freshBase: ParsedProfileConfig,
+            freshBaseJson: JsonObject,
+        ) {
+            _parkedProfileDrafts.update { ProfileDraftParking.rebaseOnReload(it, profileName, freshBase, freshBaseJson) }
+        }
+
+        fun discardProfileDraft(profileName: String) {
+            _parkedProfileDrafts.update { ProfileDraftParking.discard(it, profileName) }
+        }
+
+        suspend fun getGentleProfileEditor(): Result<AgentControlResult> =
+            runGentleControlAction(AgentControlRequest(agentId = "", action = "get_profile_editor"))
+
+        suspend fun saveGentleProfile(
+            profile: String,
+            draft: GentleProfileDraft,
+            base: JsonObject? = null,
+        ): Result<AgentControlResult> {
+            val cleanName = profile.trim().take(128)
+            val result =
+                runGentleControlAction(
+                    AgentControlRequest(
+                        agentId = "",
+                        action = "save_profile",
+                        profile = cleanName,
+                        profileDraft = draft,
+                        profileBase = base,
+                    ),
+                )
+            result.onSuccess { res ->
+                when (res.profileSave?.status) {
+                    "saved" -> discardProfileDraft(cleanName)
+                    "stale" ->
+                        markProfileDraftStale(
+                            cleanName,
+                            res.profileSave
+                                ?.notes
+                                ?.firstOrNull()
+                                ?.text
+                                ?: res.error,
+                        )
+                }
+            }
+            return result
+        }
 
         suspend fun switchGentleSession(sessionId: String): Result<AgentControlResult> =
             sendGentleControl(action = "switch_session", sessionId = sessionId.trim().take(256))

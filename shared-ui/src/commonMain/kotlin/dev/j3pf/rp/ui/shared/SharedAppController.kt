@@ -83,6 +83,7 @@ import dev.j3pf.rp.protocol.DeliveryMethod
 import dev.j3pf.rp.protocol.DeviceInfo
 import dev.j3pf.rp.protocol.Envelope
 import dev.j3pf.rp.protocol.ErrorCodes
+import dev.j3pf.rp.protocol.GentleProfileDraft
 import dev.j3pf.rp.protocol.HerdrLayout
 import dev.j3pf.rp.protocol.HerdrTarget
 import dev.j3pf.rp.protocol.HostAgyArtifactsRequest
@@ -154,6 +155,9 @@ import dev.j3pf.rp.ui.agents.orderTriagePrompts
 import dev.j3pf.rp.ui.agents.sortAgentsWithinGroup
 import dev.j3pf.rp.ui.chat.DeliveryChoice
 import dev.j3pf.rp.ui.chat.MessageQueueHelper
+import dev.j3pf.rp.ui.chat.ParkedProfileDraft
+import dev.j3pf.rp.ui.chat.ParsedProfileConfig
+import dev.j3pf.rp.ui.chat.ProfileDraftParking
 import dev.j3pf.rp.ui.mesh.LiveCommBubble
 import dev.j3pf.rp.ui.mesh.MeshConversationDetail
 import dev.j3pf.rp.ui.mesh.MeshGroupChip
@@ -212,6 +216,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 
 /** Default [BiometricAuthorizer] for non-device/headless environments. */
@@ -2714,6 +2719,53 @@ class SharedAppController(
             else -> Result.failure(IllegalStateException("Sin respuesta del host"))
         }
 
+    suspend fun undoGentleSession(
+        machineId: String,
+        sessionId: String,
+    ): Result<HostGentleSessionsResult> =
+        gentleSessions(HostGentleSessionsRequest(machineId = machineId, action = "undo", sessionId = sessionId))
+
+    suspend fun getGentleSessionDetails(
+        machineId: String,
+        sessionId: String,
+        subagentId: String? = null,
+    ): Result<HostGentleSessionsResult> =
+        gentleSessions(
+            HostGentleSessionsRequest(
+                machineId = machineId,
+                action = "details",
+                sessionId = sessionId,
+                subagentId = subagentId,
+            ),
+        )
+
+    suspend fun holdGentleSession(
+        machineId: String,
+        sessionId: String,
+    ): Result<HostGentleSessionsResult> =
+        gentleSessions(HostGentleSessionsRequest(machineId = machineId, action = "hold", sessionId = sessionId))
+
+    suspend fun getGentleCloseAsleep(machineId: String): Result<HostGentleSessionsResult> =
+        gentleSessions(HostGentleSessionsRequest(machineId = machineId, action = "get_close_asleep"))
+
+    suspend fun setGentleCloseAsleep(
+        machineId: String,
+        seconds: Int,
+    ): Result<HostGentleSessionsResult> =
+        gentleSessions(HostGentleSessionsRequest(machineId = machineId, action = "set_close_asleep", seconds = seconds))
+
+    suspend fun restartGentleSessionIfIdle(
+        machineId: String,
+        sessionId: String,
+    ): Result<HostGentleSessionsResult> =
+        gentleSessions(
+            HostGentleSessionsRequest(
+                machineId = machineId,
+                action = "restart_if_idle",
+                sessionId = sessionId,
+            ),
+        )
+
     suspend fun gentleBots(req: HostGentleBotsRequest): Result<HostGentleBotsResult> =
         when (
             val reply =
@@ -2808,6 +2860,76 @@ class SharedAppController(
 
     suspend fun clearGentleProfile(agent: AgentSummary?): Result<AgentControlResult> =
         sendGentleControl(agent = agent, action = "clear_profile")
+
+    private val _parkedProfileDrafts = MutableStateFlow<Map<String, ParkedProfileDraft>>(emptyMap())
+    val parkedProfileDrafts: StateFlow<Map<String, ParkedProfileDraft>> = _parkedProfileDrafts.asStateFlow()
+
+    fun parkProfileDraft(
+        profileName: String,
+        base: ParsedProfileConfig,
+        baseJson: JsonObject,
+        draft: ParsedProfileConfig,
+    ) {
+        _parkedProfileDrafts.update { ProfileDraftParking.park(it, profileName, base, baseJson, draft) }
+    }
+
+    fun markProfileDraftStale(
+        profileName: String,
+        message: String? = null,
+    ) {
+        _parkedProfileDrafts.update { ProfileDraftParking.markStale(it, profileName, message) }
+    }
+
+    fun rebaseProfileDraft(
+        profileName: String,
+        freshBase: ParsedProfileConfig,
+        freshBaseJson: JsonObject,
+    ) {
+        _parkedProfileDrafts.update { ProfileDraftParking.rebaseOnReload(it, profileName, freshBase, freshBaseJson) }
+    }
+
+    fun discardProfileDraft(profileName: String) {
+        _parkedProfileDrafts.update { ProfileDraftParking.discard(it, profileName) }
+    }
+
+    suspend fun getGentleProfileEditor(agent: AgentSummary?): Result<AgentControlResult> =
+        runGentleControlAction(agent = agent, req = AgentControlRequest(agentId = "", action = "get_profile_editor"))
+
+    suspend fun saveGentleProfile(
+        agent: AgentSummary?,
+        profile: String,
+        draft: GentleProfileDraft,
+        base: JsonObject? = null,
+    ): Result<AgentControlResult> {
+        val cleanName = profile.trim().take(128)
+        val result =
+            runGentleControlAction(
+                agent = agent,
+                req =
+                    AgentControlRequest(
+                        agentId = "",
+                        action = "save_profile",
+                        profile = cleanName,
+                        profileDraft = draft,
+                        profileBase = base,
+                    ),
+            )
+        result.onSuccess { res ->
+            when (res.profileSave?.status) {
+                "saved" -> discardProfileDraft(cleanName)
+                "stale" ->
+                    markProfileDraftStale(
+                        cleanName,
+                        res.profileSave
+                            ?.notes
+                            ?.firstOrNull()
+                            ?.text
+                            ?: res.error,
+                    )
+            }
+        }
+        return result
+    }
 
     suspend fun switchGentleSession(
         agent: AgentSummary?,
@@ -4459,6 +4581,8 @@ fun gentleControlBiometricPrompt(
                 null
             }
         }
+        "save_profile" ->
+            "Guardar perfil" to "Autoriza guardar los cambios del perfil en esta PC"
         "set_background_subagents" -> {
             val normalized = policy?.trim()?.lowercase()
             if (normalized == "off") {
