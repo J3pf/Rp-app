@@ -1292,6 +1292,7 @@ internal fun MessageList(
         onOpenAttachmentImage = onOpenAttachmentImage,
         onRequestBlobThumbnail = onRequestBlobThumbnail,
         hasMoreOlder = ui.chat.hasMoreOlder,
+        hasEarlierHistory = ui.chat.hasEarlierHistory && !ui.chat.historyBefore.isNullOrBlank(),
         loadingOlder = ui.loadingOlder,
         onLoadOlder = onLoadOlder,
         showThinkingByDefault = ui.showThinkingByDefault,

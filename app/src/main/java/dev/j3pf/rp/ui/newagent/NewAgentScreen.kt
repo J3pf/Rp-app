@@ -12,10 +12,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 fun NewAgentScreen(
     onBack: () -> Unit,
     onCreated: () -> Unit,
+    initialPrompt: String? = null,
     vm: NewAgentViewModel = hiltViewModel(),
 ) {
     val ui by vm.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(initialPrompt) {
+        if (!initialPrompt.isNullOrBlank()) {
+            vm.seedInitialPrompt(initialPrompt)
+        }
+    }
     LaunchedEffect(ui.form.created) { if (ui.form.created) onCreated() }
 
     NewAgentContent(

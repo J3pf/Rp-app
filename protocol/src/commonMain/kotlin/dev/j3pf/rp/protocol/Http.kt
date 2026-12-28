@@ -1,6 +1,8 @@
 package dev.j3pf.rp.protocol
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 
 @Serializable
 data class PairDeviceRequest(
@@ -415,6 +417,41 @@ data class HostGentleSessionsRequest(
     val action: String,
     val sessionId: String? = null,
     val undoSeconds: Int? = null,
+    val seconds: Int? = null,
+    val subagentId: String? = null,
+    val cwd: String? = null,
+    val resume: String? = null,
+)
+
+@Serializable
+data class HostGentleSessionTodo(
+    val done: Int = 0,
+    val doing: Int = 0,
+    val blocked: Int = 0,
+    val total: Int = 0,
+    val now: String? = null,
+)
+
+@Serializable
+data class HostGentleSessionQuestion(
+    val id: String,
+    val method: String = "",
+    val title: String = "",
+)
+
+@Serializable
+data class HostGentleSessionSubagent(
+    val id: String,
+    val name: String = "",
+    val agent: String = "",
+    val state: String = "",
+    val task: String? = null,
+)
+
+@Serializable
+data class HostGentleSessionSubagents(
+    val shown: List<HostGentleSessionSubagent> = emptyList(),
+    val more: Int = 0,
 )
 
 @Serializable
@@ -427,7 +464,33 @@ data class HostGentleSessionItem(
     val error: String? = null,
     val hibernated: Boolean = false,
     val restored: Boolean = false,
+    val closed: Boolean = false,
+    val failed: String? = null,
+    val todo: HostGentleSessionTodo? = null,
+    val question: HostGentleSessionQuestion? = null,
+    val subagents: HostGentleSessionSubagents? = null,
     val sessionFile: String? = null,
+)
+
+@Serializable
+data class HostGentleSessionDetails(
+    val asked: String? = null,
+    val did: JsonElement? = null,
+    val said: String? = null,
+    val context: JsonElement? = null,
+    val todo: HostGentleSessionTodo? = null,
+    val subagents: HostGentleSessionSubagents? = null,
+    val question: HostGentleSessionQuestion? = null,
+    val dialog: JsonElement? = null,
+    val subagent: JsonElement? = null,
+)
+
+@Serializable
+data class HostGentleSessionsCapabilities(
+    val closeUndo: Boolean = false,
+    val closeAsleep: Boolean = false,
+    val holdsAsleep: Boolean = false,
+    val restartIfIdle: Boolean = false,
 )
 
 @Serializable
@@ -437,6 +500,9 @@ data class HostGentleSessionsResult(
     val action: String = "list",
     val sessions: List<HostGentleSessionItem> = emptyList(),
     val sessionId: String? = null,
+    val details: HostGentleSessionDetails? = null,
+    val closeAsleepSeconds: Int? = null,
+    val capabilities: HostGentleSessionsCapabilities? = null,
     val error: String? = null,
 )
 
@@ -508,6 +574,13 @@ data class HostGentleBotsResult(
 )
 
 @Serializable
+data class GentleProfileDraft(
+    val config: JsonObject = JsonObject(emptyMap()),
+    val orchestratorMode: String? = null,
+    val controlledEngineering: Boolean? = null,
+)
+
+@Serializable
 data class AgentControlRequest(
     val agentId: String,
     val action: String,
@@ -517,6 +590,8 @@ data class AgentControlRequest(
     val taskId: String? = null,
     val profile: String? = null,
     val profileMode: String? = null,
+    val profileDraft: GentleProfileDraft? = null,
+    val profileBase: JsonObject? = null,
     val confirmation: String? = null,
     val sessionScope: String? = null,
     val sessionId: String? = null,
@@ -742,11 +817,50 @@ data class AgentModelInfo(
     val id: String,
     val name: String = "",
     val reasoning: Boolean = false,
+    val thinkingLevelMap: Map<String, String>? = null,
     val inputCost: Double? = null,
     val outputCost: Double? = null,
     val cacheReadCost: Double? = null,
     val cacheWriteCost: Double? = null,
     val active: Boolean = false,
+)
+
+@Serializable
+data class GentleProfileBinding(
+    val session: String? = null,
+    val default: String? = null,
+    val repo: String? = null,
+    val effective: String? = null,
+    val source: String? = null,
+)
+
+@Serializable
+data class GentleAgentDefinition(
+    val name: String,
+    val role: String? = null,
+    val description: String? = null,
+    val job: String? = null,
+    val defaultModel: String? = null,
+    val defaultThinking: String? = null,
+)
+
+@Serializable
+data class GentleProfileEditorState(
+    val canEdit: Boolean = false,
+    val profiles: JsonObject = JsonObject(emptyMap()),
+    val workflow: JsonElement? = null,
+    val active: String? = null,
+    val binding: GentleProfileBinding? = null,
+    val agentDefinitions: List<GentleAgentDefinition> = emptyList(),
+    val models: List<AgentModelInfo> = emptyList(),
+    val revision: String? = null,
+)
+
+@Serializable
+data class GentleProfileSaveResult(
+    val profile: String? = null,
+    val status: String = "",
+    val notes: List<GentleProfileNote> = emptyList(),
 )
 
 @Serializable
@@ -840,6 +954,8 @@ data class AgentControlResult(
     val cancelled: GentleSubagentCancelResult? = null,
     val profiles: GentleProfilesState? = null,
     val profileResult: GentleProfileApplyResult? = null,
+    val profileEditor: GentleProfileEditorState? = null,
+    val profileSave: GentleProfileSaveResult? = null,
     val sessions: GentleSessionsState? = null,
     val jobs: GentleJobsState? = null,
     val jobOutput: GentleJobOutput? = null,

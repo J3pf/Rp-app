@@ -1,5 +1,8 @@
 package dev.j3pf.rp.ui.agents
 
+import dev.j3pf.rp.data.ports.AgentSeenRecord
+import dev.j3pf.rp.protocol.AgentStatus
+import dev.j3pf.rp.protocol.AgentSubagentSummary
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.HerdrInfo
 import dev.j3pf.rp.protocol.MachineSummary
@@ -297,5 +300,108 @@ class AgentsModelsTest {
         assertEquals("Allow pnpm db:migrate?", inlinePromptBannerText(highDanger, redacted = false))
         assertEquals("Requiere atención", inlinePromptBannerText(highDanger, redacted = true))
         assertEquals("Enter API key", inlinePromptBannerText(blankTitle, redacted = false))
+    }
+
+    @Test
+    fun orderTriagePromptsSortsOldestFirstAndDeferCyclesToEnd() {
+        val p1 = Prompt(promptId = "p1", agentId = "a1", title = "First", openedAt = 100L)
+        val p2 = Prompt(promptId = "p2", agentId = "a2", title = "Second", openedAt = 200L)
+        val p3 = Prompt(promptId = "p3", agentId = "a3", title = "Third", openedAt = 300L)
+
+        // Oldest first initially
+        val initial = orderTriagePrompts(listOf(p3, p1, p2), emptySet())
+        assertEquals(listOf("p1", "p2", "p3"), initial.map { it.promptId })
+
+        // Defer p1 -> p2 becomes head, p1 moves to end
+        val d1 = deferPromptId(emptySet(), "p1")
+        assertEquals(listOf("p2", "p3", "p1"), orderTriagePrompts(listOf(p3, p1, p2), d1).map { it.promptId })
+
+        // Defer p2 -> p3 becomes head, then p1, then p2
+        val d2 = deferPromptId(d1, "p2")
+        assertEquals(listOf("p3", "p1", "p2"), orderTriagePrompts(listOf(p3, p1, p2), d2).map { it.promptId })
+
+        // Auto-advance when head (p3) resolves -> p1 becomes head
+        assertEquals(listOf("p1", "p2"), orderTriagePrompts(listOf(p1, p2), d2).map { it.promptId })
+    }
+
+    @Test
+    fun computeDoneUnseenAndVisualPriorityFollowStrictHierarchy() {
+        val doneUnseen =
+            AgentSummary(
+                agentId = "a-done",
+                machineId = "m1",
+                online = true,
+                status = AgentStatus.DONE,
+                lastSeq = 15L,
+                lastDoneSeq = 15L,
+            )
+        val doneSeen =
+            AgentSummary(
+                agentId = "a-seen",
+                machineId = "m1",
+                online = true,
+                status = AgentStatus.DONE,
+                lastSeq = 10L,
+                lastDoneSeq = 10L,
+            )
+        val legacyFallback =
+            AgentSummary(
+                agentId = "a-legacy",
+                machineId = "m1",
+                online = true,
+                status = AgentStatus.DONE,
+                lastDoneSeq = null,
+            )
+        val failed =
+            AgentSummary(
+                agentId = "a-err",
+                machineId = "m1",
+                online = true,
+                status = AgentStatus.ERROR,
+                lastError = "Compilation failed",
+            )
+        val seenMap =
+            mapOf(
+                "a-done" to AgentSeenRecord("r1", "a-done", lastSeenSeq = 10L, lastSeenDoneSeq = 10L, lastSeenAt = 1L),
+                "a-seen" to AgentSeenRecord("r1", "a-seen", lastSeenSeq = 10L, lastSeenDoneSeq = 10L, lastSeenAt = 1L),
+            )
+
+        val unseenIds =
+            computeDoneUnseenAgentIds(
+                agents = listOf(doneUnseen, doneSeen, legacyFallback, failed, agentWorking, agentPrompt),
+                seenByAgentId = seenMap,
+                localFallbackDoneAgentIds = setOf("a-legacy"),
+            )
+        assertEquals(setOf("a-done", "a-legacy"), unseenIds)
+
+        assertEquals(AgentVisualPriority.NEEDS_YOU, resolveAgentVisualPriority(agentPrompt, isDoneUnseen = true))
+        assertEquals(AgentVisualPriority.FAILED, resolveAgentVisualPriority(failed, isDoneUnseen = true))
+        assertEquals(AgentVisualPriority.WORKING, resolveAgentVisualPriority(agentWorking, isDoneUnseen = true))
+        assertEquals(AgentVisualPriority.DONE_UNSEEN, resolveAgentVisualPriority(doneUnseen, isDoneUnseen = true))
+        assertEquals(AgentVisualPriority.IDLE, resolveAgentVisualPriority(doneSeen, isDoneUnseen = false))
+
+        // Failed agents extraction respects redaction and fallback
+        val failedRedacted = failed.copy(agentId = "a-err-red", redacted = true, lastError = "secret")
+        val failedFallback = failed.copy(agentId = "a-err-fb", lastError = null, lastMessagePreview = "Exit code 1")
+        val extracted = extractFailedAgents(listOf(failed, failedRedacted, failedFallback, doneSeen))
+        assertEquals(3, extracted.size)
+        assertEquals("Compilation failed", extracted.first { it.agent.agentId == "a-err" }.errorText)
+        assertEquals("Error en la sesión (contenido oculto)", extracted.first { it.agent.agentId == "a-err-red" }.errorText)
+        assertEquals("Exit code 1", extracted.first { it.agent.agentId == "a-err-fb" }.errorText)
+    }
+
+    @Test
+    fun selectCardSubagentChipsPrioritizesActiveAndCapsAtThreeWithOverflow() {
+        val subs =
+            listOf(
+                AgentSubagentSummary(taskId = "t1", agent = "done-1", status = "done", startedAt = 10L),
+                AgentSubagentSummary(taskId = "t2", agent = "runner", status = "running", label = "Tests", startedAt = 30L),
+                AgentSubagentSummary(taskId = "t3", agent = "waiter", status = "waiting", startedAt = 25L),
+                AgentSubagentSummary(taskId = "t4", agent = "failed", status = "error", startedAt = 20L),
+                AgentSubagentSummary(taskId = "t5", agent = "done-2", status = "done", startedAt = 15L),
+            )
+        val (visible, overflow) = selectCardSubagentChips(subs, maxVisible = 3)
+        assertEquals(listOf("runner", "waiter", "failed"), visible.map { it.agent })
+        assertEquals(2, overflow)
     }
 }

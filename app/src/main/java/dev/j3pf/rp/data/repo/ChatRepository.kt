@@ -18,6 +18,7 @@ import dev.j3pf.rp.client.chat.ChatSocketConnection
 import dev.j3pf.rp.client.chat.OutboxItem
 import dev.j3pf.rp.client.chat.PERSISTED_EVENTS
 import dev.j3pf.rp.client.chat.TextSealResult
+import dev.j3pf.rp.data.chat.HeldDraftReconciler
 import dev.j3pf.rp.data.crypto.E2eContentHub
 import dev.j3pf.rp.data.crypto.SealResult
 import dev.j3pf.rp.data.crypto.userMessage
@@ -33,12 +34,15 @@ import dev.j3pf.rp.data.net.RelayApi
 import dev.j3pf.rp.data.net.RelayConnection
 import dev.j3pf.rp.data.net.WsReply
 import dev.j3pf.rp.data.ports.ChatSessionGate
+import dev.j3pf.rp.data.ports.HeldDraftStore
 import dev.j3pf.rp.data.secure.SecretStore
 import dev.j3pf.rp.data.secure.Session
 import dev.j3pf.rp.di.AppScope
 import dev.j3pf.rp.protocol.AgentEvent
 import dev.j3pf.rp.protocol.AgentHistory
 import dev.j3pf.rp.protocol.AttachmentRef
+import dev.j3pf.rp.protocol.Delivery
+import dev.j3pf.rp.protocol.DeliveryMethod
 import dev.j3pf.rp.protocol.Entry
 import dev.j3pf.rp.protocol.Envelope
 import dev.j3pf.rp.protocol.MsgType
@@ -241,6 +245,8 @@ class ChatRepository
                                     hasMoreOlder = meta.hasMoreOlder,
                                     oldestSeq = meta.oldestSeq,
                                     oldestEntryIndex = meta.oldestEntryIndex,
+                                    hasEarlierHistory = meta.hasEarlierHistory,
+                                    historyBefore = meta.historyBefore,
                                 )
                             }
 
@@ -302,6 +308,8 @@ class ChatRepository
                                             hasMoreOlder = history.hasMoreOlder,
                                             oldestSeq = history.oldestSeq,
                                             oldestEntryIndex = history.oldestEntryIndex,
+                                            hasEarlierHistory = history.hasEarlierHistory,
+                                            historyBefore = history.historyBefore,
                                         ),
                                     ),
                             )
@@ -515,6 +523,59 @@ class ChatRepository
         /** Vuelca la bandeja de salida (lo llama el Worker). Devuelve `true` si no queda nada pendiente. */
         override suspend fun flushOutbox(): Boolean = deliveryPolicy.flushOutbox()
 
+        /**
+         * Sends a one-shot quick message from Home directly via [deliveryPolicy] + optional [HeldDraftStore],
+         * preserving E2E fail-closed sealing without requiring a full chat subscription.
+         */
+        suspend fun sendQuickMessage(
+            agentId: String,
+            text: String,
+            heldDraftStore: HeldDraftStore? = null,
+        ): SendResult {
+            val trimmed = text.trim()
+            if (trimmed.isEmpty()) return SendResult.Failed("Mensaje vacío")
+            val isSlash = trimmed.startsWith("/")
+            val clientMsgId = Ulid.new()
+            val relayId = currentRelayId()
+            val activeSession = registry.getOrNull(agentId)
+            val reconciler = heldDraftStore?.let(::HeldDraftReconciler)
+            val baselineItems =
+                activeSession?.state?.value?.items
+                    ?: chatPlatform.loadInitialState(agentId)?.items.orEmpty()
+            reconciler?.holdBeforeSend(
+                relayId = relayId,
+                agentId = agentId,
+                clientMsgId = clientMsgId,
+                text = trimmed,
+                visibleItems = baselineItems,
+                now = System.currentTimeMillis(),
+            )
+            val result =
+                if (activeSession != null) {
+                    activeSession.send(
+                        text = trimmed,
+                        delivery = Delivery.AUTO,
+                        method = DeliveryMethod.AUTO,
+                        asCommand = isSlash,
+                        clientMsgId = clientMsgId,
+                    )
+                } else {
+                    var scratch = ChatState()
+                    deliveryPolicy.send(
+                        agentId = agentId,
+                        getState = { scratch },
+                        updateState = { transform -> scratch = transform(scratch) },
+                        text = trimmed,
+                        delivery = Delivery.AUTO,
+                        method = DeliveryMethod.AUTO,
+                        asCommand = isSlash,
+                        clientMsgId = clientMsgId,
+                    )
+                }
+            reconciler?.onSendResult(clientMsgId, result)
+            return result
+        }
+
         override suspend fun clear() {
             registry.clear()
             secrets.current()?.relayId?.let { chatPlatform.clearChat(it) }
@@ -546,4 +607,6 @@ private data class ChatPaginationMeta(
     val hasMoreOlder: Boolean,
     val oldestSeq: Long? = null,
     val oldestEntryIndex: Int? = null,
+    val hasEarlierHistory: Boolean = false,
+    val historyBefore: String? = null,
 )

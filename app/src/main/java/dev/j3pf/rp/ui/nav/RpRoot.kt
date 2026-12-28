@@ -113,6 +113,7 @@ fun RpRoot(
 
     var selectedSplitAgentId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedSplitReadOnly by rememberSaveable { mutableStateOf(false) }
+    var pendingNewAgentPrompt by rememberSaveable { mutableStateOf<String?>(null) }
 
     // Si se pierde o reemplaza la sesión (cerrar sesión / revocación / re-emparejamiento) limpiamos el panel split.
     val sessionKey = session?.let { "${it.relayId}:${it.deviceId}" }
@@ -386,7 +387,14 @@ fun RpRoot(
                                             selectedSplitReadOnly = false
                                         }
                                     },
-                                    onNewAgent = { nav.navigate(NewAgentRoute) },
+                                    onNewAgent = {
+                                        pendingNewAgentPrompt = null
+                                        nav.navigate(NewAgentRoute)
+                                    },
+                                    onNewAgentWithDraft = { draft ->
+                                        pendingNewAgentPrompt = draft.takeIf { it.isNotBlank() }
+                                        nav.navigate(NewAgentRoute)
+                                    },
                                     onOpenArchived = { nav.navigate(ArchivedAgentsRoute) },
                                     onOpenPrompt = mainVm::openPrompt,
                                     onRepair = { nav.navigate(ScanRoute) },
@@ -395,7 +403,14 @@ fun RpRoot(
                             } else {
                                 AgentsScreen(
                                     onOpenChat = { nav.navigate(ChatRoute(it)) },
-                                    onNewAgent = { nav.navigate(NewAgentRoute) },
+                                    onNewAgent = {
+                                        pendingNewAgentPrompt = null
+                                        nav.navigate(NewAgentRoute)
+                                    },
+                                    onNewAgentWithDraft = { draft ->
+                                        pendingNewAgentPrompt = draft.takeIf { it.isNotBlank() }
+                                        nav.navigate(NewAgentRoute)
+                                    },
                                     onOpenArchived = { nav.navigate(ArchivedAgentsRoute) },
                                     onAgentForgotten = { forgottenId ->
                                         if (selectedSplitAgentId == forgottenId) {
@@ -483,7 +498,19 @@ fun RpRoot(
                                 onRepair = { nav.navigate(ScanRoute) },
                             )
                         }
-                        composable<NewAgentRoute> { NewAgentScreen(onBack = { nav.popBackStack() }, onCreated = { nav.popBackStack() }) }
+                        composable<NewAgentRoute> {
+                            NewAgentScreen(
+                                initialPrompt = pendingNewAgentPrompt,
+                                onBack = {
+                                    pendingNewAgentPrompt = null
+                                    nav.popBackStack()
+                                },
+                                onCreated = {
+                                    pendingNewAgentPrompt = null
+                                    nav.popBackStack()
+                                },
+                            )
+                        }
                         composable<DevicesRoute> { DevicesScreen(onBack = { nav.popBackStack() }) }
                         composable<MachinesRoute> { MachinesScreen(onBack = { nav.popBackStack() }) }
                         composable<AddMachineRoute> { AddMachineScreen(onBack = { nav.popBackStack() }) }
@@ -568,6 +595,7 @@ private fun SplitAgentsPane(
     onClearSelection: () -> Unit,
     onAgentForgotten: ((String) -> Unit)? = null,
     onNewAgent: () -> Unit,
+    onNewAgentWithDraft: ((String) -> Unit)? = null,
     onOpenArchived: () -> Unit,
     onOpenPrompt: (String) -> Unit,
     onRepair: (() -> Unit)? = null,
@@ -607,6 +635,7 @@ private fun SplitAgentsPane(
             AgentsScreen(
                 onOpenChat = { id -> onSelectAgent(id, false) },
                 onNewAgent = onNewAgent,
+                onNewAgentWithDraft = onNewAgentWithDraft,
                 onOpenArchived = onOpenArchived,
                 selectedAgentId = selectedAgentId,
                 onAgentForgotten = onAgentForgotten,

@@ -109,7 +109,10 @@ import dev.j3pf.rp.ui.util.SearchHighlightState
 import dev.j3pf.rp.ui.util.humanSize
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.coroutines.coroutineContext
 import kotlin.math.PI
 import kotlin.math.sin
@@ -634,6 +637,28 @@ private class ScrollAnchorTracker(
     }
 }
 
+internal const val EARLIER_HISTORY_SETTLE_DEBOUNCE_MS = 150L
+
+internal data class OlderScrollSnapshot(
+    val nearTop: Boolean,
+    val isScrollInProgress: Boolean,
+    val totalItems: Int,
+    val isLoading: Boolean,
+)
+
+internal fun isNearOlderHistoryBoundary(
+    lastVisibleIndex: Int,
+    totalItems: Int,
+): Boolean = totalItems > 0 && lastVisibleIndex >= totalItems - 3
+
+internal fun shouldTriggerOlderHistoryAfterSettle(
+    nearTop: Boolean,
+    isScrollInProgress: Boolean,
+    isLoading: Boolean,
+    totalItems: Int,
+    lastLoadedItemCount: Int,
+): Boolean = nearTop && !isScrollInProgress && !isLoading && totalItems > 0 && lastLoadedItemCount != totalItems
+
 @Composable
 fun MessageList(
     displayItems: List<ChatItem>,
@@ -660,6 +685,7 @@ fun MessageList(
     onOpenAttachmentImage: ((AttachmentRef) -> Unit)? = null,
     onRequestBlobThumbnail: (blobId: String, sha256: String?) -> Unit = { _, _ -> },
     hasMoreOlder: Boolean = false,
+    hasEarlierHistory: Boolean = false,
     loadingOlder: Boolean = false,
     onLoadOlder: () -> Unit = {},
     showThinkingByDefault: Boolean = false,
@@ -916,9 +942,10 @@ fun MessageList(
 
     val currentOnLoadOlder by rememberUpdatedState(onLoadOlder)
     val currentLoadingOlder = rememberUpdatedState(loadingOlder)
+    val canLoadOlder = hasMoreOlder || hasEarlierHistory
     var autoLoadedForItemCount by remember(listState) { mutableIntStateOf(-1) }
-    LaunchedEffect(listState, hasMoreOlder) {
-        if (!hasMoreOlder) {
+    LaunchedEffect(listState, canLoadOlder) {
+        if (!canLoadOlder) {
             autoLoadedForItemCount = -1
             return@LaunchedEffect
         }
@@ -926,15 +953,46 @@ fun MessageList(
             val info = listState.layoutInfo
             val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
             val total = info.totalItemsCount
-            Triple(total > 0 && lastVisible >= total - 3, total, currentLoadingOlder.value)
-        }.collect { (nearTop, total, isLoading) ->
-            if (!nearTop) {
-                autoLoadedForItemCount = -1
-            } else if (!isLoading && autoLoadedForItemCount != total) {
-                autoLoadedForItemCount = total
-                currentOnLoadOlder()
+            OlderScrollSnapshot(
+                nearTop = isNearOlderHistoryBoundary(lastVisible, total),
+                isScrollInProgress = listState.isScrollInProgress,
+                totalItems = total,
+                isLoading = currentLoadingOlder.value,
+            )
+        }.distinctUntilChanged()
+            .collectLatest { snap ->
+                if (!snap.nearTop) {
+                    autoLoadedForItemCount = -1
+                    return@collectLatest
+                }
+                if (!shouldTriggerOlderHistoryAfterSettle(
+                        nearTop = snap.nearTop,
+                        isScrollInProgress = snap.isScrollInProgress,
+                        isLoading = snap.isLoading,
+                        totalItems = snap.totalItems,
+                        lastLoadedItemCount = autoLoadedForItemCount,
+                    )
+                ) {
+                    return@collectLatest
+                }
+                // Wait 150ms after scroll momentum settles so prepending pre-compaction turns never jumps scroll position.
+                delay(EARLIER_HISTORY_SETTLE_DEBOUNCE_MS)
+                val settledInfo = listState.layoutInfo
+                val settledLastVisible = settledInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                val settledTotal = settledInfo.totalItemsCount
+                if (
+                    shouldTriggerOlderHistoryAfterSettle(
+                        nearTop = isNearOlderHistoryBoundary(settledLastVisible, settledTotal),
+                        isScrollInProgress = listState.isScrollInProgress,
+                        isLoading = currentLoadingOlder.value,
+                        totalItems = settledTotal,
+                        lastLoadedItemCount = autoLoadedForItemCount,
+                    )
+                ) {
+                    autoLoadedForItemCount = settledTotal
+                    currentOnLoadOlder()
+                }
             }
-        }
     }
 
     LaunchedEffect(tracker) {
@@ -1149,7 +1207,7 @@ fun MessageList(
                             }
                         }
                     }
-                    if (hasMoreOlder || loadingOlder) {
+                    if (canLoadOlder || loadingOlder) {
                         item(key = "older-history-loader", contentType = "OlderHistoryLoader") {
                             Box(
                                 modifier =
@@ -1199,7 +1257,12 @@ fun MessageList(
                                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                                     ) {
                                         Text(
-                                            text = "Cargar mensajes antiguos",
+                                            text =
+                                                if (!hasMoreOlder && hasEarlierHistory) {
+                                                    "Cargar historial anterior"
+                                                } else {
+                                                    "Cargar mensajes antiguos"
+                                                },
                                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,

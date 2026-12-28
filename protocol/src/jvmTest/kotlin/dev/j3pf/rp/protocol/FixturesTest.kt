@@ -66,7 +66,15 @@ class FixturesTest {
                     MsgType.AGENT_HISTORY -> env.body<AgentHistory>()
                     MsgType.AGENT_HISTORY_PAGE -> env.body<AgentHistoryPage>()
                     MsgType.AGENT_EVENT -> env.body<AgentEvent>()
-                    MsgType.PROMPT_OPENED -> env.body<Prompt>()
+                    MsgType.PROMPT_OPENED -> {
+                        val bodyObj = env.d as? JsonObject
+                        if (bodyObj?.get("title") is JsonObject) {
+                            env.body<PromptOpen>()
+                        } else {
+                            env.body<Prompt>()
+                        }
+                    }
+                    "prompt.open" -> env.body<PromptOpen>()
                     MsgType.PROMPT_RESOLVED -> env.body<PromptResolved>()
                     MsgType.PROMPT_ANSWER_RESULT -> env.body<PromptAnswerResult>()
                     MsgType.USER_MESSAGE_ACK -> env.body<UserMessageAck>()
@@ -490,5 +498,52 @@ class FixturesTest {
 
         val relayFixture = Envelope.parse(fixture("relay/appDown__prompt.opened__basico.valid.json")).body<Prompt>()
         assertEquals(1760342400000L, relayFixture.openedAt)
+    }
+
+    @Test
+    fun `triage agent summary, sealed prompt context, earlier history, and unlimited quota fixtures decode all fields`() {
+        val triage = Envelope.parse(fixture("relay/appDown__agents.update__triage.valid.json")).body<AgentsUpdate>()
+        val agent = triage.upsert.single()
+        assertEquals("SQLITE_CONSTRAINT: UNIQUE constraint failed", agent.lastError)
+        assertEquals(42L, agent.lastSeq)
+        assertEquals(38L, agent.lastDoneSeq)
+        assertEquals(2, agent.subagentSummaries.size)
+        assertEquals("verifier", agent.subagentSummaries[0].agent)
+        assertEquals("running", agent.subagentSummaries[0].status)
+        assertEquals("explorer", agent.subagentSummaries[1].agent)
+        assertEquals(1760342200000L, agent.subagentSummaries[1].endedAt)
+
+        val sealedPrompt = Envelope.parse(fixture("relay/appDown__prompt.opened__sealed-context.valid.json")).body<PromptOpen>()
+        assertTrue(sealedPrompt.title is TextOrSealed.Sealed)
+        val ctx = assertNotNull(sealedPrompt.context)
+        assertTrue(ctx.happening is TextOrSealed.Sealed)
+        assertTrue(ctx.risk is TextOrSealed.Sealed)
+        assertNull(ctx.recommendation)
+        assertTrue(ctx.hasSealedFields())
+        assertFalse(ctx.hasClearContent())
+
+        val earlierPage = Envelope.parse(fixture("relay/appDown__agent.history.page__earlier-history.valid.json")).body<AgentHistoryPage>()
+        assertFalse(earlierPage.hasMoreOlder)
+        assertTrue(earlierPage.hasEarlierHistory)
+        assertEquals("entry-0000", earlierPage.historyBefore)
+
+        val olderReq = Envelope.parse(fixture("relay/appUp__agent.history.older__before-cursor.valid.json")).body<AgentHistoryOlder>()
+        assertEquals("entry-0001", olderReq.beforeCursor)
+        assertEquals(50, olderReq.limit)
+
+        val quotasJson = RpJson.parseToJsonElement(fixture("relay/hostUp__host.quotas__unlimited.valid.json"))
+        val quotasEnv = RpJson.decodeFromJsonElement(Envelope.serializer(), quotasJson)
+        val quotasArr = (quotasEnv.d as JsonObject)["quotas"] as JsonArray
+        val quota = RpJson.decodeFromJsonElement(MachineQuota.serializer(), quotasArr.single())
+        assertTrue(quota.windows.single().unlimited)
+
+        // Omitted usedPercent when unlimited=true defaults cleanly to 0.0
+        val omittedUsed =
+            RpJson.decodeFromString(
+                QuotaWindow.serializer(),
+                """{"id":"5h","unlimited":true}""",
+            )
+        assertTrue(omittedUsed.unlimited)
+        assertEquals(0.0, omittedUsed.usedPercent)
     }
 }

@@ -17,6 +17,7 @@ import dev.j3pf.rp.protocol.AgentArchivedList
 import dev.j3pf.rp.protocol.AgentArchivedRequest
 import dev.j3pf.rp.protocol.AgentRef
 import dev.j3pf.rp.protocol.AgentStatus
+import dev.j3pf.rp.protocol.AgentSubagentSummary
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.AgentsUpdate
 import dev.j3pf.rp.protocol.AppWelcome
@@ -30,6 +31,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
@@ -55,8 +58,61 @@ class AgentsRepository
         private val settings: SettingsRepository,
         @AppScope private val scope: CoroutineScope,
     ) : AgentsGate {
-        private val liveDevPorts = MutableStateFlow<Map<String, List<DevPort>>>(emptyMap())
-        private val liveProgress = MutableStateFlow<Map<String, Int>>(emptyMap())
+        private data class LiveAgentTelemetry(
+            val devPorts: List<DevPort> = emptyList(),
+            val progress: Int? = null,
+            val lastError: String? = null,
+            val lastSeq: Long? = null,
+            val lastDoneSeq: Long? = null,
+            val subagentSummaries: List<AgentSubagentSummary> = emptyList(),
+        )
+
+        private val liveTelemetry = MutableStateFlow<Map<String, LiveAgentTelemetry>>(emptyMap())
+        private val _localFallbackDoneAgentIds = MutableStateFlow<Set<String>>(emptySet())
+        val localFallbackDoneAgentIds: StateFlow<Set<String>> = _localFallbackDoneAgentIds.asStateFlow()
+
+        fun clearLocalFallbackDone(agentId: String) {
+            _localFallbackDoneAgentIds.update { it - agentId }
+        }
+
+        private fun applyLiveTelemetry(
+            model: AgentSummary,
+            telemetry: LiveAgentTelemetry?,
+        ): AgentSummary {
+            if (telemetry == null) return model
+            val activePorts = if (model.online && !model.redacted) telemetry.devPorts else emptyList()
+            val activeProgress = if (model.online) telemetry.progress else null
+            val activeLastError = if (!model.redacted && model.status == AgentStatus.ERROR) telemetry.lastError else null
+            val activeSubagents =
+                if (model.redacted) {
+                    telemetry.subagentSummaries.map { it.copy(label = null) }
+                } else {
+                    telemetry.subagentSummaries
+                }
+            return model.copy(
+                devPorts = activePorts,
+                progress = activeProgress,
+                lastError = activeLastError,
+                lastSeq = telemetry.lastSeq,
+                lastDoneSeq = telemetry.lastDoneSeq,
+                subagentSummaries = activeSubagents,
+            )
+        }
+
+        private fun toLiveTelemetry(s: AgentSummary): LiveAgentTelemetry =
+            LiveAgentTelemetry(
+                devPorts = if (s.online && !s.redacted) s.devPorts else emptyList(),
+                progress = s.progress?.takeIf { s.online && it in 0..100 },
+                lastError = if (!s.redacted) s.lastError?.takeIf { it.isNotBlank() } else null,
+                lastSeq = s.lastSeq,
+                lastDoneSeq = s.lastDoneSeq,
+                subagentSummaries =
+                    if (s.redacted) {
+                        s.subagentSummaries.map { it.copy(label = null) }
+                    } else {
+                        s.subagentSummaries
+                    },
+            )
 
         /** Todos los agentes con su contador de prompts abiertos. */
         override val agents: Flow<List<AgentSummary>> =
@@ -65,19 +121,10 @@ class AgentsRepository
                     if (s == null) {
                         emptyFlow()
                     } else {
-                        combine(dao.observe(s.relayId), liveDevPorts, liveProgress) { list, ports, progressByAgent ->
+                        combine(dao.observe(s.relayId), liveTelemetry) { list, telemetryMap ->
                             list.map { row ->
                                 val model = row.agent.toModel(row.openPrompts)
-                                val activePorts = if (model.online && !model.redacted) ports[model.agentId].orEmpty() else emptyList()
-                                val activeProgress = if (model.online) progressByAgent[model.agentId] else null
-                                if (activePorts.isEmpty() && activeProgress == null) {
-                                    model
-                                } else {
-                                    model.copy(
-                                        devPorts = activePorts,
-                                        progress = activeProgress,
-                                    )
-                                }
+                                applyLiveTelemetry(model, telemetryMap[model.agentId])
                             }
                         }
                     }
@@ -95,18 +142,9 @@ class AgentsRepository
                     if (s == null) {
                         emptyFlow()
                     } else {
-                        combine(dao.observeOne(s.relayId, agentId), liveDevPorts, liveProgress) { row, ports, progressByAgent ->
+                        combine(dao.observeOne(s.relayId, agentId), liveTelemetry) { row, telemetryMap ->
                             val model = row?.agent?.toModel(row.openPrompts) ?: return@combine null
-                            val activePorts = if (model.online && !model.redacted) ports[model.agentId].orEmpty() else emptyList()
-                            val activeProgress = if (model.online) progressByAgent[model.agentId] else null
-                            if (activePorts.isEmpty() && activeProgress == null) {
-                                model
-                            } else {
-                                model.copy(
-                                    devPorts = activePorts,
-                                    progress = activeProgress,
-                                )
-                            }
+                            applyLiveTelemetry(model, telemetryMap[model.agentId])
                         }
                     }
                 }.distinctUntilChanged()
@@ -128,16 +166,25 @@ class AgentsRepository
                                     w.agents.partition { !it.online && it.machineId in onlineHerdrMachines && isHerdrManagedSession(it) }
                                 val existingById = loadExistingByIds(relayId, liveAgents.map { it.agentId })
                                 val mergedLive = liveAgents.map { mergeTelemetry(relayId, it, existingById[it.agentId]) }
-                                liveDevPorts.value =
-                                    liveAgents
-                                        .filter { it.online && !it.redacted && it.devPorts.isNotEmpty() }
-                                        .associate { it.agentId to it.devPorts }
-                                liveProgress.value =
-                                    liveAgents
-                                        .mapNotNull { agent ->
-                                            val pct = agent.progress?.takeIf { agent.online && it in 0..100 }
-                                            pct?.let { agent.agentId to it }
-                                        }.toMap()
+                                val transitionedToDone = mutableSetOf<String>()
+                                val clearedFallback = mutableSetOf<String>()
+                                liveAgents.forEach { s ->
+                                    val prevStatus = existingById[s.agentId]?.status
+                                    if (s.status == AgentStatus.WORKING || s.status == AgentStatus.COMPACTING) {
+                                        clearedFallback.add(s.agentId)
+                                    } else if (
+                                        s.lastDoneSeq == null &&
+                                        s.status == AgentStatus.DONE &&
+                                        (prevStatus == AgentStatus.WORKING || prevStatus == AgentStatus.COMPACTING)
+                                    ) {
+                                        transitionedToDone.add(s.agentId)
+                                    }
+                                }
+                                liveTelemetry.value = liveAgents.associate { it.agentId to toLiveTelemetry(it) }
+                                val liveIds = liveAgents.mapTo(HashSet()) { it.agentId }
+                                _localFallbackDoneAgentIds.update { cur ->
+                                    ((cur intersect liveIds) - clearedFallback) + transitionedToDone
+                                }
                                 dao.syncWelcome(
                                     relayId,
                                     mergedLive,
@@ -170,35 +217,41 @@ class AgentsRepository
         /** Persists an `agents.update` frame into Room (used by both foreground bus and `DirectPushService`). */
         internal suspend fun applyAgentsUpdate(u: AgentsUpdate) {
             val relayId = secrets.current()?.relayId ?: return
+            val existingById =
+                if (u.upsert.isNotEmpty()) {
+                    loadExistingByIds(relayId, u.upsert.map { it.agentId })
+                } else {
+                    emptyMap()
+                }
             if (u.upsert.isNotEmpty() || u.remove.isNotEmpty()) {
-                liveDevPorts.update { current ->
+                val transitionedToDone = mutableSetOf<String>()
+                val clearedFallback = mutableSetOf<String>()
+                liveTelemetry.update { current ->
                     val next = current.toMutableMap()
                     u.upsert.forEach { s ->
-                        if (s.online && !s.redacted && s.devPorts.isNotEmpty()) {
-                            next[s.agentId] = s.devPorts
-                        } else {
-                            next.remove(s.agentId)
+                        val prevStatus = existingById[s.agentId]?.status
+                        if (s.status == AgentStatus.WORKING || s.status == AgentStatus.COMPACTING) {
+                            clearedFallback.add(s.agentId)
+                        } else if (
+                            s.lastDoneSeq == null &&
+                            s.status == AgentStatus.DONE &&
+                            (prevStatus == AgentStatus.WORKING || prevStatus == AgentStatus.COMPACTING)
+                        ) {
+                            transitionedToDone.add(s.agentId)
                         }
+                        next[s.agentId] = toLiveTelemetry(s)
                     }
-                    u.remove.forEach { next.remove(it) }
+                    u.remove.forEach {
+                        next.remove(it)
+                        clearedFallback.add(it)
+                    }
                     next
                 }
-                liveProgress.update { current ->
-                    val next = current.toMutableMap()
-                    u.upsert.forEach { s ->
-                        val pct = s.progress?.takeIf { s.online && it in 0..100 }
-                        if (pct != null) {
-                            next[s.agentId] = pct
-                        } else {
-                            next.remove(s.agentId)
-                        }
-                    }
-                    u.remove.forEach { next.remove(it) }
-                    next
+                if (clearedFallback.isNotEmpty() || transitionedToDone.isNotEmpty()) {
+                    _localFallbackDoneAgentIds.update { cur -> (cur - clearedFallback) + transitionedToDone }
                 }
             }
             if (u.upsert.isNotEmpty()) {
-                val existingById = loadExistingByIds(relayId, u.upsert.map { it.agentId })
                 val changed =
                     u.upsert.mapNotNull { s ->
                         val prev = existingById[s.agentId]
@@ -280,8 +333,8 @@ class AgentsRepository
             if (sharedActivePane) {
                 return when (connection.request(Envelope.of(MsgType.AGENT_FORGET, ref, id = Ulid.new()))) {
                     is WsReply.Ok -> {
-                        liveDevPorts.update { it - agentId }
-                        liveProgress.update { it - agentId }
+                        liveTelemetry.update { it - agentId }
+                        _localFallbackDoneAgentIds.update { it - agentId }
                         dao.delete(relayId, listOf(agentId))
                         CloseOutcome.Archived
                     }
@@ -290,8 +343,8 @@ class AgentsRepository
             }
             return when (val reply = connection.request(Envelope.of(MsgType.AGENT_CLOSE, ref, id = Ulid.new()))) {
                 is WsReply.Ok -> {
-                    liveDevPorts.update { it - agentId }
-                    liveProgress.update { it - agentId }
+                    liveTelemetry.update { it - agentId }
+                    _localFallbackDoneAgentIds.update { it - agentId }
                     dao.delete(relayId, listOf(agentId))
                     CloseOutcome.Closed
                 }
@@ -299,8 +352,8 @@ class AgentsRepository
                     // El pane ya no existía: el plugin responde con un fallo tipado y el agente se ha ido
                     // igual. No es un error que merezca banner, es el mismo resultado que cerrarlo.
                     if (reply.code == ErrorCodes.NOT_FOUND) {
-                        liveDevPorts.update { it - agentId }
-                        liveProgress.update { it - agentId }
+                        liveTelemetry.update { it - agentId }
+                        _localFallbackDoneAgentIds.update { it - agentId }
                         dao.delete(relayId, listOf(agentId))
                         CloseOutcome.Closed
                     } else if (reply.code != ErrorCodes.AGENT_CLOSE_UNSUPPORTED) {
@@ -311,8 +364,8 @@ class AgentsRepository
                     } else {
                         when (connection.request(Envelope.of(MsgType.AGENT_FORGET, ref, id = Ulid.new()))) {
                             is WsReply.Ok -> {
-                                liveDevPorts.update { it - agentId }
-                                liveProgress.update { it - agentId }
+                                liveTelemetry.update { it - agentId }
+                                _localFallbackDoneAgentIds.update { it - agentId }
                                 dao.delete(relayId, listOf(agentId))
                                 CloseOutcome.Archived
                             }
@@ -366,8 +419,8 @@ class AgentsRepository
             val relayId = secrets.current()?.relayId ?: return false
             val reply = connection.request(Envelope.of(MsgType.AGENT_FORGET, AgentRef(agentId), id = Ulid.new()))
             if (reply is dev.j3pf.rp.data.net.WsReply.Ok) {
-                liveDevPorts.update { it - agentId }
-                liveProgress.update { it - agentId }
+                liveTelemetry.update { it - agentId }
+                _localFallbackDoneAgentIds.update { it - agentId }
                 dao.delete(relayId, listOf(agentId))
                 return true
             }
@@ -375,8 +428,8 @@ class AgentsRepository
         }
 
         override suspend fun clear() {
-            liveDevPorts.value = emptyMap()
-            liveProgress.value = emptyMap()
+            liveTelemetry.value = emptyMap()
+            _localFallbackDoneAgentIds.value = emptySet()
             secrets.current()?.relayId?.let { dao.clear(it) }
         }
 

@@ -296,6 +296,8 @@ object ChatReducer {
                     hasMoreOlder = false,
                     oldestSeq = null,
                     oldestEntryIndex = null,
+                    hasEarlierHistory = false,
+                    historyBefore = null,
                 )
         }
         val updatePagination = fullReplay || state.items.isEmpty()
@@ -322,6 +324,8 @@ object ChatReducer {
             hasMoreOlder = if (updatePagination) h.hasMoreOlder else s.hasMoreOlder,
             oldestSeq = if (updatePagination) h.oldestSeq else s.oldestSeq,
             oldestEntryIndex = if (updatePagination) h.oldestEntryIndex else s.oldestEntryIndex,
+            hasEarlierHistory = if (updatePagination) h.hasEarlierHistory else s.hasEarlierHistory,
+            historyBefore = if (updatePagination) h.historyBefore else s.historyBefore,
         )
     }
 
@@ -332,7 +336,7 @@ object ChatReducer {
         now: Long = 0L,
     ): ChatState {
         if (page.epoch != null && state.epoch != null && page.epoch != state.epoch) {
-            return state.copy(hasMoreOlder = false)
+            return state.copy(hasMoreOlder = false, hasEarlierHistory = false, historyBefore = null)
         }
         var older = ChatState(epoch = state.epoch ?: page.epoch, hasMoreOlder = page.hasMoreOlder)
         if (page.entries.isNotEmpty()) {
@@ -386,6 +390,18 @@ object ChatReducer {
                     }
                 }
             }
+        val nextHasEarlierHistory =
+            if (page.hasMoreOlder) {
+                state.hasEarlierHistory || page.hasEarlierHistory
+            } else {
+                page.hasEarlierHistory
+            }
+        val nextHistoryBefore =
+            if (page.hasMoreOlder) {
+                page.historyBefore ?: state.historyBefore
+            } else {
+                page.historyBefore
+            }
         return state.copy(
             items = mergedItems,
             tools = mergedTools,
@@ -393,6 +409,8 @@ object ChatReducer {
             hasMoreOlder = page.hasMoreOlder,
             oldestSeq = page.oldestSeq,
             oldestEntryIndex = page.oldestEntryIndex,
+            hasEarlierHistory = nextHasEarlierHistory,
+            historyBefore = nextHistoryBefore,
         )
     }
 

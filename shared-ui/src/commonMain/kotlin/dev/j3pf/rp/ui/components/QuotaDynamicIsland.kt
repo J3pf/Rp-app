@@ -62,17 +62,42 @@ import dev.j3pf.rp.ui.util.parseColor
 import dev.j3pf.rp.ui.util.parseIsoEpochSeconds
 import kotlin.math.roundToInt
 
-/** Filters out unconfigured providers and orders recommended + healthy quotas ahead of errored ones. */
+internal fun QuotaWindow.isEffectivelyUnlimited(): Boolean = unlimited || note?.trim().equals("unlimited", ignoreCase = true)
+
+internal fun formatQuotaWindowPillValue(
+    quotaOk: Boolean,
+    window: QuotaWindow?,
+): String =
+    when {
+        !quotaOk -> "!"
+        window == null -> "—"
+        window.isEffectivelyUnlimited() -> "∞"
+        else -> formatPercent(window.usedPercent)
+    }
+
+internal fun formatQuotaWindowHeaderBadge(window: QuotaWindow): String =
+    if (window.isEffectivelyUnlimited()) "Ilimitado" else formatPercent(window.usedPercent)
+
+internal fun formatQuotaWindowSubtitle(window: QuotaWindow): String =
+    if (window.isEffectivelyUnlimited()) {
+        "Ilimitado"
+    } else {
+        "Usado ${formatPercent(window.usedPercent)} · Disponible ${formatPercent(window.remainingPercent)}"
+    }
+
+/** Filters out unconfigured providers and orders recommended + metered healthy quotas ahead of unlimited and errored ones. */
 internal fun prioritizedConfiguredQuotas(quotas: List<MachineQuota>?): List<MachineQuota> =
     quotas
         .orEmpty()
         .filterNot { it.notConfigured }
         .sortedBy { quota ->
+            val hasMeteredWindow = quota.windows.any { !it.isEffectivelyUnlimited() }
             when {
-                quota.ok && quota.windows.isNotEmpty() && quota.recommended -> 0
-                quota.ok && quota.windows.isNotEmpty() -> 1
-                quota.ok -> 2
-                else -> 3
+                quota.ok && quota.windows.isNotEmpty() && hasMeteredWindow && quota.recommended -> 0
+                quota.ok && quota.windows.isNotEmpty() && hasMeteredWindow -> 1
+                quota.ok && quota.windows.isNotEmpty() -> 2
+                quota.ok -> 3
+                else -> 4
             }
         }
 
@@ -270,7 +295,7 @@ fun HostQuotaMicroDots(
     ) {
         quotas.forEach { quota ->
             val primaryWindow = quota.primaryWindow()
-            val dotColor = quota.statusColor(primaryWindow?.usedPercent)
+            val dotColor = quota.statusColor(primaryWindow)
             ColorDot(color = dotColor, size = 6)
         }
     }
@@ -342,13 +367,15 @@ private fun QuotaProviderPill(
     compact: Boolean = false,
 ) {
     val primaryWindow = quota.primaryWindow()
-    val statusColor = quota.statusColor(primaryWindow?.usedPercent)
+    val isUnlimited = primaryWindow?.isEffectivelyUnlimited() == true
+    val statusColor = quota.statusColor(primaryWindow)
     val semantic = MaterialTheme.colorScheme.rpSemantic
     val surfaces = MaterialTheme.colorScheme.rpSurfaces
     val monoFont = LocalRpMonoFontFamily.current
     val isRecommended = quota.ok && quota.recommended
     val hasDeficit =
         quota.ok &&
+            !isUnlimited &&
             (
                 primaryWindow?.paceStatus == "deficit" ||
                     (primaryWindow?.runsOutInSec ?: 0L) > 0L ||
@@ -368,12 +395,7 @@ private fun QuotaProviderPill(
             isRecommended -> semantic.success.copy(alpha = 0.58f)
             else -> statusColor.copy(alpha = 0.30f)
         }
-    val valueText =
-        when {
-            !quota.ok -> "!"
-            primaryWindow != null -> formatPercent(primaryWindow.usedPercent)
-            else -> "—"
-        }
+    val valueText = formatQuotaWindowPillValue(quota.ok, primaryWindow)
 
     Surface(
         onClick = onClick,
@@ -430,23 +452,25 @@ private fun QuotaProviderPill(
                     )
                 }
             }
-            Spacer(Modifier.height(3.dp))
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .height(2.5.dp)
-                        .clip(RpShapes.pill)
-                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f)),
-            ) {
+            if (!isUnlimited) {
+                Spacer(Modifier.height(3.dp))
                 Box(
                     modifier =
                         Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(animatedProgress)
+                            .fillMaxWidth()
+                            .height(2.5.dp)
                             .clip(RpShapes.pill)
-                            .background(statusColor),
-                )
+                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f)),
+                ) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(animatedProgress)
+                                .clip(RpShapes.pill)
+                                .background(statusColor),
+                    )
+                }
             }
         }
     }
@@ -463,7 +487,7 @@ private fun QuotaDetailSheet(
     val semantic = MaterialTheme.colorScheme.rpSemantic
     val monoFont = LocalRpMonoFontFamily.current
     val primaryWindow = quota.primaryWindow()
-    val headerDotColor = quota.statusColor(primaryWindow?.usedPercent)
+    val headerDotColor = quota.statusColor(primaryWindow)
 
     RpModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -520,7 +544,7 @@ private fun QuotaDetailSheet(
                         border = BorderStroke(1.dp, headerDotColor.copy(alpha = 0.35f)),
                     ) {
                         Text(
-                            text = formatPercent(primaryWindow.usedPercent),
+                            text = formatQuotaWindowHeaderBadge(primaryWindow),
                             style = MaterialTheme.typography.labelLarge.copy(fontFamily = monoFont),
                             fontWeight = FontWeight.Bold,
                             color = headerDotColor,
@@ -615,7 +639,8 @@ private fun QuotaWindowDetail(
     quota: MachineQuota,
     isPrimary: Boolean = false,
 ) {
-    val statusColor = quota.statusColor(window.usedPercent)
+    val isUnlimited = window.isEffectivelyUnlimited()
+    val statusColor = quota.statusColor(window)
     val surfaces = MaterialTheme.colorScheme.rpSurfaces
     val semantic = MaterialTheme.colorScheme.rpSemantic
     val monoFont = LocalRpMonoFontFamily.current
@@ -678,34 +703,36 @@ private fun QuotaWindowDetail(
                     }
                 }
                 Text(
-                    text = formatPercent(window.usedPercent),
+                    text = if (isUnlimited) "∞" else formatPercent(window.usedPercent),
                     style = MaterialTheme.typography.titleMedium.copy(fontFamily = monoFont),
                     color = statusColor,
                     fontWeight = FontWeight.Bold,
                 )
             }
 
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RpShapes.pill)
-                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)),
-            ) {
-                if (progress > 0f) {
-                    Box(
-                        modifier =
-                            Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth(progress.coerceAtLeast(0.02f))
-                                .clip(RpShapes.pill)
-                                .background(
-                                    Brush.horizontalGradient(
-                                        listOf(statusColor.copy(alpha = 0.72f), statusColor),
+            if (!isUnlimited) {
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RpShapes.pill)
+                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)),
+                ) {
+                    if (progress > 0f) {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(progress.coerceAtLeast(0.02f))
+                                    .clip(RpShapes.pill)
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(statusColor.copy(alpha = 0.72f), statusColor),
+                                        ),
                                     ),
-                                ),
-                    )
+                        )
+                    }
                 }
             }
 
@@ -715,7 +742,7 @@ private fun QuotaWindowDetail(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Usado ${formatPercent(window.usedPercent)} · Disponible ${formatPercent(window.remainingPercent)}",
+                    text = formatQuotaWindowSubtitle(window),
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -944,7 +971,7 @@ internal fun buildQuotaWindowBadges(
                 add(QuotaBadge(text = "Ritmo estable", tone = QuotaBadgeTone.NEUTRAL))
         }
 
-        extractActionableQuotaNotes(window.note).forEach { part ->
+        extractActionableQuotaNotes(window.note, hideUnlimited = window.isEffectivelyUnlimited()).forEach { part ->
             val isLegacyPace = part.startsWith("Runs out in", ignoreCase = true)
             val isLegacyCached = part.startsWith("Cached ", ignoreCase = true)
             val isLegacyIncident = part.startsWith("Incident:", ignoreCase = true)
@@ -985,6 +1012,7 @@ private fun formatCompactDurationSec(totalSeconds: Long): String {
 internal fun formatLocalizedRecommendedReason(quota: MachineQuota): String? {
     val primary = quota.primaryWindow()
     if (primary != null) {
+        if (primary.isEffectivelyUnlimited()) return "Ilimitado"
         val avail = "${formatPercent(primary.remainingPercent)} disponible"
         val pace =
             when (primary.paceStatus) {
@@ -1023,13 +1051,17 @@ internal fun launcherMatchesQuotaFamily(
     }
 }
 
-private fun extractActionableQuotaNotes(rawNote: String?): List<String> {
+private fun extractActionableQuotaNotes(
+    rawNote: String?,
+    hideUnlimited: Boolean = false,
+): List<String> {
     if (rawNote.isNullOrBlank()) return emptyList()
     return rawNote
         .split(" · ")
         .map { it.trim() }
         .filter { part ->
             part.isNotEmpty() &&
+                !(hideUnlimited && part.equals("unlimited", ignoreCase = true)) &&
                 !part.startsWith("Weekly Limit Remaining", ignoreCase = true) &&
                 !part.startsWith("Five Hour Limit Remaining", ignoreCase = true)
         }
@@ -1040,7 +1072,10 @@ private data class SelectedQuota(
     val quota: MachineQuota,
 )
 
-private fun MachineQuota.primaryWindow(): QuotaWindow? = windows.firstOrNull { it.id == primaryWindowId } ?: windows.firstOrNull()
+internal fun MachineQuota.primaryWindow(): QuotaWindow? =
+    windows.firstOrNull { it.id == primaryWindowId }
+        ?: windows.firstOrNull { !it.isEffectivelyUnlimited() }
+        ?: windows.firstOrNull()
 
 private fun MachineQuota.displayLabel(): String =
     label.takeIf { it.isNotBlank() } ?: when (family.lowercase()) {
@@ -1067,6 +1102,18 @@ internal fun MachineQuota.compactDisplayLabel(): String {
 
 private fun QuotaWindow.displayLabel(): String =
     label?.takeIf { it.isNotBlank() } ?: id.replace('-', ' ').replace('_', ' ').replaceFirstChar { it.uppercase() }
+
+@Composable
+private fun MachineQuota.statusColor(window: QuotaWindow?): Color {
+    val semantic = MaterialTheme.colorScheme.rpSemantic
+    return when {
+        !ok -> semantic.danger
+        window?.isEffectivelyUnlimited() == true -> semantic.success
+        (window?.usedPercent ?: 0.0) > 90.0 -> semantic.danger
+        (window?.usedPercent ?: 0.0) >= 70.0 -> semantic.warning
+        else -> semantic.success
+    }
+}
 
 @Composable
 private fun MachineQuota.statusColor(usedPercent: Double?): Color {

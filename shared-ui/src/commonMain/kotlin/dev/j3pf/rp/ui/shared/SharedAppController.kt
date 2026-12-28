@@ -44,6 +44,7 @@ import dev.j3pf.rp.data.net.WsReply
 import dev.j3pf.rp.data.net.isRfc1918PrivateIpv4
 import dev.j3pf.rp.data.pairing.PairingQr
 import dev.j3pf.rp.data.pairing.PairingQrParser
+import dev.j3pf.rp.data.ports.AgentSeenRecord
 import dev.j3pf.rp.data.ports.AgentSeenStore
 import dev.j3pf.rp.data.ports.BiometricAuthResult
 import dev.j3pf.rp.data.ports.BiometricAuthorizer
@@ -145,7 +146,11 @@ import dev.j3pf.rp.protocol.normalized
 import dev.j3pf.rp.protocol.resolvePreviewUrl
 import dev.j3pf.rp.ui.agents.AgentsUiState
 import dev.j3pf.rp.ui.agents.MachineGroup
+import dev.j3pf.rp.ui.agents.computeDoneUnseenAgentIds
+import dev.j3pf.rp.ui.agents.deferPromptId
+import dev.j3pf.rp.ui.agents.extractFailedAgents
 import dev.j3pf.rp.ui.agents.indexOpenPromptsByAgent
+import dev.j3pf.rp.ui.agents.orderTriagePrompts
 import dev.j3pf.rp.ui.agents.sortAgentsWithinGroup
 import dev.j3pf.rp.ui.chat.DeliveryChoice
 import dev.j3pf.rp.ui.chat.MessageQueueHelper
@@ -603,6 +608,15 @@ class SharedAppController(
     private val _openPrompts = MutableStateFlow<List<Prompt>>(emptyList())
     val openPrompts: StateFlow<List<Prompt>> = _openPrompts.asStateFlow()
 
+    private val _deferredPromptIds = MutableStateFlow<Set<String>>(emptySet())
+    val deferredPromptIds: StateFlow<Set<String>> = _deferredPromptIds.asStateFlow()
+
+    private val localFallbackDoneAgents = MutableStateFlow<Set<String>>(emptySet())
+    private val agentSeenById = MutableStateFlow<Map<String, AgentSeenRecord>>(emptyMap())
+
+    private val _quickSendBusy = MutableStateFlow(false)
+    val quickSendBusy: StateFlow<Boolean> = _quickSendBusy.asStateFlow()
+
     private val _hosts = MutableStateFlow<Map<String, HostInfo>>(emptyMap())
     val hosts: StateFlow<Map<String, HostInfo>> = _hosts.asStateFlow()
 
@@ -950,6 +964,9 @@ class SharedAppController(
                         _machines.value = emptyList()
                         _agents.value = emptyList()
                         _openPrompts.value = emptyList()
+                        _deferredPromptIds.value = emptySet()
+                        localFallbackDoneAgents.value = emptySet()
+                        agentSeenById.value = emptyMap()
                         _archivedAgents.value = emptyList()
                         _archivedNextBefore.value = null
                         _archivedError.value = null
@@ -1006,16 +1023,26 @@ class SharedAppController(
         )
 
     val agentsUiState: Flow<AgentsUiState> =
-        combine(_machines, _agents, _openPrompts, _settings, refreshingAgents) { machines, agents, prompts, cfg, refreshing ->
+        combine(
+            combine(_machines, _agents, _openPrompts, _settings, refreshingAgents) { machines, agents, prompts, cfg, refreshing ->
+                AgentsBaseInputs(machines, agents, prompts, cfg, refreshing)
+            },
+            _deferredPromptIds,
+            agentSeenById,
+            localFallbackDoneAgents,
+        ) { base, deferred, seenById, localFallbackDone ->
             buildAgentsUiState(
-                machines = machines,
-                agents = agents,
-                selectedContext = cfg.selectedContext,
-                refreshing = refreshing,
-                openPrompts = prompts,
-                viewMode = cfg.agentsViewMode,
-                groupByProject = cfg.agentsGroupByProject,
-                pinnedAgentIds = cfg.pinnedAgents,
+                machines = base.machines,
+                agents = base.agents,
+                selectedContext = base.cfg.selectedContext,
+                refreshing = base.refreshing,
+                openPrompts = base.prompts,
+                viewMode = base.cfg.agentsViewMode,
+                groupByProject = base.cfg.agentsGroupByProject,
+                pinnedAgentIds = base.cfg.pinnedAgents,
+                deferredPromptIds = deferred,
+                seenByAgentId = seenById,
+                localFallbackDoneAgentIds = localFallbackDone,
             )
         }
 
@@ -1092,6 +1119,14 @@ class SharedAppController(
                 if (!cfg.appLock) {
                     _isAppLocked.value = false
                     _appLockMessage.value = null
+                }
+            }
+        }
+        scope.launch {
+            secrets.session.collectLatest { s ->
+                val relayId = s?.relayId ?: DEFAULT_LOCAL_RELAY_ID
+                agentSeenStore.observe(relayId).collect { records ->
+                    agentSeenById.value = records.associateBy { it.agentId }
                 }
             }
         }
@@ -1229,10 +1264,21 @@ class SharedAppController(
                             )
                     }
                 val prevById = _agents.value.associateBy { it.agentId }
+                val transitionedToDone = mutableSetOf<String>()
+                val clearedFallback = mutableSetOf<String>()
                 _agents.value =
                     liveAgents.map { raw ->
                         val a = raw.normalized()
                         val prev = prevById[a.agentId]
+                        if (a.status == AgentStatus.WORKING || a.status == AgentStatus.COMPACTING) {
+                            clearedFallback.add(a.agentId)
+                        } else if (
+                            a.lastDoneSeq == null &&
+                            a.status == AgentStatus.DONE &&
+                            (prev?.status == AgentStatus.WORKING || prev?.status == AgentStatus.COMPACTING)
+                        ) {
+                            transitionedToDone.add(a.agentId)
+                        }
                         val count = counts[a.agentId] ?: a.openPromptCount
                         val isActive = a.status == AgentStatus.WORKING || a.status == AgentStatus.COMPACTING
                         val activeTask = a.activeTask ?: if (isActive) prev?.activeTask else null
@@ -1259,6 +1305,12 @@ class SharedAppController(
                             todoTotal = todoTotal,
                         )
                     }
+                val liveIds = liveAgents.mapTo(HashSet()) { it.agentId }
+                localFallbackDoneAgents.update { current ->
+                    ((current intersect liveIds) - clearedFallback) + transitionedToDone
+                }
+                val openIds = welcome.openPrompts.mapTo(HashSet()) { it.promptId }
+                _deferredPromptIds.update { current -> current.filterTo(LinkedHashSet()) { it in openIds } }
                 if (staleHerdr.isNotEmpty()) {
                     scope.launch {
                         staleHerdr.forEach { stale ->
@@ -1281,12 +1333,26 @@ class SharedAppController(
             MsgType.AGENTS_UPDATE -> {
                 val upd = runCatching { env.body<AgentsUpdate>() }.getOrNull() ?: return
                 val counts = _openPrompts.value.groupingBy { it.agentId }.eachCount()
+                val transitionedToDone = mutableSetOf<String>()
+                val clearedFallback = mutableSetOf<String>()
                 _agents.update { current ->
                     val map = current.associateBy { it.agentId }.toMutableMap()
-                    upd.remove.forEach { map.remove(it) }
+                    upd.remove.forEach {
+                        map.remove(it)
+                        clearedFallback.add(it)
+                    }
                     upd.upsert.forEach { raw ->
                         val a = raw.normalized()
                         val prev = map[a.agentId]
+                        if (a.status == AgentStatus.WORKING || a.status == AgentStatus.COMPACTING) {
+                            clearedFallback.add(a.agentId)
+                        } else if (
+                            a.lastDoneSeq == null &&
+                            a.status == AgentStatus.DONE &&
+                            (prev?.status == AgentStatus.WORKING || prev?.status == AgentStatus.COMPACTING)
+                        ) {
+                            transitionedToDone.add(a.agentId)
+                        }
                         val count = counts[a.agentId] ?: a.openPromptCount
                         val isActive = a.status == AgentStatus.WORKING || a.status == AgentStatus.COMPACTING
                         val activeTask = a.activeTask ?: if (isActive) prev?.activeTask else null
@@ -1316,6 +1382,9 @@ class SharedAppController(
                     }
                     map.values.toList()
                 }
+                if (clearedFallback.isNotEmpty() || transitionedToDone.isNotEmpty()) {
+                    localFallbackDoneAgents.update { current -> (current - clearedFallback) + transitionedToDone }
+                }
             }
 
             MsgType.PROMPT_OPENED -> {
@@ -1332,6 +1401,7 @@ class SharedAppController(
                 _openPrompts.update { list ->
                     list.filterNot { it.promptId == resolved.promptId }
                 }
+                _deferredPromptIds.update { current -> current - resolved.promptId }
                 syncAgentPromptCounts()
                 if (_activePromptId.value == resolved.promptId) {
                     _promptSheetState.value = PromptSheetChromeState.AlreadyResolved
@@ -2247,6 +2317,155 @@ class SharedAppController(
                         heldDraftReconciler.onSendResult(clientMsgId, SendResult.Queued)
                     }
                 }
+            }
+        }
+    }
+
+    fun deferPrompt(promptId: String) {
+        _deferredPromptIds.update { deferPromptId(it, promptId) }
+    }
+
+    fun markAgentSeen(
+        agentId: String,
+        lastSeq: Long? = null,
+        lastDoneSeq: Long? = null,
+    ) {
+        val agent = _agents.value.firstOrNull { it.agentId == agentId }
+        val activeState = storeLock.withLock { activeChatSessions[agentId]?.state?.value }
+        val existing = agentSeenById.value[agentId]
+        val effectiveSeq =
+            maxOf(
+                lastSeq ?: 0L,
+                agent?.lastSeq ?: 0L,
+                activeState?.lastSeq ?: 0L,
+                existing?.lastSeenSeq ?: 0L,
+            )
+        val effectiveDoneSeq =
+            maxOf(
+                lastDoneSeq ?: 0L,
+                agent?.lastDoneSeq ?: 0L,
+                existing?.lastSeenDoneSeq ?: 0L,
+            )
+        localFallbackDoneAgents.update { it - agentId }
+        val relayId = currentRelayId()
+        val now = currentTimeMillis()
+        scope.launch {
+            agentSeenStore.markSeen(
+                relayId = relayId,
+                agentId = agentId,
+                lastSeenSeq = effectiveSeq,
+                lastSeenDoneSeq = effectiveDoneSeq,
+                lastSeenAt = now,
+            )
+        }
+    }
+
+    fun openNewAgentWithPrompt(initialPrompt: String) {
+        navigateTo(NewAgentRoute)
+        val trimmed = initialPrompt.trim()
+        if (trimmed.isNotEmpty()) {
+            _newAgentForm.update { it.copy(initialPrompt = trimmed) }
+        }
+    }
+
+    /**
+     * Sends a one-shot quick message from Home directly via [chatDeliveryPolicy] + [heldDraftReconciler],
+     * enforcing E2E fail-closed sealing and Auto-mode biometric check without requiring a full chat subscription.
+     */
+    fun sendQuickMessage(
+        agentId: String,
+        text: String,
+        onDone: (Boolean) -> Unit = {},
+    ) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) {
+            onDone(false)
+            return
+        }
+        val agent = _agents.value.firstOrNull { it.agentId == agentId }
+        val isSlash = trimmed.startsWith("/")
+        scope.launch {
+            if (requiresChatSendAuth(agent, DeliveryChoice.AUTO)) {
+                when (biometricAuthorizer.authenticate("Enviar mensaje rápido", "Este mensaje autoriza acciones en modo Auto")) {
+                    BiometricAuthResult.OK -> {}
+                    BiometricAuthResult.UNAVAILABLE -> {
+                        _actionMessage.value = "Configura un bloqueo de pantalla para enviar en modo Auto"
+                        onDone(false)
+                        return@launch
+                    }
+
+                    BiometricAuthResult.FAILED -> {
+                        _actionMessage.value = "Desbloqueo cancelado"
+                        onDone(false)
+                        return@launch
+                    }
+                }
+            }
+            _quickSendBusy.value = true
+            try {
+                val clientMsgId = newId()
+                val existingSession = storeLock.withLock { activeChatSessions[agentId] }
+                val baselineItems = existingSession?.state?.value?.items ?: cachedChatState(agentId)?.items.orEmpty()
+                heldDraftReconciler.holdBeforeSend(
+                    relayId = currentRelayId(),
+                    agentId = agentId,
+                    clientMsgId = clientMsgId,
+                    text = trimmed,
+                    visibleItems = baselineItems,
+                    now = currentTimeMillis(),
+                )
+                val res =
+                    if (existingSession != null) {
+                        existingSession.send(
+                            text = trimmed,
+                            delivery = Delivery.AUTO,
+                            method = DeliveryMethod.AUTO,
+                            asCommand = isSlash,
+                            clientMsgId = clientMsgId,
+                        )
+                    } else {
+                        var scratch = cachedChatState(agentId) ?: ChatState()
+                        chatDeliveryPolicy.send(
+                            agentId = agentId,
+                            getState = { scratch },
+                            updateState = { transform -> scratch = transform(scratch) },
+                            text = trimmed,
+                            delivery = Delivery.AUTO,
+                            method = DeliveryMethod.AUTO,
+                            asCommand = isSlash,
+                            clientMsgId = clientMsgId,
+                        )
+                    }
+                when (res) {
+                    is SendResult.Failed -> {
+                        heldDraftReconciler.onSendResult(clientMsgId, res)
+                        handleSendErrorCode(res.reason)
+                        onDone(false)
+                    }
+
+                    is SendResult.Delivered -> {
+                        heldDraftReconciler.onSendResult(clientMsgId, res)
+                        val err = res.ack?.error
+                        if (!err.isNullOrBlank()) {
+                            handleSendErrorCode(err)
+                            onDone(false)
+                        } else if (res.ack?.isFailure == true) {
+                            _actionMessage.value = HeldDraftNotices.DELIVERY_FAILED
+                            onDone(false)
+                        } else {
+                            _actionMessage.value = "Mensaje enviado"
+                            onDone(true)
+                        }
+                    }
+
+                    SendResult.Queued -> {
+                        heldDraftReconciler.onSendResult(clientMsgId, SendResult.Queued)
+                        _actionMessage.value = "Mensaje en cola para enviar al reconectar"
+                        onDone(true)
+                    }
+                }
+            } finally {
+                _quickSendBusy.value = false
             }
         }
     }
@@ -3811,6 +4030,9 @@ class SharedAppController(
             viewMode: String = AppSettings.AGENTS_VIEW_LIST,
             groupByProject: Boolean = false,
             pinnedAgentIds: Set<String> = emptySet(),
+            deferredPromptIds: Set<String> = emptySet(),
+            seenByAgentId: Map<String, AgentSeenRecord> = emptyMap(),
+            localFallbackDoneAgentIds: Set<String> = emptySet(),
         ): AgentsUiState {
             val visibleMachines =
                 if (selectedContext == AppSettings.ALL) {
@@ -3824,11 +4046,24 @@ class SharedAppController(
                 } else {
                     agents.filter { it.machineContext == selectedContext || it.machineId == selectedContext }
                 }
+            val visibleAgentIds = visibleAgents.mapTo(HashSet()) { it.agentId }
+            val visiblePrompts =
+                if (selectedContext == AppSettings.ALL) {
+                    openPrompts
+                } else {
+                    openPrompts.filter { it.agentId in visibleAgentIds }
+                }
+            val doneUnseenAgentIds =
+                computeDoneUnseenAgentIds(
+                    agents = visibleAgents,
+                    seenByAgentId = seenByAgentId,
+                    localFallbackDoneAgentIds = localFallbackDoneAgentIds,
+                )
             val byMachine = visibleAgents.groupBy { it.machineId }
             val groups =
                 visibleMachines.mapNotNull { m ->
                     val list = byMachine[m.machineId].orEmpty()
-                    if (list.isEmpty()) null else MachineGroup(m, sortAgentsWithinGroup(list, pinnedAgentIds))
+                    if (list.isEmpty()) null else MachineGroup(m, sortAgentsWithinGroup(list, pinnedAgentIds, doneUnseenAgentIds))
                 } +
                     byMachine
                         .filterKeys { id -> visibleMachines.none { it.machineId == id } }
@@ -3836,7 +4071,7 @@ class SharedAppController(
                             val first = list.first()
                             MachineGroup(
                                 MachineSummary(id, first.machineName, first.machineContext, first.machineColor),
-                                sortAgentsWithinGroup(list, pinnedAgentIds),
+                                sortAgentsWithinGroup(list, pinnedAgentIds, doneUnseenAgentIds),
                             )
                         }
             val sortedGroups =
@@ -3845,6 +4080,8 @@ class SharedAppController(
                         .thenByDescending { g -> g.agents.any { it.status == "working" && it.online } }
                         .thenByDescending { g -> g.agents.maxOfOrNull { it.lastSeenAt ?: 0L } ?: 0L },
                 )
+            val orderedTriagePrompts = orderTriagePrompts(visiblePrompts, deferredPromptIds)
+            val failedAgents = extractFailedAgents(visibleAgents)
             return AgentsUiState(
                 machines = machines,
                 allAgents = agents,
@@ -3853,7 +4090,11 @@ class SharedAppController(
                 isLoading = false,
                 canSpawn = visibleMachines.any { it.hostOnline },
                 refreshing = refreshing,
+                openPrompts = orderedTriagePrompts,
                 openPromptsByAgent = indexOpenPromptsByAgent(openPrompts),
+                deferredPromptIds = deferredPromptIds,
+                failedAgents = failedAgents,
+                doneUnseenAgentIds = doneUnseenAgentIds,
                 viewMode = viewMode,
                 groupByProject = groupByProject,
                 pinnedAgentIds = pinnedAgentIds,
@@ -4238,3 +4479,11 @@ fun gentleControlBiometricPrompt(
             "Compactar conversaciones AGY" to "Autoriza compactar las conversaciones seleccionadas en disco"
         else -> null
     }
+
+private data class AgentsBaseInputs(
+    val machines: List<MachineSummary>,
+    val agents: List<AgentSummary>,
+    val prompts: List<Prompt>,
+    val cfg: AppSettings,
+    val refreshing: Boolean,
+)

@@ -44,6 +44,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -717,6 +718,8 @@ private fun SharedTabBody(
             val agentsState by appController.agentsUiState.collectAsState(initial = AgentsUiState())
             val conn by appController.connState.collectAsState()
             val expiredQuickTunnel by appController.isLikelyExpiredQuickTunnel.collectAsState(initial = false)
+            val busyPromptId by appController.busyPromptId.collectAsState()
+            val quickSendBusy by appController.quickSendBusy.collectAsState()
             var showGentleServer by remember { mutableStateOf(false) }
             AgentsContent(
                 state = agentsState,
@@ -738,6 +741,12 @@ private fun SharedTabBody(
                 onOpenGentleServer = { showGentleServer = true },
                 expiredQuickTunnel = expiredQuickTunnel,
                 onRepair = appController::openRepairScanner,
+                busyPromptId = busyPromptId,
+                onQuickAnswerPrompt = { p, ans -> appController.answerPrompt(p.promptId, ans) },
+                onDeferPrompt = appController::deferPrompt,
+                quickSendBusy = quickSendBusy,
+                onQuickSend = appController::sendQuickMessage,
+                onNewAgentWithDraft = appController::openNewAgentWithPrompt,
             )
             if (showGentleServer) {
                 GentleServerSheet(
@@ -1075,6 +1084,24 @@ private fun SharedChatScreen(
     val interactiveUnavailable by appController.interactiveUnavailable.collectAsState()
 
     val rawAgent = agents.firstOrNull { it.agentId == agentId }
+    val latestChatSeq by rememberUpdatedState(chatState.lastSeq)
+    val latestAgentDoneSeq by rememberUpdatedState(rawAgent?.lastDoneSeq)
+    LaunchedEffect(agentId, chatState.lastSeq, rawAgent?.lastSeq, rawAgent?.lastDoneSeq, rawAgent?.status) {
+        appController.markAgentSeen(
+            agentId = agentId,
+            lastSeq = maxOf(chatState.lastSeq, rawAgent?.lastSeq ?: 0L),
+            lastDoneSeq = rawAgent?.lastDoneSeq,
+        )
+    }
+    DisposableEffect(agentId) {
+        onDispose {
+            appController.markAgentSeen(
+                agentId = agentId,
+                lastSeq = latestChatSeq,
+                lastDoneSeq = latestAgentDoneSeq,
+            )
+        }
+    }
     val hasHistoryEpoch = chatState.epoch != null
     val agent =
         rawAgent?.copy(
@@ -1622,6 +1649,7 @@ private fun SharedChatScreen(
                         onOpenAttachmentImage = { ref -> viewingMediaBlob = ref },
                         onRequestBlobThumbnail = requestBlobThumbnail,
                         hasMoreOlder = chatState.hasMoreOlder,
+                        hasEarlierHistory = chatState.hasEarlierHistory && !chatState.historyBefore.isNullOrBlank(),
                         loadingOlder = loadingOlder,
                         onLoadOlder = { chatSession.requestLoadOlder() },
                         showThinkingByDefault = settings.showThinkingByDefault,

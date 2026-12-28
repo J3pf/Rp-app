@@ -175,7 +175,14 @@ data class ChatState(
     val hasMoreOlder: Boolean = false,
     val oldestSeq: Long? = null,
     val oldestEntryIndex: Int? = null,
+    /** Pre-compaction / pre-snapshot earlier history paging via `beforeCursor`. */
+    val hasEarlierHistory: Boolean = false,
+    val historyBefore: String? = null,
 ) {
+    /** True when either relay SQLite pages or pre-compaction earlier history can be loaded. */
+    val canLoadOlder: Boolean
+        get() = hasMoreOlder || (hasEarlierHistory && !historyBefore.isNullOrBlank())
+
     /** Items + mensaje en streaming, listos para pintar. */
     val display: List<ChatItem> get() = if (streaming != null) items + streaming else items
 

@@ -40,6 +40,7 @@ data class QuotaWindow(
     val burnPctPerHour: Double? = null,
     val paceStatus: String? = null,
     val runsOutInSec: Long? = null,
+    val unlimited: Boolean = false,
 )
 
 @Serializable
@@ -158,6 +159,18 @@ data class DevPort(
 )
 
 @Serializable
+data class AgentSubagentSummary(
+    val taskId: String,
+    val agent: String,
+    val label: String? = null,
+    val status: String = "running",
+    @Serializable(with = LenientLongSerializer::class)
+    val startedAt: Long? = null,
+    @Serializable(with = LenientLongSerializer::class)
+    val endedAt: Long? = null,
+)
+
+@Serializable
 data class AgentSummary(
     val agentId: String,
     val machineId: String,
@@ -188,6 +201,12 @@ data class AgentSummary(
     val contextPercent: Int? = null,
     val devPorts: List<DevPort> = emptyList(),
     val progress: Int? = null,
+    val lastError: String? = null,
+    @Serializable(with = LenientLongSerializer::class)
+    val lastSeq: Long? = null,
+    @Serializable(with = LenientLongSerializer::class)
+    val lastDoneSeq: Long? = null,
+    val subagentSummaries: List<AgentSubagentSummary> = emptyList(),
     val caps: List<String>? = null,
 ) {
     init {
@@ -342,6 +361,90 @@ object Danger {
         }
 }
 
+@Serializable
+data class PromptContext(
+    val happening: TextOrSealed? = null,
+    val done: TextOrSealed? = null,
+    val risk: TextOrSealed? = null,
+    val recommendation: TextOrSealed? = null,
+    val ifUnanswered: TextOrSealed? = null,
+) {
+    val happeningText: String? get() = happening?.clearText?.takeIf { it.isNotBlank() }
+    val doneText: String? get() = done?.clearText?.takeIf { it.isNotBlank() }
+    val riskText: String? get() = risk?.clearText?.takeIf { it.isNotBlank() }
+    val recommendationText: String? get() = recommendation?.clearText?.takeIf { it.isNotBlank() }
+    val ifUnansweredText: String? get() = ifUnanswered?.clearText?.takeIf { it.isNotBlank() }
+
+    fun hasClearContent(): Boolean =
+        happeningText != null ||
+            doneText != null ||
+            riskText != null ||
+            recommendationText != null ||
+            ifUnansweredText != null
+
+    fun hasSealedFields(): Boolean =
+        happening is TextOrSealed.Sealed ||
+            done is TextOrSealed.Sealed ||
+            risk is TextOrSealed.Sealed ||
+            recommendation is TextOrSealed.Sealed ||
+            ifUnanswered is TextOrSealed.Sealed
+}
+
+@Serializable
+data class PromptOpenOption(
+    val id: String,
+    val label: TextOrSealed,
+    val description: String? = null,
+    val preview: String? = null,
+)
+
+@Serializable
+data class PromptOpenQuestion(
+    val question: TextOrSealed,
+    val header: TextOrSealed? = null,
+    val multiSelect: Boolean = false,
+    val allowFreeText: Boolean = false,
+    val options: List<PromptOpenOption> = emptyList(),
+)
+
+@Serializable
+data class PromptSealedView(
+    val deviceId: String,
+    val title: TextOrSealed,
+    val message: TextOrSealed? = null,
+    val context: PromptContext? = null,
+    val options: List<PromptOpenOption> = emptyList(),
+    val questions: List<PromptOpenQuestion>? = null,
+    val allowFreeText: Boolean = false,
+)
+
+@Serializable
+data class PromptOpen(
+    val promptId: String,
+    val agentId: String? = null,
+    val kind: String = PromptKind.SELECT,
+    val category: String = PromptCategory.DIALOG,
+    val title: TextOrSealed = TextOrSealed.Clear(""),
+    val message: TextOrSealed? = null,
+    val context: PromptContext? = null,
+    val sealedFor: String? = null,
+    val sealedViews: List<PromptSealedView>? = null,
+    val options: List<PromptOpenOption> = emptyList(),
+    val allowFreeText: Boolean = false,
+    val placeholder: String? = null,
+    val questions: List<PromptOpenQuestion>? = null,
+    val source: PromptSource? = null,
+    val tool: PromptTool? = null,
+    val danger: String = Danger.LOW,
+    @Serializable(with = LenientLongSerializer::class)
+    val expiresAt: Long? = null,
+    @OptIn(ExperimentalSerializationApi::class)
+    @JsonNames("createdAt")
+    @Serializable(with = LenientLongSerializer::class)
+    val openedAt: Long? = null,
+    val redacted: Boolean = false,
+)
+
 /** Cuerpo de `prompt.open` / `prompt.opened` y elementos de `openPrompts`. */
 @Serializable
 data class Prompt(
@@ -351,6 +454,7 @@ data class Prompt(
     val category: String = PromptCategory.DIALOG,
     val title: String = "",
     val message: String? = null,
+    val context: PromptContext? = null,
     val options: List<PromptOption> = emptyList(),
     val allowFreeText: Boolean = false,
     val placeholder: String? = null,
@@ -496,6 +600,8 @@ data class AgentHistory(
     @Serializable(with = LenientLongSerializer::class)
     val oldestSeq: Long? = null,
     val oldestEntryIndex: Int? = null,
+    val hasEarlierHistory: Boolean = false,
+    val historyBefore: String? = null,
 )
 
 @Serializable
@@ -504,6 +610,7 @@ data class AgentHistoryOlder(
     val epoch: String? = null,
     val beforeSeq: Long? = null,
     val beforeEntryIndex: Int? = null,
+    val beforeCursor: String? = null,
     val limit: Int? = null,
 )
 
@@ -519,6 +626,8 @@ data class AgentHistoryPage(
     @Serializable(with = LenientLongSerializer::class)
     val oldestSeq: Long? = null,
     val oldestEntryIndex: Int? = null,
+    val hasEarlierHistory: Boolean = false,
+    val historyBefore: String? = null,
 )
 
 @Serializable

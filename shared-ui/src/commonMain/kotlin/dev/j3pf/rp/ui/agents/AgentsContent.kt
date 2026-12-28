@@ -87,7 +87,9 @@ import dev.j3pf.rp.data.net.ConnState
 import dev.j3pf.rp.data.repo.AppSettings
 import dev.j3pf.rp.protocol.AgentStatus
 import dev.j3pf.rp.protocol.AgentSummary
+import dev.j3pf.rp.protocol.Answer
 import dev.j3pf.rp.protocol.MachineSummary
+import dev.j3pf.rp.protocol.Prompt
 import dev.j3pf.rp.ui.chat.AgentGalleryTile
 import dev.j3pf.rp.ui.components.ALL_MACHINES
 import dev.j3pf.rp.ui.components.AgentSkeletonList
@@ -582,6 +584,12 @@ fun AgentsContent(
     listState: LazyListState = rememberLazyListState(),
     expiredQuickTunnel: Boolean = false,
     onRepair: (() -> Unit)? = null,
+    busyPromptId: String? = null,
+    onQuickAnswerPrompt: ((Prompt, Answer) -> Unit)? = null,
+    onDeferPrompt: ((String) -> Unit)? = null,
+    quickSendBusy: Boolean = false,
+    onQuickSend: ((agentId: String, text: String, onDone: (Boolean) -> Unit) -> Unit)? = null,
+    onNewAgentWithDraft: ((String) -> Unit)? = null,
 ) {
     var quickFilter by rememberSaveable { mutableStateOf(SessionQuickFilter.ALL) }
     var searchActive by rememberSaveable { mutableStateOf(false) }
@@ -985,6 +993,7 @@ fun AgentsContent(
                             label = "agentsSyncAlpha",
                         )
                         val searchHighlightState = remember(searchQuery) { SearchHighlightState(query = searchQuery.trim()) }
+                        val agentsById = remember(state.allAgents) { state.allAgents.associateBy { it.agentId } }
                         CompositionLocalProvider(
                             LocalCardAnimationClockMs provides cardClockMs,
                             LocalDoneFreshnessNowMs provides doneFreshnessNowMs,
@@ -1055,6 +1064,20 @@ fun AgentsContent(
                                             contentPadding = PaddingValues(top = 6.dp, bottom = 28.dp),
                                             verticalArrangement = Arrangement.spacedBy(if (isGalleryMode) 12.dp else 10.dp),
                                         ) {
+                                            if (state.openPrompts.isNotEmpty() || state.failedAgents.isNotEmpty()) {
+                                                item(key = "home-triage-banner") {
+                                                    HomeTriageBanner(
+                                                        openPrompts = state.openPrompts,
+                                                        failedAgents = state.failedAgents,
+                                                        agentsById = agentsById,
+                                                        busyPromptId = busyPromptId,
+                                                        onQuickAnswerPrompt = onQuickAnswerPrompt,
+                                                        onOpenPrompt = onOpenPrompt,
+                                                        onDeferPrompt = onDeferPrompt,
+                                                        onOpenChat = onOpenChat,
+                                                    )
+                                                }
+                                            }
                                             filteredGroups.forEach { g ->
                                                 if (showGroupHeaders) {
                                                     stickyHeader(key = "h-${g.machine.machineId}") {
@@ -1129,6 +1152,8 @@ fun AgentsContent(
                                                                     selected = a.agentId == selectedAgentId,
                                                                     pinned = a.agentId in state.pinnedAgentIds,
                                                                     onTogglePin = onTogglePin?.let { cb -> { cb(a.agentId) } },
+                                                                    isDoneUnseen = a.agentId in state.doneUnseenAgentIds,
+                                                                    onClickSubagent = { onOpenChat(a.agentId) },
                                                                 )
                                                             }
                                                         }
@@ -1184,6 +1209,8 @@ fun AgentsContent(
                                                                 selected = a.agentId == selectedAgentId,
                                                                 pinned = a.agentId in state.pinnedAgentIds,
                                                                 onTogglePin = onTogglePin?.let { cb -> { cb(a.agentId) } },
+                                                                isDoneUnseen = a.agentId in state.doneUnseenAgentIds,
+                                                                onClickSubagent = { onOpenChat(a.agentId) },
                                                             )
                                                         }
                                                         item(key = "sec-recent-${g.machine.machineId}") {
@@ -1207,6 +1234,8 @@ fun AgentsContent(
                                                                 selected = a.agentId == selectedAgentId,
                                                                 pinned = a.agentId in state.pinnedAgentIds,
                                                                 onTogglePin = onTogglePin?.let { cb -> { cb(a.agentId) } },
+                                                                isDoneUnseen = a.agentId in state.doneUnseenAgentIds,
+                                                                onClickSubagent = { onOpenChat(a.agentId) },
                                                             )
                                                         }
                                                     } else {
@@ -1223,6 +1252,8 @@ fun AgentsContent(
                                                                 selected = a.agentId == selectedAgentId,
                                                                 pinned = a.agentId in state.pinnedAgentIds,
                                                                 onTogglePin = onTogglePin?.let { cb -> { cb(a.agentId) } },
+                                                                isDoneUnseen = a.agentId in state.doneUnseenAgentIds,
+                                                                onClickSubagent = { onOpenChat(a.agentId) },
                                                             )
                                                         }
                                                     }
@@ -1248,6 +1279,34 @@ fun AgentsContent(
                         }
                     }
                 }
+            }
+
+            if (onQuickSend != null && !state.isLoading) {
+                val quickSendOnlineAgents =
+                    remember(state.allAgents, state.selected) {
+                        state.allAgents
+                            .filter {
+                                it.online &&
+                                    (
+                                        state.selected == AppSettings.ALL ||
+                                            it.machineContext == state.selected ||
+                                            it.machineId == state.selected
+                                    )
+                            }.sortedByDescending { it.lastSeenAt ?: 0L }
+                    }
+                HomeQuickSendBar(
+                    onlineAgents = quickSendOnlineAgents,
+                    canSpawn = state.canSpawn,
+                    sending = quickSendBusy,
+                    onQuickSend = onQuickSend,
+                    onNewSessionWithDraft = { draftText ->
+                        if (onNewAgentWithDraft != null) {
+                            onNewAgentWithDraft(draftText)
+                        } else {
+                            onNewAgent()
+                        }
+                    },
+                )
             }
         }
     }

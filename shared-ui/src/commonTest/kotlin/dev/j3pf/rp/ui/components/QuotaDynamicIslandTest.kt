@@ -148,4 +148,62 @@ class QuotaDynamicIslandTest {
         assertEquals(true, launcherMatchesQuotaFamily("codex", "codex"))
         assertEquals(false, launcherMatchesQuotaFamily("pi", "claude"))
     }
+
+    @Test
+    fun testUnlimitedQuotaFormattingAndNeverOutranksMeteredWindows() {
+        val unlimitedWindow =
+            QuotaWindow(
+                id = "5h",
+                label = "5h",
+                usedPercent = 0.0,
+                remainingPercent = 100.0,
+                note = "unlimited",
+                unlimited = true,
+            )
+        val meteredWindow =
+            QuotaWindow(
+                id = "weekly",
+                label = "Weekly",
+                usedPercent = 40.0,
+                remainingPercent = 60.0,
+            )
+        val unlimitedQuota =
+            MachineQuota(
+                family = "claude",
+                label = "Claude Max",
+                ok = true,
+                recommended = true,
+                primaryWindowId = "5h",
+                windows = listOf(unlimitedWindow),
+            )
+        val meteredQuota =
+            MachineQuota(
+                family = "codex",
+                label = "Codex",
+                ok = true,
+                recommended = false,
+                primaryWindowId = "weekly",
+                windows = listOf(meteredWindow),
+            )
+        val mixedQuota =
+            MachineQuota(
+                family = "antigravity",
+                label = "Agy",
+                ok = true,
+                windows = listOf(unlimitedWindow, meteredWindow),
+            )
+
+        assertEquals("∞", formatQuotaWindowPillValue(quotaOk = true, window = unlimitedWindow))
+        assertEquals("Ilimitado", formatQuotaWindowHeaderBadge(unlimitedWindow))
+        assertEquals("Ilimitado", formatQuotaWindowSubtitle(unlimitedWindow))
+        assertEquals("Ilimitado", formatLocalizedRecommendedReason(unlimitedQuota))
+        assertEquals(emptyList(), buildQuotaWindowBadges(unlimitedWindow, unlimitedQuota))
+
+        // Unlimited-only quota must never outrank metered quotas
+        val ordered = prioritizedConfiguredQuotas(listOf(unlimitedQuota, meteredQuota))
+        assertEquals(listOf("codex", "claude"), ordered.map { it.family })
+
+        // Mixed quota without explicit primaryWindowId selects metered window first
+        assertEquals("weekly", mixedQuota.primaryWindow()?.id)
+    }
 }

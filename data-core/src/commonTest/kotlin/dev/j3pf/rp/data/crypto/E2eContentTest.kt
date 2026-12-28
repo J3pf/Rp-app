@@ -407,6 +407,111 @@ class E2eContentTest {
     }
 
     @Test
+    fun `opens all sealed PromptContext fields on PROMPT_OPENED and APP_WELCOME and fails closed on bad AAD or plaintext downgrade`() {
+        val promptId = "P-CTX"
+        val body =
+            buildJsonObject {
+                put("promptId", JsonPrimitive(promptId))
+                put("agentId", JsonPrimitive("M1:s"))
+                put("kind", JsonPrimitive("select"))
+                put("category", JsonPrimitive("question"))
+                put("title", sealedField("prompt.open", promptId, "Apply migration?"))
+                put(
+                    "context",
+                    buildJsonObject {
+                        put("happening", sealedField("prompt.open", promptId, "Updating database schema"))
+                        put("done", sealedField("prompt.open", promptId, "Validated backup"))
+                        put("risk", sealedField("prompt.open", promptId, "Table lock during migration"))
+                        put("recommendation", sealedField("prompt.open", promptId, "Approve during low traffic"))
+                        put("ifUnanswered", sealedField("prompt.open", promptId, "Migration remains paused"))
+                    },
+                )
+            }
+
+        val codec = content()
+        val opened = codec.unsealEnvelope(MsgType.PROMPT_OPENED, body)
+        val prompt = RpJson.decodeFromJsonElement(Prompt.serializer(), opened)
+        val ctx = assertNotNull(prompt.context)
+        assertEquals("Updating database schema", ctx.happeningText)
+        assertEquals("Validated backup", ctx.doneText)
+        assertEquals("Table lock during migration", ctx.riskText)
+        assertEquals("Approve during low traffic", ctx.recommendationText)
+        assertEquals("Migration remains paused", ctx.ifUnansweredText)
+        assertTrue(ctx.hasClearContent())
+        assertEquals(0, codec.unsealFailures)
+
+        // APP_WELCOME.openPrompts[] also unseals PromptContext
+        val welcome =
+            buildJsonObject {
+                put(
+                    "machines",
+                    buildJsonArray {
+                        add(
+                            buildJsonObject {
+                                put("machineId", JsonPrimitive("M1"))
+                                put("name", JsonPrimitive("Box"))
+                                put("pubkey", JsonPrimitive(machinePubkey))
+                            },
+                        )
+                    },
+                )
+                put("openPrompts", buildJsonArray { add(body) })
+            }
+        E2eContentHub.installForTest(E2eContent(identity()))
+        try {
+            val resolved = E2eContentHub.resolve(MsgType.APP_WELCOME, welcome)
+            val parsed = RpJson.decodeFromJsonElement(AppWelcome.serializer(), resolved)
+            assertEquals("Table lock during migration", parsed.openPrompts.single().context?.riskText)
+        } finally {
+            E2eContentHub.reset()
+        }
+
+        // Fail-closed: wrong AAD on a single context field keeps it Sealed -> clearText is null, never ciphertext
+        val badContextBody =
+            buildJsonObject {
+                put("promptId", JsonPrimitive("P-BAD-CTX"))
+                put("agentId", JsonPrimitive("M1:s"))
+                put("title", sealedField("prompt.open", "P-BAD-CTX", "Choose action"))
+                put(
+                    "context",
+                    buildJsonObject {
+                        put("happening", sealedField("prompt.open", "WRONG-ID", "secret happening"))
+                        put("recommendation", sealedField("prompt.open", "P-BAD-CTX", "Safe recommendation"))
+                    },
+                )
+            }
+        val badCodec = content()
+        val badOpened = badCodec.unsealEnvelope(MsgType.PROMPT_OPENED, badContextBody)
+        val badPrompt = RpJson.decodeFromJsonElement(Prompt.serializer(), badOpened)
+        assertEquals(1, badCodec.unsealFailures)
+        val badCtx = assertNotNull(badPrompt.context)
+        assertTrue(badCtx.happening is TextOrSealed.Sealed)
+        assertNull(badCtx.happeningText)
+        assertEquals("Safe recommendation", badCtx.recommendationText)
+        assertTrue(badCtx.hasSealedFields())
+
+        // Pinned downgrade check: plaintext context must be rejected and stripped
+        val pinned = E2eContent(identity(), peerPubkeys = { mapOf(machineKeyId to machinePubkey) }, pinnedFingerprint = { machineKeyId })
+        val downgraded =
+            buildJsonObject {
+                put("promptId", JsonPrimitive("P-CTX-DOWN"))
+                put("agentId", JsonPrimitive("M1:s"))
+                put("title", sealedField("prompt.open", "P-CTX-DOWN", "Legit title"))
+                put(
+                    "context",
+                    buildJsonObject {
+                        put("risk", JsonPrimitive("Plaintext spoofed risk"))
+                    },
+                )
+            }
+        val scrubbed = pinned.unsealEnvelope(MsgType.PROMPT_OPENED, downgraded)
+        assertEquals(1, pinned.unsealFailures)
+        val scrubbedPrompt = RpJson.decodeFromJsonElement(Prompt.serializer(), scrubbed)
+        assertTrue(scrubbedPrompt.redacted)
+        assertNull(scrubbedPrompt.context)
+    }
+
+    @Test
     fun `unknown message types pass through untouched`() {
         val body = buildJsonObject { put("status", JsonPrimitive("working")) }
         assertEquals(body, content().unsealEnvelope("test.unknown", body))

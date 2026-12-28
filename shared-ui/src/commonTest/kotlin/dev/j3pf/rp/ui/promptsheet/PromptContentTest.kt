@@ -4,12 +4,14 @@ import dev.j3pf.rp.protocol.Answer
 import dev.j3pf.rp.protocol.Danger
 import dev.j3pf.rp.protocol.Prompt
 import dev.j3pf.rp.protocol.PromptCategory
+import dev.j3pf.rp.protocol.PromptContext
 import dev.j3pf.rp.protocol.PromptKind
 import dev.j3pf.rp.protocol.PromptOption
 import dev.j3pf.rp.protocol.PromptTool
 import dev.j3pf.rp.protocol.QuestionAnswer
 import dev.j3pf.rp.protocol.QuestionDef
 import dev.j3pf.rp.protocol.RpJson
+import dev.j3pf.rp.protocol.TextOrSealed
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -134,5 +136,28 @@ class PromptContentTest {
         assertEquals(PromptRenderMode.REDACTED, promptRenderMode(redactedPermission))
         assertEquals(PromptRenderMode.REDACTED, promptRenderMode(redactedInput))
         assertEquals(PromptRenderMode.PERMISSION, promptRenderMode(normalPermission))
+    }
+
+    @Test
+    fun testExtractPromptContextSectionsOrdersClearFieldsAndOmitsSealedCiphertextFailClosed() {
+        val mixedContext =
+            PromptContext(
+                happening = TextOrSealed.Clear("Migrating schema v5"),
+                done = TextOrSealed.Sealed("k1", "n1", "RAW_CIPHERTEXT_MUST_NOT_LEAK"),
+                risk = TextOrSealed.Clear("Table lock for 3s"),
+                recommendation = TextOrSealed.Clear("Approve"),
+                ifUnanswered = TextOrSealed.Clear("   "),
+            )
+
+        val sections = extractPromptContextSections(mixedContext)
+        assertEquals(
+            listOf(
+                PromptContextSection("Qué está pasando", "Migrating schema v5", PromptContextTone.NEUTRAL),
+                PromptContextSection("Riesgo", "Table lock for 3s", PromptContextTone.WARNING),
+                PromptContextSection("Recomendación", "Approve", PromptContextTone.ACCENT),
+            ),
+            sections,
+        )
+        assertTrue(sections.none { "RAW_CIPHERTEXT" in it.body })
     }
 }

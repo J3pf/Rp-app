@@ -64,4 +64,6 @@ class ChatSessionRegistry<S>(
         lock.withLock {
             sessions.mapValues { it.value.refs }
         }
+
+    fun getOrNull(agentId: String): S? = lock.withLock { sessions[agentId]?.session }
 }

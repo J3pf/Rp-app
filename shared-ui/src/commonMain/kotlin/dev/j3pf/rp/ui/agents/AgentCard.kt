@@ -67,6 +67,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.j3pf.rp.protocol.AgentStatus
+import dev.j3pf.rp.protocol.AgentSubagentSummary
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.Prompt
 import dev.j3pf.rp.protocol.formatCompactTokens
@@ -326,23 +327,27 @@ fun AgentCard(
     selected: Boolean = false,
     pinned: Boolean = false,
     onTogglePin: (() -> Unit)? = null,
+    isDoneUnseen: Boolean = false,
+    onClickSubagent: ((String) -> Unit)? = null,
 ) {
     val (menu, setMenu) = remember { mutableStateOf(false) }
     val semantic = MaterialTheme.colorScheme.rpSemantic
     val surfaces = MaterialTheme.colorScheme.rpSurfaces
 
-    val isWorking = (a.status == AgentStatus.WORKING || a.status == AgentStatus.COMPACTING) && a.online
-    val isWaiting = (a.openPromptCount > 0 || a.status == AgentStatus.WAITING_INPUT) && a.online
+    val visualPriority = resolveAgentVisualPriority(a, isDoneUnseen)
+    val isWorking = visualPriority == AgentVisualPriority.WORKING
+    val isWaiting = visualPriority == AgentVisualPriority.NEEDS_YOU
+    val isFailed = visualPriority == AgentVisualPriority.FAILED
+    val isDoneUnseenPriority = visualPriority == AgentVisualPriority.DONE_UNSEEN
     val isDone = a.status == AgentStatus.DONE && a.online
 
     val statusColor =
-        when {
-            !a.online -> MaterialTheme.colorScheme.outline
-            isWaiting -> semantic.warning
-            isWorking -> semantic.working
-            a.status == AgentStatus.ERROR -> semantic.danger
-            isDone -> semantic.success
-            else -> MaterialTheme.colorScheme.outline
+        when (visualPriority) {
+            AgentVisualPriority.NEEDS_YOU -> semantic.warning
+            AgentVisualPriority.FAILED -> semantic.danger
+            AgentVisualPriority.WORKING -> semantic.working
+            AgentVisualPriority.DONE_UNSEEN -> semantic.success
+            AgentVisualPriority.IDLE -> if (isDone) semantic.success else MaterialTheme.colorScheme.outline
         }
 
     val displayMetadata = resolveAgentCardDisplayMetadata(a)
@@ -372,15 +377,6 @@ fun AgentCard(
         when {
             needsAnim -> null
             selected -> BorderStroke(width = 1.5.dp, color = MaterialTheme.colorScheme.primary)
-            isWorking ->
-                BorderStroke(
-                    width = 1.dp,
-                    brush =
-                        Brush.verticalGradient(
-                            listOf(semantic.working.copy(alpha = 0.65f), hairlineColor),
-                        ),
-                )
-
             isWaiting ->
                 BorderStroke(
                     width = 1.dp,
@@ -390,12 +386,30 @@ fun AgentCard(
                         ),
                 )
 
-            isDone ->
+            isFailed ->
                 BorderStroke(
                     width = 1.dp,
                     brush =
                         Brush.verticalGradient(
-                            listOf(semantic.success.copy(alpha = 0.48f), hairlineColor),
+                            listOf(semantic.danger.copy(alpha = 0.65f), hairlineColor),
+                        ),
+                )
+
+            isWorking ->
+                BorderStroke(
+                    width = 1.dp,
+                    brush =
+                        Brush.verticalGradient(
+                            listOf(semantic.working.copy(alpha = 0.65f), hairlineColor),
+                        ),
+                )
+
+            isDoneUnseenPriority || isDone ->
+                BorderStroke(
+                    width = 1.dp,
+                    brush =
+                        Brush.verticalGradient(
+                            listOf(semantic.success.copy(alpha = if (isDoneUnseenPriority) 0.62f else 0.48f), hairlineColor),
                         ),
                 )
 
@@ -630,73 +644,132 @@ fun AgentCard(
                         overflow = TextOverflow.Ellipsis,
                     )
 
-                    // Dedicated right slot for live pulsing status / relative time
-                    if (isWorking) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            LivingPulseDot(
-                                color = statusColor,
-                                clockState = cardClockState,
-                                animated = !reducedMotion,
-                            )
-                            Text(
-                                text = if (a.status == AgentStatus.COMPACTING) "compactando" else "activo ahora",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = statusColor,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                            )
+                    // Dedicated right slot honoring strict visual priority: NeedsYou > Failed > Working > DoneUnseen > Idle
+                    when {
+                        isWaiting -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                LivingPulseDot(
+                                    color = semantic.warning,
+                                    clockState = cardClockState,
+                                    animated = !reducedMotion,
+                                )
+                                Text(
+                                    text = "⚠ esperando",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = semantic.warning,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                )
+                            }
                         }
-                    } else if (isWaiting) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            LivingPulseDot(
-                                color = semantic.warning,
-                                clockState = cardClockState,
-                                animated = !reducedMotion,
-                            )
-                            Text(
-                                text = "⚠ esperando",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = semantic.warning,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                            )
+
+                        isFailed -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Box(
+                                    modifier =
+                                        Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(semantic.danger),
+                                )
+                                Text(
+                                    text = "✕ error",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = semantic.danger,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                )
+                            }
                         }
-                    } else if (isDone) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Box(
-                                modifier =
-                                    Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(semantic.success),
-                            )
-                            Text(
-                                text = "✓ completado",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = semantic.success,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                            )
+
+                        isWorking -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                LivingPulseDot(
+                                    color = statusColor,
+                                    clockState = cardClockState,
+                                    animated = !reducedMotion,
+                                )
+                                Text(
+                                    text = if (a.status == AgentStatus.COMPACTING) "compactando" else "activo ahora",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = statusColor,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                )
+                            }
                         }
-                    } else {
-                        val timeText = relativeTime(a.lastSeenAt)
-                        if (timeText.isNotBlank()) {
-                            Text(
-                                text = timeText,
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                            )
+
+                        isDoneUnseenPriority -> {
+                            Surface(
+                                shape = RpShapes.pill,
+                                color = semantic.success.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, semantic.success.copy(alpha = 0.48f)),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Box(
+                                        modifier =
+                                            Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(semantic.success),
+                                    )
+                                    Text(
+                                        text = "Listo",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = semantic.success,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+
+                        isDone -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Box(
+                                    modifier =
+                                        Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(semantic.success),
+                                )
+                                Text(
+                                    text = "✓ completado",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = semantic.success,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+
+                        else -> {
+                            val timeText = relativeTime(a.lastSeenAt)
+                            if (timeText.isNotBlank()) {
+                                Text(
+                                    text = timeText,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                )
+                            }
                         }
                     }
 
@@ -915,6 +988,30 @@ fun AgentCard(
                     }
                 }
 
+                val errorDetail =
+                    if (!a.redacted && a.status == AgentStatus.ERROR) {
+                        a.lastError?.trim()?.takeIf { it.isNotEmpty() && it != preview?.trim() }
+                    } else {
+                        null
+                    }
+                if (errorDetail != null) {
+                    Surface(
+                        shape = RpShapes.extraSmall,
+                        color = semantic.danger.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, semantic.danger.copy(alpha = 0.30f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = errorDetail,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = semantic.danger,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+
                 // Active task in progress if present
                 val active = displayMetadata.activeTask
                 if (!active.isNullOrBlank()) {
@@ -937,6 +1034,17 @@ fun AgentCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                }
+
+                if (a.subagentSummaries.isNotEmpty()) {
+                    SubagentMiniChipsRow(
+                        subagents = a.subagentSummaries,
+                        redacted = a.redacted,
+                        onClickSubagent = { taskId ->
+                            val handler = onClickSubagent
+                            if (handler != null) handler(taskId) else onClick()
+                        },
+                    )
                 }
 
                 // Row 4: Clean Linear metadata rail (status + model/tags on left, slim context bar + tokens on right)
@@ -1311,6 +1419,84 @@ private fun LivingPulseDot(
                     )
                 },
     )
+}
+
+@Composable
+private fun SubagentMiniChipsRow(
+    subagents: List<AgentSubagentSummary>,
+    redacted: Boolean,
+    onClickSubagent: (String) -> Unit,
+) {
+    val (visible, overflow) = remember(subagents) { selectCardSubagentChips(subagents, maxVisible = 3) }
+    if (visible.isEmpty()) return
+    val semantic = MaterialTheme.colorScheme.rpSemantic
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val monoFont = LocalRpMonoFontFamily.current
+
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        visible.forEach { sub ->
+            val dotColor =
+                when (sub.status.lowercase()) {
+                    "running" -> semantic.working
+                    "waiting", "waiting_input" -> semantic.warning
+                    "error", "failed" -> semantic.danger
+                    "done" -> semantic.success
+                    else -> MaterialTheme.colorScheme.outline
+                }
+            val labelText =
+                if (!redacted && !sub.label.isNullOrBlank()) {
+                    "${sub.agent} · ${sub.label}"
+                } else {
+                    sub.agent
+                }
+            Surface(
+                onClick = { onClickSubagent(sub.taskId) },
+                shape = RpShapes.pill,
+                color = dotColor.copy(alpha = 0.11f),
+                border = BorderStroke(1.dp, dotColor.copy(alpha = 0.30f)),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(5.5.dp)
+                                .clip(CircleShape)
+                                .background(dotColor),
+                    )
+                    Text(
+                        text = labelText,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        if (overflow > 0) {
+            Surface(
+                shape = RpShapes.pill,
+                color = surfaces.elevatedDeck,
+                border = BorderStroke(1.dp, surfaces.hairline),
+            ) {
+                Text(
+                    text = "+$overflow",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont, fontSize = 11.sp),
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                )
+            }
+        }
+    }
 }
 
 @Composable

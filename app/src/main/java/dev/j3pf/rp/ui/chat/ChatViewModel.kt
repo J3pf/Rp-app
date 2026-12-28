@@ -11,12 +11,14 @@ import dev.j3pf.rp.chat.ChatState
 import dev.j3pf.rp.chat.UserMsg
 import dev.j3pf.rp.data.chat.HeldDraftNotices
 import dev.j3pf.rp.data.chat.HeldDraftReconciler
+import dev.j3pf.rp.data.db.InMemoryAgentSeenStore
 import dev.j3pf.rp.data.db.InMemoryChatQueueStore
 import dev.j3pf.rp.data.db.InMemoryDraftStore
 import dev.j3pf.rp.data.db.InMemoryHeldDraftStore
 import dev.j3pf.rp.data.net.ApiResult
 import dev.j3pf.rp.data.net.ConnState
 import dev.j3pf.rp.data.net.RelayConnection
+import dev.j3pf.rp.data.ports.AgentSeenStore
 import dev.j3pf.rp.data.ports.BiometricAuthorizer
 import dev.j3pf.rp.data.ports.ChatQueueStore
 import dev.j3pf.rp.data.ports.CloseOutcome
@@ -130,6 +132,7 @@ class ChatViewModel
         private val draftStore: DraftStore,
         private val heldDraftStore: HeldDraftStore,
         private val chatQueueStore: ChatQueueStore,
+        private val agentSeenStore: AgentSeenStore,
     ) : ViewModel() {
         @Inject
         constructor(
@@ -145,6 +148,7 @@ class ChatViewModel
             draftStore: DraftStore,
             heldDraftStore: HeldDraftStore,
             chatQueueStore: ChatQueueStore,
+            agentSeenStore: AgentSeenStore,
         ) : this(
             savedStateHandle = savedStateHandle,
             chats = chats,
@@ -158,6 +162,7 @@ class ChatViewModel
             draftStore = draftStore,
             heldDraftStore = heldDraftStore,
             chatQueueStore = chatQueueStore,
+            agentSeenStore = agentSeenStore,
         )
 
         internal constructor(
@@ -172,6 +177,7 @@ class ChatViewModel
             draftStore: DraftStore = InMemoryDraftStore(),
             heldDraftStore: HeldDraftStore = InMemoryHeldDraftStore(),
             chatQueueStore: ChatQueueStore = InMemoryChatQueueStore(),
+            agentSeenStore: AgentSeenStore = InMemoryAgentSeenStore(),
         ) : this(
             savedStateHandle = savedStateHandle,
             chats = chats,
@@ -185,6 +191,7 @@ class ChatViewModel
             draftStore = draftStore,
             heldDraftStore = heldDraftStore,
             chatQueueStore = chatQueueStore,
+            agentSeenStore = agentSeenStore,
         )
 
         private val route: ChatRoute = savedStateHandle.toRoute<ChatRoute>()
@@ -252,6 +259,17 @@ class ChatViewModel
                             )
                         }
                     }
+                }
+            }
+            viewModelScope.launch {
+                combine(agentsRepo.observe(agentId), session.state) { agent, chat ->
+                    Triple(
+                        maxOf(agent?.lastSeq ?: 0L, chat.lastSeq),
+                        agent?.lastDoneSeq ?: 0L,
+                        agent?.status,
+                    )
+                }.distinctUntilChanged().collect { (seq, doneSeq, _) ->
+                    stampSeen(seq, doneSeq)
                 }
             }
             viewModelScope.launch {
@@ -1634,7 +1652,31 @@ class ChatViewModel
             }
         }
 
+        private suspend fun stampSeen(
+            seq: Long,
+            doneSeq: Long,
+        ) {
+            val relayId = chats.currentRelayId()
+            val existing = agentSeenStore.get(relayId, agentId)
+            val effectiveSeq = maxOf(seq, existing?.lastSeenSeq ?: 0L)
+            val effectiveDoneSeq = maxOf(doneSeq, existing?.lastSeenDoneSeq ?: 0L)
+            agentsRepo.clearLocalFallbackDone(agentId)
+            agentSeenStore.markSeen(
+                relayId = relayId,
+                agentId = agentId,
+                lastSeenSeq = effectiveSeq,
+                lastSeenDoneSeq = effectiveDoneSeq,
+                lastSeenAt = System.currentTimeMillis(),
+            )
+        }
+
         override fun onCleared() {
+            val currentAgent = state.value.agent
+            val finalSeq = maxOf(currentAgent?.lastSeq ?: 0L, session.state.value.lastSeq)
+            val finalDoneSeq = currentAgent?.lastDoneSeq ?: 0L
+            chats.runInRepositoryScope {
+                stampSeen(finalSeq, finalDoneSeq)
+            }
             attachmentJobs.values.forEach { it.cancel() }
             attachmentJobs.clear()
             removedAttachments.clear()

@@ -128,9 +128,10 @@ class ChatSession(
 
     suspend fun loadOlder() {
         val st = _state.value
-        val canPageEvents = st.oldestSeq != null
-        val canPageEntries = st.oldestSeq == null && (st.oldestEntryIndex ?: 0) > 0
-        if (!st.hasMoreOlder || !connection.isConnected || (!canPageEvents && !canPageEntries)) return
+        val canPageEvents = st.hasMoreOlder && st.oldestSeq != null
+        val canPageEntries = st.hasMoreOlder && st.oldestSeq == null && (st.oldestEntryIndex ?: 0) > 0
+        val canPageEarlier = !st.hasMoreOlder && st.hasEarlierHistory && !st.historyBefore.isNullOrBlank()
+        if (!connection.isConnected || (!canPageEvents && !canPageEntries && !canPageEarlier)) return
         val acquired =
             olderLock.withLock {
                 if (_loadingOlder.value) {
@@ -142,16 +143,27 @@ class ChatSession(
             }
         if (!acquired) return
         try {
-            val req =
-                Envelope.of(
-                    MsgType.AGENT_HISTORY_OLDER,
+            val requestBody =
+                if (canPageEvents || canPageEntries) {
                     AgentHistoryOlder(
                         agentId = agentId,
                         epoch = st.epoch,
                         beforeSeq = st.oldestSeq,
                         beforeEntryIndex = if (st.oldestSeq == null) st.oldestEntryIndex else null,
                         limit = DEFAULT_OLDER_PAGE_LIMIT,
-                    ),
+                    )
+                } else {
+                    AgentHistoryOlder(
+                        agentId = agentId,
+                        epoch = st.epoch,
+                        beforeCursor = st.historyBefore,
+                        limit = DEFAULT_OLDER_PAGE_LIMIT,
+                    )
+                }
+            val req =
+                Envelope.of(
+                    MsgType.AGENT_HISTORY_OLDER,
+                    requestBody,
                     id = newId(),
                 )
             when (val reply = connection.request(req)) {
@@ -160,14 +172,30 @@ class ChatSession(
                         val page = runCatching { reply.envelope.body<AgentHistoryPage>() }.getOrNull()
                         if (page != null && page.agentId == agentId) {
                             val ts = now()
-                            _state.update { current -> ChatReducer.prependOlderHistory(current, page, ts) }
+                            val stalledEarlier =
+                                canPageEarlier &&
+                                    page.entries.isEmpty() &&
+                                    page.historyBefore == st.historyBefore
+                            val effectivePage =
+                                if (stalledEarlier) {
+                                    page.copy(hasEarlierHistory = false, historyBefore = null)
+                                } else {
+                                    page
+                                }
+                            _state.update { current -> ChatReducer.prependOlderHistory(current, effectivePage, ts) }
                         }
                     }
                 }
 
                 is WsReply.Error -> {
                     if (reply.code == "bad_request" || reply.code == "not_found") {
-                        _state.update { it.copy(hasMoreOlder = false) }
+                        _state.update {
+                            if (canPageEarlier) {
+                                it.copy(hasEarlierHistory = false, historyBefore = null)
+                            } else {
+                                it.copy(hasMoreOlder = false)
+                            }
+                        }
                     }
                 }
 

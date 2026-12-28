@@ -449,6 +449,7 @@ class E2eContent(
                     body.forEach { (k, v) -> if (k !in PROMPT_OPEN_FIELDS) put(k, v) }
                     body["title"]?.let { put("title", openField(it, aadType, promptId)!!) }
                     body["message"]?.let { put("message", openField(it, aadType, promptId)!!) }
+                    body["context"]?.let { put("context", openContext(it, aadType, promptId)) }
                     body["options"]?.let { put("options", openLabels(it, aadType, promptId)) }
                     body["questions"]?.let { put("questions", openQuestions(it, aadType, promptId)) }
                 }
@@ -590,9 +591,23 @@ class E2eContent(
         }
     }
 
+    private fun hasUnsealedContext(value: JsonElement?): Boolean {
+        val obj = value as? JsonObject ?: return false
+        return PROMPT_CONTEXT_FIELDS.any { key -> isNonEmptyPlaintext(obj[key]) }
+    }
+
+    private fun hasAnyContextContent(value: JsonElement?): Boolean {
+        val obj = value as? JsonObject ?: return false
+        return PROMPT_CONTEXT_FIELDS.any { key ->
+            val el = obj[key]
+            el != null && el !is JsonNull
+        }
+    }
+
     private fun hasUnsealedPromptPlaintext(body: JsonObject): Boolean =
         isNonEmptyPlaintext(body["title"]) ||
             isNonEmptyPlaintext(body["message"]) ||
+            hasUnsealedContext(body["context"]) ||
             hasUnsealedLabels(body["options"]) ||
             hasUnsealedQuestions(body["questions"])
 
@@ -602,6 +617,7 @@ class E2eContent(
         val tool = body["tool"]
         val allowFreeText = (body["allowFreeText"] as? JsonPrimitive)?.contentOrNull == "true"
         return isNonEmptyPlaintext(body["message"]) ||
+            hasAnyContextContent(body["context"]) ||
             (options != null && options.isNotEmpty()) ||
             (questions != null && questions.isNotEmpty()) ||
             (tool != null && tool !is JsonNull) ||
@@ -619,6 +635,23 @@ class E2eContent(
             put("allowFreeText", JsonPrimitive(false))
             put("redacted", JsonPrimitive(true))
         }
+
+    private fun openContext(
+        value: JsonElement,
+        type: String,
+        id: String?,
+    ): JsonElement {
+        val obj = value as? JsonObject ?: return value
+        return buildJsonObject {
+            obj.forEach { (k, v) ->
+                if (k in PROMPT_CONTEXT_FIELDS) {
+                    put(k, openField(v, type, id) ?: v)
+                } else {
+                    put(k, v)
+                }
+            }
+        }
+    }
 
     private fun openLabels(
         value: JsonElement,
@@ -698,7 +731,8 @@ class E2eContent(
         const val PROMPT_OPEN_AAD_TYPE = "prompt.open"
         const val PROMPT_SETTLED_AAD_TYPE = "prompt.settled"
         const val REDACTED_PROMPT_TITLE = "Contenido protegido (sin cifrar)"
-        val PROMPT_OPEN_FIELDS = setOf("title", "message", "options", "questions")
-        val REDACTED_STRIP_FIELDS = setOf("title", "message", "options", "questions", "placeholder", "tool", "allowFreeText", "redacted")
+        val PROMPT_CONTEXT_FIELDS = setOf("happening", "done", "risk", "recommendation", "ifUnanswered")
+        val PROMPT_OPEN_FIELDS = setOf("title", "message", "context", "options", "questions")
+        val REDACTED_STRIP_FIELDS = setOf("title", "message", "context", "options", "questions", "placeholder", "tool", "allowFreeText", "redacted")
     }
 }

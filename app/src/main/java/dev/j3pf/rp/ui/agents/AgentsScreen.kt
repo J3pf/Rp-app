@@ -29,12 +29,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.j3pf.rp.R
 import dev.j3pf.rp.protocol.isManagedWorktreePath
 import dev.j3pf.rp.ui.MainViewModel
+import dev.j3pf.rp.ui.components.rememberActivity
 import kotlinx.coroutines.launch
 
 @Composable
 fun AgentsScreen(
     onOpenChat: (String) -> Unit,
     onNewAgent: () -> Unit,
+    onNewAgentWithDraft: ((String) -> Unit)? = null,
     onOpenArchived: () -> Unit = {},
     selectedAgentId: String? = null,
     onAgentForgotten: ((String) -> Unit)? = null,
@@ -46,6 +48,9 @@ fun AgentsScreen(
     val conn by mainVm.connState.collectAsStateWithLifecycle()
     val expiredQuickTunnel by mainVm.isLikelyExpiredQuickTunnel.collectAsStateWithLifecycle()
     val lifecycle by vm.lifecycleState.collectAsStateWithLifecycle()
+    val quickSendBusy by vm.quickSendBusy.collectAsStateWithLifecycle()
+    val busyPromptId by vm.busyPromptId.collectAsStateWithLifecycle()
+    val activity = rememberActivity()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var showGentleServer by remember { mutableStateOf(false) }
@@ -83,6 +88,19 @@ fun AgentsScreen(
         onOpenGentleServer = { showGentleServer = true },
         expiredQuickTunnel = expiredQuickTunnel,
         onRepair = onRepair,
+        busyPromptId = busyPromptId,
+        onQuickAnswerPrompt = { prompt, answer ->
+            vm.quickAnswerPrompt(
+                prompt = prompt,
+                answer = answer,
+                hasActivity = activity != null,
+                onOpenPrompt = mainVm::openPrompt,
+            )
+        },
+        onDeferPrompt = vm::deferPrompt,
+        quickSendBusy = quickSendBusy,
+        onQuickSend = vm::sendQuickMessage,
+        onNewAgentWithDraft = onNewAgentWithDraft ?: { onNewAgent() },
     )
 
     if (showGentleServer) {

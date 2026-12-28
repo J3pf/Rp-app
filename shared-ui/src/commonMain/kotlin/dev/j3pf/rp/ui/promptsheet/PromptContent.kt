@@ -1,6 +1,8 @@
 package dev.j3pf.rp.ui.promptsheet
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -15,6 +17,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -43,6 +46,7 @@ import dev.j3pf.rp.protocol.Answer
 import dev.j3pf.rp.protocol.Danger
 import dev.j3pf.rp.protocol.Prompt
 import dev.j3pf.rp.protocol.PromptCategory
+import dev.j3pf.rp.protocol.PromptContext
 import dev.j3pf.rp.protocol.PromptKind
 import dev.j3pf.rp.protocol.PromptOption
 import dev.j3pf.rp.protocol.QuestionAnswer
@@ -196,6 +200,128 @@ private fun PromptHeader(p: Prompt) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+    p.context?.let { ctx ->
+        val sections = remember(ctx) { extractPromptContextSections(ctx) }
+        if (sections.isNotEmpty()) {
+            PromptContextCard(
+                promptId = p.promptId,
+                sections = sections,
+            )
+        }
+    }
+}
+
+internal enum class PromptContextTone {
+    NEUTRAL,
+    WARNING,
+    ACCENT,
+}
+
+internal data class PromptContextSection(
+    val label: String,
+    val body: String,
+    val tone: PromptContextTone = PromptContextTone.NEUTRAL,
+)
+
+/**
+ * Extracts only clearly unsealed, non-blank context sections in canonical display order.
+ * Any still-sealed field returns null from `clearText` and is omitted fail-closed.
+ */
+internal fun extractPromptContextSections(context: PromptContext?): List<PromptContextSection> {
+    if (context == null) return emptyList()
+    return buildList {
+        context.happeningText?.let {
+            add(PromptContextSection(label = "Qué está pasando", body = it, tone = PromptContextTone.NEUTRAL))
+        }
+        context.doneText?.let {
+            add(PromptContextSection(label = "Qué se hizo", body = it, tone = PromptContextTone.NEUTRAL))
+        }
+        context.riskText?.let {
+            add(PromptContextSection(label = "Riesgo", body = it, tone = PromptContextTone.WARNING))
+        }
+        context.recommendationText?.let {
+            add(PromptContextSection(label = "Recomendación", body = it, tone = PromptContextTone.ACCENT))
+        }
+        context.ifUnansweredText?.let {
+            add(PromptContextSection(label = "Si no respondes", body = it, tone = PromptContextTone.NEUTRAL))
+        }
+    }
+}
+
+@Composable
+internal fun PromptContextCard(
+    promptId: String,
+    sections: List<PromptContextSection>,
+    modifier: Modifier = Modifier,
+) {
+    if (sections.isEmpty()) return
+    val surfaces = MaterialTheme.colorScheme.rpSurfaces
+    val semantic = MaterialTheme.colorScheme.rpSemantic
+    var expanded by rememberSaveable(promptId) { mutableStateOf(true) }
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RpShapes.card,
+        color = surfaces.insetBlock,
+        border = BorderStroke(1.dp, surfaces.hairline),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RpShapes.extraSmall)
+                        .clickable { expanded = !expanded }
+                        .padding(vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Contexto",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = if (expanded) "Ocultar" else "Mostrar (${sections.size})",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            AnimatedVisibility(visible = expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    sections.forEachIndexed { idx, section ->
+                        if (idx > 0) {
+                            HorizontalDivider(color = surfaces.hairline.copy(alpha = 0.7f))
+                        }
+                        val labelColor =
+                            when (section.tone) {
+                                PromptContextTone.WARNING -> semantic.warning
+                                PromptContextTone.ACCENT -> MaterialTheme.colorScheme.primary
+                                PromptContextTone.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = section.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = labelColor,
+                            )
+                            Text(
+                                text = section.body,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

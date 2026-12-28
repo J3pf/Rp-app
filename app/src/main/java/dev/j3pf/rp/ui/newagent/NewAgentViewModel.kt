@@ -69,12 +69,14 @@ class NewAgentViewModel
             val host = hosts.hosts.value[id]
             val initialPath = host?.roots?.firstOrNull().orEmpty()
             val initialLauncher = host?.defaultLauncher ?: host?.launchers?.firstOrNull()
+            val preservedPrompt = form.value.initialPrompt
             form.value =
                 NewAgentForm(
                     machineId = id,
                     path = initialPath,
                     launcher = initialLauncher,
                     backend = host?.defaultBackend,
+                    initialPrompt = preservedPrompt,
                 )
             loadDirs(initialPath)
             if (host?.backends?.herdr != null) loadLayout()
@@ -210,6 +212,13 @@ class NewAgentViewModel
         fun setName(v: String) = form.update { it.copy(name = v) }
 
         fun setPrompt(v: String) = form.update { it.copy(initialPrompt = v) }
+
+        fun seedInitialPrompt(v: String) {
+            val trimmed = v.trim()
+            if (trimmed.isNotEmpty()) {
+                form.update { cur -> if (cur.initialPrompt.isBlank()) cur.copy(initialPrompt = trimmed) else cur }
+            }
+        }
 
         fun setContinueLast(enabled: Boolean) =
             form.update {
