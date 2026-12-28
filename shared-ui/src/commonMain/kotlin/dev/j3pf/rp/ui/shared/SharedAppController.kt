@@ -23,6 +23,8 @@ import dev.j3pf.rp.client.ws.RelayMessageBus
 import dev.j3pf.rp.client.ws.RelaySocketDriver
 import dev.j3pf.rp.client.ws.RelaySocketListener
 import dev.j3pf.rp.client.ws.RelayWsClient
+import dev.j3pf.rp.data.chat.HeldDraftNotices
+import dev.j3pf.rp.data.chat.HeldDraftReconciler
 import dev.j3pf.rp.data.crypto.DeviceKeyStore
 import dev.j3pf.rp.data.crypto.E2eContentHub
 import dev.j3pf.rp.data.crypto.MachineKeyCache
@@ -30,6 +32,10 @@ import dev.j3pf.rp.data.crypto.PromptAnswerSealResult
 import dev.j3pf.rp.data.crypto.SealResult
 import dev.j3pf.rp.data.crypto.loadOrCreateDeviceIdentity
 import dev.j3pf.rp.data.crypto.userMessage
+import dev.j3pf.rp.data.db.InMemoryAgentSeenStore
+import dev.j3pf.rp.data.db.InMemoryChatQueueStore
+import dev.j3pf.rp.data.db.InMemoryDraftStore
+import dev.j3pf.rp.data.db.InMemoryHeldDraftStore
 import dev.j3pf.rp.data.net.AnswerOutcome
 import dev.j3pf.rp.data.net.ApiResult
 import dev.j3pf.rp.data.net.ConnState
@@ -38,8 +44,12 @@ import dev.j3pf.rp.data.net.WsReply
 import dev.j3pf.rp.data.net.isRfc1918PrivateIpv4
 import dev.j3pf.rp.data.pairing.PairingQr
 import dev.j3pf.rp.data.pairing.PairingQrParser
+import dev.j3pf.rp.data.ports.AgentSeenStore
 import dev.j3pf.rp.data.ports.BiometricAuthResult
 import dev.j3pf.rp.data.ports.BiometricAuthorizer
+import dev.j3pf.rp.data.ports.ChatQueueStore
+import dev.j3pf.rp.data.ports.DraftStore
+import dev.j3pf.rp.data.ports.HeldDraftStore
 import dev.j3pf.rp.data.ports.SecretStore
 import dev.j3pf.rp.data.ports.SettingsStore
 import dev.j3pf.rp.data.repo.AppSettings
@@ -138,6 +148,7 @@ import dev.j3pf.rp.ui.agents.MachineGroup
 import dev.j3pf.rp.ui.agents.indexOpenPromptsByAgent
 import dev.j3pf.rp.ui.agents.sortAgentsWithinGroup
 import dev.j3pf.rp.ui.chat.DeliveryChoice
+import dev.j3pf.rp.ui.chat.MessageQueueHelper
 import dev.j3pf.rp.ui.mesh.LiveCommBubble
 import dev.j3pf.rp.ui.mesh.MeshConversationDetail
 import dev.j3pf.rp.ui.mesh.MeshGroupChip
@@ -195,6 +206,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.jsonObject
 
 /** Default [BiometricAuthorizer] for non-device/headless environments. */
@@ -235,6 +247,10 @@ class SharedAppController(
     private val onSessionClearedPlatform: () -> Unit = {},
     private val onOpenSystemSettingsPlatform: (() -> Unit)? = null,
     val showBatterySettings: Boolean = true,
+    val draftStore: DraftStore = InMemoryDraftStore(),
+    val heldDraftStore: HeldDraftStore = InMemoryHeldDraftStore(),
+    val agentSeenStore: AgentSeenStore = InMemoryAgentSeenStore(),
+    val chatQueueStore: ChatQueueStore = InMemoryChatQueueStore(),
 ) {
     private val directoryUsableHandler: () -> Unit = { sendAppHello() }
 
@@ -289,6 +305,43 @@ class SharedAppController(
     val currentRoute: StateFlow<Any> = _currentRoute.asStateFlow()
     private val backStack = mutableListOf<Any>()
     private val drafts = mutableMapOf<String, String>()
+    private val draftFlows = mutableMapOf<String, MutableStateFlow<String>>()
+    private val queueFlows = mutableMapOf<String, MutableStateFlow<List<String>>>()
+    private val queueCollectorJobs = mutableMapOf<String, Job>()
+    private val sessionWatcherJobs = mutableMapOf<String, Job>()
+    private val suppressedAutoFlushAgents = mutableSetOf<String>()
+    private val heldDraftReconciler = HeldDraftReconciler(heldDraftStore)
+
+    private fun currentRelayId(): String = secrets.current()?.relayId ?: DEFAULT_LOCAL_RELAY_ID
+
+    fun observeDraft(agentId: String): StateFlow<String> {
+        val (flow, needsHydrate) =
+            storeLock.withLock {
+                val existing = draftFlows[agentId]
+                if (existing != null) {
+                    existing to false
+                } else {
+                    val created = MutableStateFlow(drafts[agentId].orEmpty())
+                    draftFlows[agentId] = created
+                    created to drafts[agentId].isNullOrEmpty()
+                }
+            }
+        if (needsHydrate) {
+            val relayId = currentRelayId()
+            scope.launch {
+                val persisted = draftStore.get(relayId, agentId)?.text.orEmpty()
+                if (persisted.isNotEmpty()) {
+                    storeLock.withLock {
+                        if (drafts[agentId].isNullOrEmpty()) {
+                            drafts[agentId] = persisted
+                            flow.value = persisted
+                        }
+                    }
+                }
+            }
+        }
+        return flow.asStateFlow()
+    }
 
     fun getDraft(agentId: String): String = storeLock.withLock { drafts[agentId].orEmpty() }
 
@@ -296,13 +349,221 @@ class SharedAppController(
         agentId: String,
         text: String,
     ) {
-        storeLock.withLock {
+        val flow =
+            storeLock.withLock {
+                if (text.isBlank()) {
+                    drafts.remove(agentId)
+                } else {
+                    drafts[agentId] = text
+                }
+                draftFlows.getOrPut(agentId) { MutableStateFlow("") }
+            }
+        flow.value = text
+        val relayId = currentRelayId()
+        scope.launch {
             if (text.isBlank()) {
-                drafts.remove(agentId)
+                draftStore.delete(relayId, agentId)
             } else {
-                drafts[agentId] = text
+                draftStore.put(relayId, agentId, text, currentTimeMillis())
             }
         }
+    }
+
+    private suspend fun restoreRestoredDrafts(
+        agentId: String,
+        restoredTexts: List<String>,
+        notice: String?,
+        onRestoreDraft: (String) -> Unit = {},
+    ) {
+        if (restoredTexts.isEmpty()) return
+        val next =
+            storeLock.withLock {
+                val current = drafts[agentId].orEmpty()
+                val merged = HeldDraftReconciler.prependRestoredToDraft(restoredTexts, current)
+                if (merged.isBlank()) {
+                    drafts.remove(agentId)
+                } else {
+                    drafts[agentId] = merged
+                }
+                draftFlows.getOrPut(agentId) { MutableStateFlow("") }.value = merged
+                merged
+            }
+        val relayId = currentRelayId()
+        if (next.isBlank()) {
+            draftStore.delete(relayId, agentId)
+        } else {
+            draftStore.put(relayId, agentId, next, currentTimeMillis())
+        }
+        onRestoreDraft(next)
+        if (!notice.isNullOrBlank()) {
+            _actionMessage.value = notice
+        }
+    }
+
+    fun observeQueuedMessages(agentId: String): StateFlow<List<String>> {
+        val (flow, needsStart) =
+            storeLock.withLock {
+                val existing = queueFlows[agentId]
+                if (existing != null) {
+                    existing to false
+                } else {
+                    val created = MutableStateFlow<List<String>>(emptyList())
+                    queueFlows[agentId] = created
+                    created to true
+                }
+            }
+        if (needsStart) {
+            val relayId = currentRelayId()
+            val collector =
+                scope.launch {
+                    val initial = chatQueueStore.list(relayId, agentId)
+                    if (initial.isNotEmpty() && flow.value.isEmpty()) {
+                        flow.value = initial
+                    }
+                    chatQueueStore.observe(relayId, agentId).collect { persisted ->
+                        flow.value = persisted
+                    }
+                }
+            storeLock.withLock {
+                queueCollectorJobs.put(agentId, collector)?.cancel()
+            }
+        }
+        return flow.asStateFlow()
+    }
+
+    fun enqueueChatMessage(
+        agentId: String,
+        text: String,
+    ) {
+        val flow =
+            storeLock.withLock {
+                suppressedAutoFlushAgents.remove(agentId)
+                queueFlows.getOrPut(agentId) { MutableStateFlow(emptyList()) }
+            }
+        val next = MessageQueueHelper.enqueue(flow.value, text)
+        flow.value = next
+        val relayId = currentRelayId()
+        scope.launch {
+            chatQueueStore.replace(relayId, agentId, next, currentTimeMillis())
+        }
+    }
+
+    fun editQueuedMessage(
+        agentId: String,
+        index: Int,
+    ) {
+        val flow = storeLock.withLock { queueFlows.getOrPut(agentId) { MutableStateFlow(emptyList()) } }
+        val (popped, rest) = MessageQueueHelper.popAt(flow.value, index)
+        flow.value = rest
+        val relayId = currentRelayId()
+        scope.launch {
+            chatQueueStore.replace(relayId, agentId, rest, currentTimeMillis())
+        }
+        if (popped != null) {
+            val merged = MessageQueueHelper.putAheadOfDraft(popped, getDraft(agentId))
+            setDraft(agentId, merged)
+        }
+    }
+
+    fun removeQueuedMessage(
+        agentId: String,
+        index: Int,
+    ) {
+        val flow = storeLock.withLock { queueFlows.getOrPut(agentId) { MutableStateFlow(emptyList()) } }
+        val (_, rest) = MessageQueueHelper.popAt(flow.value, index)
+        flow.value = rest
+        val relayId = currentRelayId()
+        scope.launch {
+            chatQueueStore.replace(relayId, agentId, rest, currentTimeMillis())
+        }
+    }
+
+    /**
+     * Safe Stop: rescues all pending queued follow-ups back into the composer (preserving order),
+     * suppresses auto-flush for the aborted turn, and sends abort to the agent.
+     */
+    fun safeStopChat(session: ChatSession) {
+        val agentId = session.agentId
+        val rescued =
+            storeLock.withLock {
+                suppressedAutoFlushAgents.add(agentId)
+                val flow = queueFlows.getOrPut(agentId) { MutableStateFlow(emptyList()) }
+                val items = flow.value
+                flow.value = emptyList()
+                items
+            }
+        val relayId = currentRelayId()
+        scope.launch {
+            chatQueueStore.clearAgent(relayId, agentId)
+        }
+        if (rescued.isNotEmpty()) {
+            val merged = MessageQueueHelper.rescueAllAheadOfDraft(rescued, getDraft(agentId))
+            setDraft(agentId, merged)
+        }
+        session.abort()
+    }
+
+    fun sendQueuedMessageNow(
+        session: ChatSession,
+        index: Int,
+        choice: DeliveryChoice,
+        agent: AgentSummary? = _agents.value.firstOrNull { it.agentId == session.agentId },
+    ) {
+        val agentId = session.agentId
+        val flow = storeLock.withLock { queueFlows.getOrPut(agentId) { MutableStateFlow(emptyList()) } }
+        val (popped, rest) = MessageQueueHelper.popAt(flow.value, index)
+        flow.value = rest
+        val relayId = currentRelayId()
+        val picked = popped ?: return
+        scope.launch {
+            chatQueueStore.replace(relayId, agentId, rest, currentTimeMillis())
+            withTimeoutOrNull(800L) { session.abortAndWait() }
+            delay(160L)
+            sendChatMessage(
+                session = session,
+                text = picked,
+                choice = choice,
+                workingDelivery = Delivery.AUTO,
+                working = false,
+                agent = agent,
+                onSent = {},
+            )
+        }
+    }
+
+    fun flushNextQueuedIfIdle(
+        session: ChatSession,
+        choice: DeliveryChoice,
+        agent: AgentSummary? = _agents.value.firstOrNull { it.agentId == session.agentId },
+    ) {
+        val agentId = session.agentId
+        val status = agent?.status
+        val busy = status == AgentStatus.WORKING || status == AgentStatus.COMPACTING
+        if (busy || agent?.online != true) return
+        val popped =
+            storeLock.withLock {
+                if (agentId in suppressedAutoFlushAgents) return@withLock null
+                val flow = queueFlows[agentId] ?: return@withLock null
+                if (flow.value.isEmpty()) return@withLock null
+                val (head, rest) = MessageQueueHelper.popAt(flow.value, 0)
+                flow.value = rest
+                head to rest
+            } ?: return
+        val (head, rest) = popped
+        val text = head ?: return
+        val relayId = currentRelayId()
+        scope.launch {
+            chatQueueStore.replace(relayId, agentId, rest, currentTimeMillis())
+        }
+        sendChatMessage(
+            session = session,
+            text = text,
+            choice = choice,
+            workingDelivery = Delivery.AUTO,
+            working = false,
+            agent = agent,
+            onSent = {},
+        )
     }
 
     private val _archivedAgents = MutableStateFlow<List<ArchivedAgentSummary>>(emptyList())
@@ -592,8 +853,49 @@ class SharedAppController(
                     storeLock.withLock { activeChatSessions[agentId] = session }
                 }
             },
-            onStart = { it.start() },
+            onStart = { session ->
+                session.start()
+                val agentId = session.agentId
+                val watcher =
+                    scope.launch {
+                        launch {
+                            session.historySnapshots.collect { snapshot ->
+                                val reconciled =
+                                    heldDraftReconciler.reconcileOnHistorySnapshot(
+                                        relayId = currentRelayId(),
+                                        agentId = agentId,
+                                        snapshotItems = snapshot.items,
+                                    )
+                                if (reconciled.hasRestored) {
+                                    restoreRestoredDrafts(agentId, reconciled.restoredTexts, reconciled.notice)
+                                }
+                            }
+                        }
+                        launch {
+                            session.rejectedAcks.collect { ack ->
+                                val reconciled = heldDraftReconciler.onAsyncAck(ack)
+                                if (reconciled.hasRestored) {
+                                    val mapped = ack.error?.takeIf { it.isNotBlank() }?.let(::mapSendErrorCode)
+                                    if (ack.error == "interactive_unavailable" || ack.error == "herdr_unavailable") {
+                                        _interactiveUnavailable.value = true
+                                    }
+                                    restoreRestoredDrafts(
+                                        agentId = agentId,
+                                        restoredTexts = reconciled.restoredTexts,
+                                        notice = mapped ?: reconciled.notice,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                storeLock.withLock {
+                    sessionWatcherJobs.put(agentId, watcher)?.cancel()
+                }
+            },
             onStop = { session ->
+                storeLock.withLock {
+                    sessionWatcherJobs.remove(session.agentId)?.cancel()
+                }
                 session.stop()
                 val finalState = session.state.value
                 storeLock.withLock {
@@ -631,7 +933,20 @@ class SharedAppController(
                             outboxStore.clear()
                             pendingPromptAnswers.clear()
                             drafts.clear()
+                            draftFlows.values.forEach { it.value = "" }
+                            draftFlows.clear()
+                            queueCollectorJobs.values.forEach { it.cancel() }
+                            queueCollectorJobs.clear()
+                            queueFlows.values.forEach { it.value = emptyList() }
+                            queueFlows.clear()
+                            sessionWatcherJobs.values.forEach { it.cancel() }
+                            sessionWatcherJobs.clear()
+                            suppressedAutoFlushAgents.clear()
                         }
+                        draftStore.clearAll()
+                        heldDraftStore.clearAll()
+                        agentSeenStore.clearAll()
+                        chatQueueStore.clearAll()
                         _machines.value = emptyList()
                         _agents.value = emptyList()
                         _openPrompts.value = emptyList()
@@ -800,12 +1115,21 @@ class SharedAppController(
             }
         }
         scope.launch {
+            var wasConnected = false
             connState.collect { st ->
                 if (st == ConnState.Connected) {
+                    wasConnected = true
                     chatDeliveryPolicy.flushOutbox()
                     flushPendingPromptAnswers()
                     if (_currentRoute.value is MeshRoute) {
                         sendMeshSubscribe(_meshState.value.selectedMachineId)
+                    }
+                } else if (wasConnected) {
+                    wasConnected = false
+                    val activeIds = storeLock.withLock { activeChatSessions.keys.toList() }
+                    val relayId = currentRelayId()
+                    activeIds.forEach { id ->
+                        heldDraftReconciler.markTransportDropped(relayId, id)
                     }
                 }
             }
@@ -1789,33 +2113,36 @@ class SharedAppController(
 
     // ───────────────────────────── Chat & Diff ─────────────────────────────
 
-    private fun handleSendErrorCode(errorCode: String) {
+    private fun mapSendErrorCode(errorCode: String): String? =
         when (errorCode) {
-            "agent_blocked" -> {
-                _actionMessage.value = "El agente espera un diálogo en la terminal; el mensaje quedó en cola"
-            }
-
-            "interactive_unavailable" -> {
-                _interactiveUnavailable.value = true
-                _actionMessage.value = "No se pudo teclear en la terminal: el mensaje no autoriza acciones en Auto"
-            }
-
-            "herdr_unavailable" -> {
-                _interactiveUnavailable.value = true
-                _actionMessage.value = "herdr no está disponible en esa PC"
-            }
-
-            "e2e_unseal_failed" -> {
-                _actionMessage.value =
-                    "El agente no pudo descifrar el mensaje (clave E2E desfasada o E2E desactivado en la PC). Revisa /rp e2e o re-empareja."
-            }
-
-            else -> {
-                if (errorCode.isNotBlank()) {
-                    _actionMessage.value = errorCode
-                }
-            }
+            "agent_blocked" -> "El agente espera un diálogo en la terminal; el mensaje quedó en cola"
+            "interactive_unavailable" -> "No se pudo teclear en la terminal: el mensaje no autoriza acciones en Auto"
+            "herdr_unavailable" -> "herdr no está disponible en esa PC"
+            "e2e_unseal_failed" ->
+                "El agente no pudo descifrar el mensaje (clave E2E desfasada o E2E desactivado en la PC). Revisa /rp e2e o re-empareja."
+            else -> null
         }
+
+    private fun handleSendErrorCode(errorCode: String) {
+        if (errorCode == "interactive_unavailable" || errorCode == "herdr_unavailable") {
+            _interactiveUnavailable.value = true
+        }
+        val mapped = mapSendErrorCode(errorCode)
+        if (mapped != null) {
+            _actionMessage.value = mapped
+            return
+        }
+        val normalized = errorCode.trim()
+        val isGenericReject =
+            normalized.isEmpty() ||
+                normalized.equals("rejected", ignoreCase = true) ||
+                normalized.equals("rechazado", ignoreCase = true)
+        _actionMessage.value =
+            if (isGenericReject) {
+                HeldDraftNotices.DELIVERY_FAILED
+            } else {
+                "${HeldDraftNotices.DELIVERY_FAILED}: $normalized"
+            }
     }
 
     fun sendChatMessage(
@@ -1826,7 +2153,9 @@ class SharedAppController(
         working: Boolean,
         agent: AgentSummary? = _agents.value.firstOrNull { it.agentId == session.agentId },
         onSent: () -> Unit = {},
+        onRestoreDraft: (String) -> Unit = {},
         asCommandOverride: Boolean? = null,
+        holdDraft: Boolean = true,
     ) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
@@ -1839,6 +2168,7 @@ class SharedAppController(
                 else -> DeliveryMethod.AUTO
             }
         val delivery = if (working) workingDelivery else Delivery.AUTO
+        storeLock.withLock { suppressedAutoFlushAgents.remove(session.agentId) }
         scope.launch {
             if (requiresChatSendAuth(agent, choice)) {
                 when (biometricAuthorizer.authenticate("Enviar como tecleado", "Este mensaje autoriza acciones en modo Auto")) {
@@ -1854,6 +2184,17 @@ class SharedAppController(
                     }
                 }
             }
+            val clientMsgId = newId()
+            if (holdDraft) {
+                heldDraftReconciler.holdBeforeSend(
+                    relayId = currentRelayId(),
+                    agentId = session.agentId,
+                    clientMsgId = clientMsgId,
+                    text = text,
+                    visibleItems = session.state.value.items,
+                    now = currentTimeMillis(),
+                )
+            }
             onSent()
             _interactiveUnavailable.value = false
             when (
@@ -1863,19 +2204,49 @@ class SharedAppController(
                         delivery = delivery,
                         method = method,
                         asCommand = asCommand,
+                        clientMsgId = clientMsgId,
                     )
             ) {
-                is SendResult.Failed -> handleSendErrorCode(res.reason)
+                is SendResult.Failed -> {
+                    if (holdDraft) {
+                        val reconciled = heldDraftReconciler.onSendResult(clientMsgId, res)
+                        if (reconciled.hasRestored) {
+                            restoreRestoredDrafts(
+                                agentId = session.agentId,
+                                restoredTexts = reconciled.restoredTexts,
+                                notice = null,
+                                onRestoreDraft = onRestoreDraft,
+                            )
+                        }
+                    }
+                    handleSendErrorCode(res.reason)
+                }
+
                 is SendResult.Delivered -> {
+                    val reconciled = if (holdDraft) heldDraftReconciler.onSendResult(clientMsgId, res) else null
+                    if (reconciled != null && reconciled.hasRestored) {
+                        restoreRestoredDrafts(
+                            agentId = session.agentId,
+                            restoredTexts = reconciled.restoredTexts,
+                            notice = null,
+                            onRestoreDraft = onRestoreDraft,
+                        )
+                    }
                     val err = res.ack?.error
                     if (!err.isNullOrBlank()) {
                         handleSendErrorCode(err)
+                    } else if (res.ack?.isFailure == true) {
+                        _actionMessage.value = HeldDraftNotices.DELIVERY_FAILED
                     } else if (res.ack?.disposition == "typed_after_dialog") {
                         _actionMessage.value = "Se enviará al cerrarse el diálogo"
                     }
                 }
 
-                SendResult.Queued -> {}
+                SendResult.Queued -> {
+                    if (holdDraft) {
+                        heldDraftReconciler.onSendResult(clientMsgId, SendResult.Queued)
+                    }
+                }
             }
         }
     }
@@ -3383,6 +3754,10 @@ class SharedAppController(
         scope.launch { settingsStore.setAgentsGroupByProject(next) }
     }
 
+    fun setShowThinkingByDefault(enabled: Boolean) {
+        scope.launch { settingsStore.setShowThinkingByDefault(enabled) }
+    }
+
     fun togglePinAgent(agentId: String) {
         val isPinned = agentId in _settings.value.pinnedAgents
         scope.launch { settingsStore.setAgentPinned(agentId, !isPinned) }
@@ -3417,6 +3792,7 @@ class SharedAppController(
 
     companion object {
         const val APP_VERSION = "0.13.0"
+        private const val DEFAULT_LOCAL_RELAY_ID = "local"
         private const val MAX_PENDING_PROMPT_ANSWERS = 32
         const val SOLO_GROUP_ID = "solo"
         internal const val MAX_CACHED_CHAT_HISTORIES = 8

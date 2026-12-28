@@ -106,6 +106,7 @@ fun ChatItemView(
     onAnswerPrompt: (Prompt, Answer) -> Unit,
     spacingMode: String = "normal",
     onRetryUserMessage: ((UserMsg) -> Unit)? = null,
+    showThinkingByDefault: Boolean = false,
 ) {
     ChatItemView(
         item = item,
@@ -114,6 +115,7 @@ fun ChatItemView(
         onAnswerPrompt = onAnswerPrompt,
         spacingMode = spacingMode,
         onRetryUserMessage = onRetryUserMessage,
+        showThinkingByDefault = showThinkingByDefault,
     )
 }
 
@@ -128,6 +130,7 @@ fun ChatItemView(
     resolveAttachmentThumbnail: (String) -> ImageBitmap? = { null },
     onOpenAttachmentImage: ((AttachmentRef) -> Unit)? = null,
     onRequestBlobThumbnail: (blobId: String, sha256: String?) -> Unit = { _, _ -> },
+    showThinkingByDefault: Boolean = false,
 ) {
     when (item) {
         is UserMsg ->
@@ -147,6 +150,7 @@ fun ChatItemView(
                 resolveAttachmentThumbnail = resolveAttachmentThumbnail,
                 onOpenAttachmentImage = onOpenAttachmentImage,
                 onRequestBlobThumbnail = onRequestBlobThumbnail,
+                showThinkingByDefault = showThinkingByDefault,
             )
         is PromptCard -> PromptCardView(item, busyPromptId == item.prompt.promptId, onAnswerPrompt)
         is SystemNote -> SystemNoteView(item, spacingMode)
@@ -360,6 +364,7 @@ private fun AssistantBubble(
     resolveAttachmentThumbnail: (String) -> ImageBitmap? = { null },
     onOpenAttachmentImage: ((AttachmentRef) -> Unit)? = null,
     onRequestBlobThumbnail: (blobId: String, sha256: String?) -> Unit = { _, _ -> },
+    showThinkingByDefault: Boolean = false,
 ) {
     val blockSpacing =
         when (spacingMode) {
@@ -510,6 +515,7 @@ private fun AssistantBubble(
                             key = "${m.key}-$idx",
                             spacingMode = spacingMode,
                             isStreaming = m.streaming,
+                            showThinkingByDefault = showThinkingByDefault,
                         )
                     }
                     idx++
@@ -794,14 +800,73 @@ private fun ToolCallSlot(
     }
 }
 
+internal data class ThinkingFoldState(
+    val open: Boolean,
+    val userManuallyToggled: Boolean = false,
+    val wasStreaming: Boolean = false,
+)
+
+internal object ThinkingFoldLogic {
+    fun initial(
+        isStreaming: Boolean,
+        showThinkingByDefault: Boolean,
+    ): ThinkingFoldState =
+        ThinkingFoldState(
+            open = isStreaming || showThinkingByDefault,
+            userManuallyToggled = false,
+            wasStreaming = isStreaming,
+        )
+
+    fun onUserToggle(state: ThinkingFoldState): ThinkingFoldState =
+        state.copy(
+            open = !state.open,
+            userManuallyToggled = true,
+        )
+
+    fun onUpdate(
+        state: ThinkingFoldState,
+        isStreaming: Boolean,
+        showThinkingByDefault: Boolean,
+    ): ThinkingFoldState {
+        val nextOpen =
+            when {
+                state.userManuallyToggled -> state.open
+                isStreaming -> true
+                else -> showThinkingByDefault
+            }
+        return state.copy(
+            open = nextOpen,
+            wasStreaming = isStreaming,
+        )
+    }
+}
+
 @Composable
 private fun ThinkingBlock(
     text: String,
     key: String,
     spacingMode: String = "normal",
     isStreaming: Boolean = false,
+    showThinkingByDefault: Boolean = false,
 ) {
-    var open by rememberSaveable(key) { mutableStateOf(true) }
+    var open by rememberSaveable(key) { mutableStateOf(isStreaming || showThinkingByDefault) }
+    var userManuallyToggled by rememberSaveable("$key:manual") { mutableStateOf(false) }
+    var wasStreaming by remember(key) { mutableStateOf(isStreaming) }
+    LaunchedEffect(isStreaming, showThinkingByDefault) {
+        val next =
+            ThinkingFoldLogic.onUpdate(
+                state =
+                    ThinkingFoldState(
+                        open = open,
+                        userManuallyToggled = userManuallyToggled,
+                        wasStreaming = wasStreaming,
+                    ),
+                isStreaming = isStreaming,
+                showThinkingByDefault = showThinkingByDefault,
+            )
+        open = next.open
+        wasStreaming = next.wasStreaming
+    }
     val vPad =
         when (spacingMode) {
             "compact" -> 2.dp
@@ -835,8 +900,18 @@ private fun ThinkingBlock(
             modifier =
                 Modifier
                     .clip(RoundedCornerShape(6.dp))
-                    .clickable { open = !open }
-                    .padding(vertical = 2.dp),
+                    .clickable {
+                        val toggled =
+                            ThinkingFoldLogic.onUserToggle(
+                                ThinkingFoldState(
+                                    open = open,
+                                    userManuallyToggled = userManuallyToggled,
+                                    wasStreaming = wasStreaming,
+                                ),
+                            )
+                        open = toggled.open
+                        userManuallyToggled = toggled.userManuallyToggled
+                    }.padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {

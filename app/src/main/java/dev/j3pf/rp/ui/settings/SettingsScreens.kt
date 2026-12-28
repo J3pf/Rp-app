@@ -38,6 +38,7 @@ fun SettingsScreen(
         onSelectFontScale = vm::setChatFontScale,
         onSelectMessageSpacing = vm::setChatMessageSpacing,
         onSelectMultitaskGrouping = vm::setMultitaskGrouping,
+        onToggleShowThinkingByDefault = vm::setShowThinkingByDefault,
         onLogout = { vm.logout(onLoggedOut) },
         versionName = BuildConfig.VERSION_NAME,
         onRepair = onRepair,

@@ -48,8 +48,10 @@ import dev.j3pf.rp.protocol.PromptOption
 import dev.j3pf.rp.protocol.QuestionAnswer
 import dev.j3pf.rp.protocol.QuestionDef
 import dev.j3pf.rp.protocol.TextOrSealed
+import dev.j3pf.rp.ui.components.FreshInteractionGuard
 import dev.j3pf.rp.ui.components.RpMarkdown
 import dev.j3pf.rp.ui.components.TagChip
+import dev.j3pf.rp.ui.components.rememberFreshInteractionGuard
 import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
 import dev.j3pf.rp.ui.theme.RpShapes
 import dev.j3pf.rp.ui.theme.rpSemantic
@@ -92,6 +94,18 @@ fun PromptContent(
     onAnswer: (Answer) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val targetKey =
+        listOf(
+            prompt.promptId,
+            prompt.kind,
+            prompt.category,
+            prompt.options.size,
+            prompt.questions?.size ?: 0,
+        )
+    val interactionGuard = rememberFreshInteractionGuard(targetKey)
+    val guardedOnAnswer: (Answer) -> Unit = { answer ->
+        interactionGuard.tryAccept(targetKey) { onAnswer(answer) }
+    }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         when (promptRenderMode(prompt)) {
             PromptRenderMode.REDACTED -> {
@@ -100,28 +114,28 @@ fun PromptContent(
             }
             PromptRenderMode.REVIEW_CONSENT -> {
                 // Superficie propia: no comparte header ni botones con la hoja de permisos de herramientas.
-                ReviewConsentBody(prompt, busy, onAnswer)
+                ReviewConsentBody(prompt, busy, guardedOnAnswer)
                 return@Column
             }
             PromptRenderMode.QUESTIONNAIRE -> {
                 PromptHeader(prompt)
-                QuestionnaireBody(prompt.promptId, prompt.questions!!, busy, onAnswer)
+                QuestionnaireBody(prompt.promptId, prompt.questions!!, busy, interactionGuard, onAnswer)
             }
             PromptRenderMode.PERMISSION -> {
                 PromptHeader(prompt)
-                PermissionBody(prompt, busy, onAnswer)
+                PermissionBody(prompt, busy, guardedOnAnswer)
             }
             PromptRenderMode.CONFIRM -> {
                 PromptHeader(prompt)
-                ConfirmBody(busy, onAnswer)
+                ConfirmBody(busy, guardedOnAnswer)
             }
             PromptRenderMode.INPUT -> {
                 PromptHeader(prompt)
-                InputBody(prompt.placeholder, busy, onAnswer)
+                InputBody(prompt.placeholder, busy, guardedOnAnswer)
             }
             PromptRenderMode.SELECT -> {
                 PromptHeader(prompt)
-                SelectBody(prompt, busy, onAnswer)
+                SelectBody(prompt, busy, guardedOnAnswer)
             }
         }
     }
@@ -568,6 +582,7 @@ private fun QuestionnaireBody(
     promptId: String,
     questions: List<QuestionDef>,
     busy: Boolean,
+    interactionGuard: FreshInteractionGuard,
     onAnswer: (Answer) -> Unit,
 ) {
     if (questions.isEmpty()) return
@@ -580,6 +595,8 @@ private fun QuestionnaireBody(
 
     val safePage = page.coerceIn(0, questions.lastIndex)
     val q = questions[safePage]
+    val pageTargetKey = listOf("questionnaire", promptId, safePage, q.options.size)
+    interactionGuard.observeTarget(pageTargetKey)
     val sel = selected[safePage].orEmpty()
     val answered = sel.isNotEmpty() || !texts[safePage].isNullOrBlank()
 
@@ -676,11 +693,13 @@ private fun QuestionnaireBody(
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
         OutlinedButton(
             onClick = {
-                if (safePage > 0) {
-                    page = safePage - 1
-                    focused = null
-                } else {
-                    onAnswer(Answer.Cancelled)
+                interactionGuard.tryAccept(pageTargetKey) {
+                    if (safePage > 0) {
+                        page = safePage - 1
+                        focused = null
+                    } else {
+                        onAnswer(Answer.Cancelled)
+                    }
                 }
             },
             enabled = !busy,
@@ -692,8 +711,10 @@ private fun QuestionnaireBody(
         if (safePage < questions.size - 1) {
             Button(
                 onClick = {
-                    page = safePage + 1
-                    focused = null
+                    interactionGuard.tryAccept(pageTargetKey) {
+                        page = safePage + 1
+                        focused = null
+                    }
                 },
                 enabled = !busy && answered,
                 shape = RpShapes.pill,
@@ -707,18 +728,20 @@ private fun QuestionnaireBody(
                 }
             Button(
                 onClick = {
-                    onAnswer(
-                        Answer.questionnaire(
-                            questions.indices.map { i ->
-                                val ids = selected[i].orEmpty()
-                                if (ids.isNotEmpty()) {
-                                    QuestionAnswer(i, optionIds = ids)
-                                } else {
-                                    QuestionAnswer(i, text = texts[i].orEmpty())
-                                }
-                            },
-                        ),
-                    )
+                    interactionGuard.tryAccept(pageTargetKey) {
+                        onAnswer(
+                            Answer.questionnaire(
+                                questions.indices.map { i ->
+                                    val ids = selected[i].orEmpty()
+                                    if (ids.isNotEmpty()) {
+                                        QuestionAnswer(i, optionIds = ids)
+                                    } else {
+                                        QuestionAnswer(i, text = texts[i].orEmpty())
+                                    }
+                                },
+                            ),
+                        )
+                    }
                 },
                 enabled = !busy && answered && allAnswered,
                 shape = RpShapes.pill,

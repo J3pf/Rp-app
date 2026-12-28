@@ -42,9 +42,11 @@ import dev.j3pf.rp.protocol.PromptOption
 import dev.j3pf.rp.ui.components.AppHeader
 import dev.j3pf.rp.ui.components.ColorDot
 import dev.j3pf.rp.ui.components.EmptyState
+import dev.j3pf.rp.ui.components.FreshInteractionGuard
 import dev.j3pf.rp.ui.components.MachineHeroDropdown
 import dev.j3pf.rp.ui.components.SurfaceCard
 import dev.j3pf.rp.ui.components.TagChip
+import dev.j3pf.rp.ui.components.rememberFreshInteractionGuard
 import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
 import dev.j3pf.rp.ui.theme.RpShapes
 import dev.j3pf.rp.ui.theme.rpSemantic
@@ -90,6 +92,8 @@ fun PendingContent(
                 },
             )
         } else {
+            val listTargetKey = state.items.map { Triple(it.prompt.promptId, it.prompt.options.size, it.prompt.kind) }
+            val listGuard = rememberFreshInteractionGuard(listTargetKey)
             LazyColumn(
                 contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -99,6 +103,8 @@ fun PendingContent(
                         item = item,
                         busy = busyPromptId == item.prompt.promptId,
                         onQuickAnswer = onQuickAnswer,
+                        interactionGuard = listGuard,
+                        guardTargetKey = listTargetKey,
                         onClick = { onOpenPrompt(item.prompt.promptId) },
                     )
                 }
@@ -114,9 +120,13 @@ fun PendingRow(
     modifier: Modifier = Modifier,
     busy: Boolean = false,
     onQuickAnswer: ((Prompt, Answer) -> Unit)? = null,
+    interactionGuard: FreshInteractionGuard? = null,
+    guardTargetKey: Any? = null,
     onClick: () -> Unit,
 ) {
     val p = item.prompt
+    val effectiveTargetKey = guardTargetKey ?: Triple(p.promptId, p.options.size, p.kind)
+    val effectiveGuard = interactionGuard ?: rememberFreshInteractionGuard(effectiveTargetKey)
     val isHighDanger = p.danger == Danger.HIGH
     val surfaces = MaterialTheme.colorScheme.rpSurfaces
     val semantic = MaterialTheme.colorScheme.rpSemantic
@@ -236,7 +246,7 @@ fun PendingRow(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Button(
-                                onClick = { onQuickAnswer(p, allowAnswer) },
+                                onClick = { effectiveGuard.tryAccept(effectiveTargetKey) { onQuickAnswer(p, allowAnswer) } },
                                 enabled = !busy,
                                 shape = RpShapes.pill,
                                 colors =
@@ -255,7 +265,11 @@ fun PendingRow(
                             }
                             if (always != null && always != allow) {
                                 FilledTonalButton(
-                                    onClick = { onQuickAnswer(p, Answer.option(always.id)) },
+                                    onClick = {
+                                        effectiveGuard.tryAccept(effectiveTargetKey) {
+                                            onQuickAnswer(p, Answer.option(always.id))
+                                        }
+                                    },
                                     enabled = !busy,
                                     shape = RpShapes.pill,
                                     colors =
@@ -270,7 +284,7 @@ fun PendingRow(
                                 }
                             }
                             OutlinedButton(
-                                onClick = { onQuickAnswer(p, denyAnswer) },
+                                onClick = { effectiveGuard.tryAccept(effectiveTargetKey) { onQuickAnswer(p, denyAnswer) } },
                                 enabled = !busy,
                                 shape = RpShapes.pill,
                                 border = BorderStroke(1.dp, semantic.danger.copy(alpha = 0.5f)),
@@ -289,7 +303,11 @@ fun PendingRow(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Button(
-                                onClick = { onQuickAnswer(p, Answer.confirm(true)) },
+                                onClick = {
+                                    effectiveGuard.tryAccept(effectiveTargetKey) {
+                                        onQuickAnswer(p, Answer.confirm(true))
+                                    }
+                                },
                                 enabled = !busy,
                                 shape = RpShapes.pill,
                                 colors =
@@ -307,7 +325,11 @@ fun PendingRow(
                                 )
                             }
                             OutlinedButton(
-                                onClick = { onQuickAnswer(p, Answer.confirm(false)) },
+                                onClick = {
+                                    effectiveGuard.tryAccept(effectiveTargetKey) {
+                                        onQuickAnswer(p, Answer.confirm(false))
+                                    }
+                                },
                                 enabled = !busy,
                                 shape = RpShapes.pill,
                                 border = BorderStroke(1.dp, surfaces.hairline),

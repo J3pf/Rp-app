@@ -193,6 +193,7 @@ class DataStoreBidirectionalCompatibilityTest {
                 "promptSnippets",
                 "fileViewerFontScale",
                 "agents_group_by_project",
+                "showThinkingByDefault",
             ),
             SettingsKeys.ALL_NAMES.drop(legacyKeys.size),
         )

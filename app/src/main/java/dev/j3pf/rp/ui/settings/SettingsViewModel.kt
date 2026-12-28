@@ -149,6 +149,8 @@ class SettingsViewModel
 
         fun setMultitaskGrouping(mode: String) = viewModelScope.launch { settingsRepo.setMultitaskGrouping(mode) }
 
+        fun setShowThinkingByDefault(enabled: Boolean) = viewModelScope.launch { settingsRepo.setShowThinkingByDefault(enabled) }
+
         // ───────────────────────────── Notificaciones ─────────────────────────────
 
         fun setDirectPush(v: Boolean) = viewModelScope.launch { sessionRepo.applyPushChannels(v) }

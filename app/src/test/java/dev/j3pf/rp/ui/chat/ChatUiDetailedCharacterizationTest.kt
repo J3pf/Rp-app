@@ -182,6 +182,11 @@ class ChatUiDetailedCharacterizationTest {
 
         rule.onNodeWithText("Razonamiento").assertIsDisplayed()
 
+        // By default (showThinkingByDefault = false, streaming = false), thinking starts folded.
+        rule.onAllNodesWithText("estoy pensando el enfoque").assertCountEquals(0)
+
+        rule.onNodeWithText("Razonamiento").performClick()
+
         rule.onNodeWithText("estoy pensando el enfoque").assertIsDisplayed()
 
         rule.onNodeWithText("Razonamiento").performClick()

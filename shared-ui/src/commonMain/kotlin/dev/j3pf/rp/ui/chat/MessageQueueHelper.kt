@@ -50,4 +50,20 @@ object MessageQueueHelper {
             else -> "$q\n\n$d"
         }
     }
+
+    /**
+     * Safe Stop rescue: joins all pending queued messages in original order and places them ahead
+     * of any existing composer draft so stopping an agent never silently dispatches follow-ups.
+     */
+    fun rescueAllAheadOfDraft(
+        queued: List<String>,
+        currentDraft: String,
+    ): String {
+        val combined =
+            queued
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .joinToString("\n\n")
+        return putAheadOfDraft(combined, currentDraft)
+    }
 }

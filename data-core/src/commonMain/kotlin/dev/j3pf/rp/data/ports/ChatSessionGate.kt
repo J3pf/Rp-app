@@ -1,12 +1,16 @@
 package dev.j3pf.rp.data.ports
 
 import dev.j3pf.rp.chat.ChatState
+import dev.j3pf.rp.data.net.WsReply
 import dev.j3pf.rp.data.repo.SendResult
 import dev.j3pf.rp.protocol.AttachmentRef
 import dev.j3pf.rp.protocol.Delivery
 import dev.j3pf.rp.protocol.DeliveryMethod
+import dev.j3pf.rp.protocol.UserMessageAck
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 
 private val NO_LOADING_OLDER: StateFlow<Boolean> = MutableStateFlow(false)
 
@@ -21,6 +25,8 @@ interface ChatSession {
     val state: StateFlow<ChatState>
     val syncing: StateFlow<Boolean>
     val loadingOlder: StateFlow<Boolean> get() = NO_LOADING_OLDER
+    val historySnapshots: Flow<ChatState> get() = emptyFlow()
+    val rejectedAcks: Flow<UserMessageAck> get() = emptyFlow()
 
     fun start()
 
@@ -40,6 +46,11 @@ interface ChatSession {
     ): SendResult
 
     fun abort()
+
+    suspend fun abortAndWait(): WsReply {
+        abort()
+        return WsReply.NotConnected
+    }
 
     fun removeLocal(clientMsgId: String)
 

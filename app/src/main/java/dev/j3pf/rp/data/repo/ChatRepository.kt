@@ -428,6 +428,8 @@ class ChatRepository
         /** Runs an operation on the repository scope so navigating back mid-send does not strand the outbox. */
         internal fun <T> runInRepositoryScope(block: suspend () -> T): Deferred<T> = scope.async { block() }
 
+        internal fun currentRelayId(): String = secrets.current()?.relayId ?: "local"
+
         private val registry =
             ChatSessionRegistry<ChatSession>(
                 create = { agentId -> ChatSession(agentId) },
@@ -462,6 +464,8 @@ class ChatRepository
             override val state: StateFlow<ChatState> get() = core.state
             override val syncing: StateFlow<Boolean> get() = core.syncing
             override val loadingOlder: StateFlow<Boolean> get() = core.loadingOlder
+            override val historySnapshots: Flow<ChatState> get() = core.historySnapshots
+            override val rejectedAcks: Flow<dev.j3pf.rp.protocol.UserMessageAck> get() = core.rejectedAcks
 
             override fun start() {
                 core.start()
@@ -500,6 +504,8 @@ class ChatRepository
             ): SendResult = core.send(text, attachments, delivery, method, asCommand, clientMsgId)
 
             override fun abort() = core.abort()
+
+            override suspend fun abortAndWait(): WsReply = core.abortAndWait()
 
             override fun removeLocal(clientMsgId: String) = core.removeLocal(clientMsgId)
 

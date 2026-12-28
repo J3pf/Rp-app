@@ -135,3 +135,57 @@ data class DedupEntity(
     @PrimaryKey val key: String,
     val seenAt: Long,
 )
+
+/** Per-agent composer draft persisted locally (Room v5). */
+@Entity(
+    tableName = "agent_drafts",
+    primaryKeys = ["relayId", "agentId"],
+)
+data class AgentDraftEntity(
+    val relayId: String,
+    val agentId: String,
+    val text: String,
+    val updatedAt: Long,
+)
+
+/** In-flight send record (`HeldDraft`) for send-hold and reconnect reconciliation (Room v5). */
+@Entity(
+    tableName = "held_drafts",
+    indices = [Index("relayId", "agentId", "createdAt")],
+)
+data class HeldDraftEntity(
+    @PrimaryKey val clientMsgId: String,
+    val relayId: String,
+    val agentId: String,
+    val text: String,
+    val baselineUserMsgCount: Int,
+    val createdAt: Long,
+    val lost: Boolean,
+)
+
+/** Per-agent local read cursor, strictly separate from `AgentEntity.lastSeenAt` (Room v5). */
+@Entity(
+    tableName = "agent_seen_state",
+    primaryKeys = ["relayId", "agentId"],
+)
+data class AgentSeenEntity(
+    val relayId: String,
+    val agentId: String,
+    val lastSeenSeq: Long,
+    val lastSeenDoneSeq: Long,
+    val lastSeenAt: Long,
+)
+
+/** Persisted ordered follow-up queue items per agent (Room v5). */
+@Entity(
+    tableName = "agent_queued_messages",
+    indices = [Index("relayId", "agentId", "position")],
+)
+data class AgentQueuedMessageEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val relayId: String,
+    val agentId: String,
+    val position: Int,
+    val text: String,
+    val createdAt: Long,
+)

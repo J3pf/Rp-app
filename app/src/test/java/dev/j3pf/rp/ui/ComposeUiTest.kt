@@ -2,6 +2,7 @@ package dev.j3pf.rp.ui
 
 import android.net.Uri
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -29,6 +30,8 @@ import dev.j3pf.rp.protocol.RpJson
 import dev.j3pf.rp.ui.agents.AgentCard
 import dev.j3pf.rp.ui.chat.ChatUiState
 import dev.j3pf.rp.ui.chat.Composer
+import dev.j3pf.rp.ui.components.LocalFreshInteractionArmingMs
+import dev.j3pf.rp.ui.components.LocalFreshInteractionClock
 import dev.j3pf.rp.ui.promptsheet.PromptContent
 import dev.j3pf.rp.ui.theme.RpTheme
 import org.junit.Rule
@@ -126,7 +129,11 @@ class ComposeUiTest {
     @Test
     fun `hoja de permisos muestra el comando y responde con la opcion`() {
         val answers = mutableListOf<Answer>()
-        rule.setContent { RpTheme { PromptContent(permission, busy = false, onAnswer = { answers += it }) } }
+        rule.setContent {
+            CompositionLocalProvider(LocalFreshInteractionArmingMs provides 0L) {
+                RpTheme { PromptContent(permission, busy = false, onAnswer = { answers += it }) }
+            }
+        }
         rule.onNodeWithText("rm -rf dist").assertIsDisplayed()
         rule.onNodeWithText("Peligro alto").assertIsDisplayed()
         rule.onNodeWithText("Permitir siempre (sesión)").assertIsDisplayed()
@@ -137,9 +144,32 @@ class ComposeUiTest {
     }
 
     @Test
+    fun `fresh interaction guard blocks clicks during 500ms arming window and accepts after`() {
+        var now = 1000L
+        val answers = mutableListOf<Answer>()
+        rule.setContent {
+            CompositionLocalProvider(LocalFreshInteractionClock provides { now }) {
+                RpTheme { PromptContent(permission, busy = false, onAnswer = { answers += it }) }
+            }
+        }
+        rule.onNodeWithText("Permitir").performClick()
+        assertEquals(emptyList(), answers)
+        now = 1499L
+        rule.onNodeWithText("Permitir").performClick()
+        assertEquals(emptyList(), answers)
+        now = 1500L
+        rule.onNodeWithText("Permitir").performClick()
+        assertEquals(listOf(Answer.option("0")), answers)
+    }
+
+    @Test
     fun `denegar con motivo envia la opcion y el texto`() {
         val answers = mutableListOf<Answer>()
-        rule.setContent { RpTheme { PromptContent(permission, busy = false, onAnswer = { answers += it }) } }
+        rule.setContent {
+            CompositionLocalProvider(LocalFreshInteractionArmingMs provides 0L) {
+                RpTheme { PromptContent(permission, busy = false, onAnswer = { answers += it }) }
+            }
+        }
         rule.onNodeWithText("Denegar con motivo…").performClick()
         rule.onNodeWithText("Motivo de la denegación").performTextInput("No toques dist")
         rule.onNodeWithText("Denegar").performClick()
@@ -156,7 +186,11 @@ class ComposeUiTest {
     fun `permiso con una sola opcion no falla al pulsar Denegar`() {
         val singleOptPermission = permission.copy(options = listOf(PromptOption("0", "Permitir")))
         val answers = mutableListOf<Answer>()
-        rule.setContent { RpTheme { PromptContent(singleOptPermission, busy = false, onAnswer = { answers += it }) } }
+        rule.setContent {
+            CompositionLocalProvider(LocalFreshInteractionArmingMs provides 0L) {
+                RpTheme { PromptContent(singleOptPermission, busy = false, onAnswer = { answers += it }) }
+            }
+        }
         rule.onNodeWithText("Denegar").performClick()
         assertEquals(listOf(Answer(confirmed = false, text = null)), answers)
     }
@@ -206,7 +240,11 @@ class ComposeUiTest {
     @Test
     fun `consentimiento envia el token exacto de cada opcion`() {
         val answers = mutableListOf<Answer>()
-        rule.setContent { RpTheme { PromptContent(reviewConsent, busy = false, onAnswer = { answers += it }) } }
+        rule.setContent {
+            CompositionLocalProvider(LocalFreshInteractionArmingMs provides 0L) {
+                RpTheme { PromptContent(reviewConsent, busy = false, onAnswer = { answers += it }) }
+            }
+        }
         // Las tres, en orden: con PermissionBody la opcion "1" no existe como tal y la lista no cuadra.
         rule.onNodeWithText("Review this change").performClick()
         rule.onNodeWithText("Skip this time").performClick()
@@ -217,7 +255,11 @@ class ComposeUiTest {
     @Test
     fun `descartar el consentimiento envia cancelled y no un rechazo`() {
         val answers = mutableListOf<Answer>()
-        rule.setContent { RpTheme { PromptContent(reviewConsent, busy = false, onAnswer = { answers += it }) } }
+        rule.setContent {
+            CompositionLocalProvider(LocalFreshInteractionArmingMs provides 0L) {
+                RpTheme { PromptContent(reviewConsent, busy = false, onAnswer = { answers += it }) }
+            }
+        }
         rule.onNodeWithText("Cancelar").performClick()
         assertEquals(listOf(Answer.Cancelled), answers)
     }
@@ -254,7 +296,11 @@ class ComposeUiTest {
                     ),
             )
         var answer: Answer? = null
-        rule.setContent { RpTheme { PromptContent(prompt, busy = false, onAnswer = { answer = it }) } }
+        rule.setContent {
+            CompositionLocalProvider(LocalFreshInteractionArmingMs provides 0L) {
+                RpTheme { PromptContent(prompt, busy = false, onAnswer = { answer = it }) }
+            }
+        }
         rule.onNodeWithText("Pregunta 1 de 2 · DB").assertIsDisplayed()
         rule.onNodeWithText("Siguiente").assertIsNotEnabled()
         rule.onNodeWithText("Postgres").performClick()

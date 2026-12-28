@@ -53,6 +53,7 @@ class ChatMessageDispatcher(
     private val onResyncNeeded: () -> Unit,
     private val onHistoryApplied: () -> Unit,
     private val onSyncingResolved: () -> Unit,
+    private val onRejectedAck: ((UserMessageAck) -> Unit)? = null,
     private val now: () -> Long,
     private val scope: CoroutineScope? = null,
     private val frameBatchMs: Long = 32L,
@@ -239,6 +240,9 @@ class ChatMessageDispatcher(
                         updateState { ChatReducer.applyUserMessageAck(it, ack) }
                         applied
                     }
+                if (ack.isFailure) {
+                    onRejectedAck?.invoke(ack)
+                }
                 if (flushed != null && (flushed.items.isNotEmpty() || flushed.streaming != null)) onSyncingResolved()
             }
 

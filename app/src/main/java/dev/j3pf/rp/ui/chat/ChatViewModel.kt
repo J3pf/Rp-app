@@ -9,11 +9,19 @@ import androidx.navigation.toRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.j3pf.rp.chat.ChatState
 import dev.j3pf.rp.chat.UserMsg
+import dev.j3pf.rp.data.chat.HeldDraftNotices
+import dev.j3pf.rp.data.chat.HeldDraftReconciler
+import dev.j3pf.rp.data.db.InMemoryChatQueueStore
+import dev.j3pf.rp.data.db.InMemoryDraftStore
+import dev.j3pf.rp.data.db.InMemoryHeldDraftStore
 import dev.j3pf.rp.data.net.ApiResult
 import dev.j3pf.rp.data.net.ConnState
 import dev.j3pf.rp.data.net.RelayConnection
 import dev.j3pf.rp.data.ports.BiometricAuthorizer
+import dev.j3pf.rp.data.ports.ChatQueueStore
 import dev.j3pf.rp.data.ports.CloseOutcome
+import dev.j3pf.rp.data.ports.DraftStore
+import dev.j3pf.rp.data.ports.HeldDraftStore
 import dev.j3pf.rp.data.ports.HostResult
 import dev.j3pf.rp.data.repo.AgentsRepository
 import dev.j3pf.rp.data.repo.AppSettings
@@ -41,6 +49,7 @@ import dev.j3pf.rp.protocol.isManagedWorktreePath
 import dev.j3pf.rp.protocol.resolvePreviewUrl
 import dev.j3pf.rp.protocol.HostGitDiffResult
 import dev.j3pf.rp.protocol.Prompt
+import dev.j3pf.rp.protocol.Ulid
 import dev.j3pf.rp.ui.agents.indexOpenPromptsByAgent
 import dev.j3pf.rp.ui.nav.ChatRoute
 import dev.j3pf.rp.ui.shared.gentleControlBiometricPrompt
@@ -51,6 +60,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
@@ -59,6 +69,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import kotlin.math.abs
 
@@ -83,6 +94,7 @@ data class ChatUiState(
     val fileViewerFontScale: Float = AppSettings.DEFAULT_FILE_VIEWER_FONT_SCALE,
     val chatMessageSpacing: String = "normal",
     val multitaskGrouping: String = AppSettings.MULTITASK_STATUS,
+    val showThinkingByDefault: Boolean = false,
     /** Última entrega interactiva falló por indisponibilidad → ofrecer "Pasar a Normal". */
     val interactiveUnavailable: Boolean = false,
     val message: String? = null,
@@ -115,6 +127,9 @@ class ChatViewModel
         connection: RelayConnection,
         val gate: BiometricAuthorizer,
         openPrompts: Flow<List<Prompt>>,
+        private val draftStore: DraftStore,
+        private val heldDraftStore: HeldDraftStore,
+        private val chatQueueStore: ChatQueueStore,
     ) : ViewModel() {
         @Inject
         constructor(
@@ -127,6 +142,9 @@ class ChatViewModel
             connection: RelayConnection,
             gate: BiometricAuthorizer,
             promptsRepo: PromptsRepository,
+            draftStore: DraftStore,
+            heldDraftStore: HeldDraftStore,
+            chatQueueStore: ChatQueueStore,
         ) : this(
             savedStateHandle = savedStateHandle,
             chats = chats,
@@ -137,6 +155,9 @@ class ChatViewModel
             connection = connection,
             gate = gate,
             openPrompts = promptsRepo.open,
+            draftStore = draftStore,
+            heldDraftStore = heldDraftStore,
+            chatQueueStore = chatQueueStore,
         )
 
         internal constructor(
@@ -148,6 +169,9 @@ class ChatViewModel
             hostRepo: HostRepository,
             connection: RelayConnection,
             gate: BiometricAuthorizer,
+            draftStore: DraftStore = InMemoryDraftStore(),
+            heldDraftStore: HeldDraftStore = InMemoryHeldDraftStore(),
+            chatQueueStore: ChatQueueStore = InMemoryChatQueueStore(),
         ) : this(
             savedStateHandle = savedStateHandle,
             chats = chats,
@@ -158,21 +182,90 @@ class ChatViewModel
             connection = connection,
             gate = gate,
             openPrompts = flowOf(emptyList()),
+            draftStore = draftStore,
+            heldDraftStore = heldDraftStore,
+            chatQueueStore = chatQueueStore,
         )
 
         private val route: ChatRoute = savedStateHandle.toRoute<ChatRoute>()
         val agentId: String = route.agentId
         private val session = chats.open(agentId)
+        private val heldDraftReconciler = HeldDraftReconciler(heldDraftStore)
 
         private val lifecycleLock = Any()
         private var cleared = false
+        private var suppressAutoFlush = false
         private val local = java.util.concurrent.ConcurrentHashMap<String, LocalAttachment>()
         private val attachmentJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
         private val removedAttachments =
             java.util.concurrent.ConcurrentHashMap
                 .newKeySet<String>()
+        private val _draft = MutableStateFlow(drafts[agentId].orEmpty())
+        val draft: StateFlow<String> = _draft.asStateFlow()
+        private val _queuedMessages = MutableStateFlow<List<String>>(emptyList())
         private val extra = MutableStateFlow(ChatUiState(readOnly = route.readOnly))
         private var forgetOnDone: ((CloseOutcome, String?) -> Unit)? = null
+
+        init {
+            viewModelScope.launch {
+                val relayId = chats.currentRelayId()
+                val persistedDraft = draftStore.get(relayId, agentId)?.text.orEmpty()
+                if (persistedDraft.isNotEmpty() && _draft.value.isEmpty()) {
+                    drafts[agentId] = persistedDraft
+                    _draft.value = persistedDraft
+                }
+            }
+            viewModelScope.launch {
+                val relayId = chats.currentRelayId()
+                val initialQueue = chatQueueStore.list(relayId, agentId)
+                if (initialQueue.isNotEmpty() && _queuedMessages.value.isEmpty()) {
+                    _queuedMessages.value = initialQueue
+                }
+                chatQueueStore.observe(relayId, agentId).collect { persisted ->
+                    _queuedMessages.value = persisted
+                }
+            }
+            viewModelScope.launch {
+                session.historySnapshots.collect { snapshot ->
+                    val reconciled =
+                        heldDraftReconciler.reconcileOnHistorySnapshot(
+                            relayId = chats.currentRelayId(),
+                            agentId = agentId,
+                            snapshotItems = snapshot.items,
+                        )
+                    if (reconciled.hasRestored) {
+                        restoreRestoredDrafts(reconciled.restoredTexts, reconciled.notice)
+                    }
+                }
+            }
+            viewModelScope.launch {
+                session.rejectedAcks.collect { ack ->
+                    val reconciled = heldDraftReconciler.onAsyncAck(ack)
+                    if (reconciled.hasRestored) {
+                        val unavailable = ack.error == "interactive_unavailable" || ack.error == "herdr_unavailable"
+                        val notice = mapDeliveryErrorMessage(ack.error) ?: reconciled.notice
+                        restoreRestoredDrafts(reconciled.restoredTexts, notice = null)
+                        extra.update {
+                            it.copy(
+                                interactiveUnavailable = it.interactiveUnavailable || unavailable,
+                                message = notice,
+                            )
+                        }
+                    }
+                }
+            }
+            viewModelScope.launch {
+                var wasConnected = false
+                connection.state.collect { st ->
+                    if (st == ConnState.Connected) {
+                        wasConnected = true
+                    } else if (wasConnected) {
+                        wasConnected = false
+                        heldDraftReconciler.markTransportDropped(chats.currentRelayId(), agentId)
+                    }
+                }
+            }
+        }
 
         private val otherActiveAgentsFlow: StateFlow<List<AgentSummary>> =
             agentsRepo.agents
@@ -200,10 +293,10 @@ class ChatViewModel
             combine(
                 combine(session.state, session.syncing, session.loadingOlder, ::Triple),
                 combine(agentsRepo.observe(agentId), agentsRepo.agents, otherActiveAgentsFlow, ::Triple),
-                combine(connection.state, openPromptsByAgentFlow, ::Pair),
+                combine(connection.state, openPromptsByAgentFlow, _queuedMessages, ::Triple),
                 extra,
                 settingsRepo.settings,
-            ) { (chat, syncing, loadingOlder), (agent, allAgents, siblings), (conn, openPromptsByAgent), e, st ->
+            ) { (chat, syncing, loadingOlder), (agent, allAgents, siblings), (conn, openPromptsByAgent, queued), e, st ->
                 val hasHistoryEpoch = chat.epoch != null
                 val enrichedAgent =
                     agent?.copy(
@@ -228,19 +321,55 @@ class ChatViewModel
                     fileViewerFontScale = st.fileViewerFontScale,
                     chatMessageSpacing = st.chatMessageSpacing,
                     multitaskGrouping = st.multitaskGrouping,
+                    showThinkingByDefault = st.showThinkingByDefault,
                     requireUnlockToApprove = st.requireUnlockToApprove,
                     promptSnippets = st.promptSnippets,
                     pinnedAgentIds = st.pinnedAgents,
+                    queuedMessages = queued,
                 )
             }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ChatUiState(readOnly = route.readOnly))
 
-        fun getDraft(): String = drafts[agentId].orEmpty()
+        fun getDraft(): String = _draft.value
 
         fun setDraft(text: String) {
             if (text.isBlank()) {
                 drafts.remove(agentId)
             } else {
                 drafts[agentId] = text
+            }
+            _draft.value = text
+            val relayId = chats.currentRelayId()
+            chats.runInRepositoryScope {
+                if (text.isBlank()) {
+                    draftStore.delete(relayId, agentId)
+                } else {
+                    draftStore.put(relayId, agentId, text, System.currentTimeMillis())
+                }
+            }
+        }
+
+        private suspend fun restoreRestoredDrafts(
+            restoredTexts: List<String>,
+            notice: String?,
+            onRestoreDraft: (String) -> Unit = {},
+        ) {
+            if (restoredTexts.isEmpty()) return
+            val merged = HeldDraftReconciler.prependRestoredToDraft(restoredTexts, _draft.value)
+            if (merged.isBlank()) {
+                drafts.remove(agentId)
+            } else {
+                drafts[agentId] = merged
+            }
+            _draft.value = merged
+            val relayId = chats.currentRelayId()
+            if (merged.isBlank()) {
+                draftStore.delete(relayId, agentId)
+            } else {
+                draftStore.put(relayId, agentId, merged, System.currentTimeMillis())
+            }
+            onRestoreDraft(merged)
+            if (!notice.isNullOrBlank()) {
+                extra.update { it.copy(message = notice) }
             }
         }
 
@@ -250,7 +379,28 @@ class ChatViewModel
 
         fun consumeMessage() = extra.update { it.copy(message = null) }
 
-        fun abort() = session.abort()
+        /**
+         * Safe Stop: rescues pending queued items back into composer (preserving order),
+         * prevents auto-flush for the aborted turn, and aborts the active run.
+         */
+        fun abort() {
+            val rescued =
+                synchronized(lifecycleLock) {
+                    suppressAutoFlush = true
+                    val pending = _queuedMessages.value
+                    _queuedMessages.value = emptyList()
+                    pending
+                }
+            val relayId = chats.currentRelayId()
+            chats.runInRepositoryScope {
+                chatQueueStore.clearAgent(relayId, agentId)
+            }
+            if (rescued.isNotEmpty()) {
+                val merged = MessageQueueHelper.rescueAllAheadOfDraft(rescued, _draft.value)
+                setDraft(merged)
+            }
+            session.abort()
+        }
 
         fun refresh() {
             extra.update { it.copy(refreshing = true) }
@@ -1097,7 +1247,18 @@ class ChatViewModel
                     hasAttachments = extra.value.attachments.isNotEmpty(),
                 )
             ) {
-                extra.update { it.copy(queuedMessages = MessageQueueHelper.enqueue(it.queuedMessages, body)) }
+                val next =
+                    synchronized(lifecycleLock) {
+                        suppressAutoFlush = false
+                        MessageQueueHelper.enqueue(_queuedMessages.value, body).also {
+                            _queuedMessages.value = it
+                        }
+                    }
+                val relayId = chats.currentRelayId()
+                chats.runInRepositoryScope {
+                    chatQueueStore.replace(relayId, agentId, next, System.currentTimeMillis())
+                }
+                setDraft("")
                 onSent()
                 return
             }
@@ -1109,11 +1270,15 @@ class ChatViewModel
             currentDraft: String,
             onUpdateDraft: (String) -> Unit,
         ) {
-            var picked: String? = null
-            extra.update { cur ->
-                val (popped, rest) = MessageQueueHelper.popAt(cur.queuedMessages, index)
-                picked = popped
-                cur.copy(queuedMessages = rest)
+            val (picked, rest) =
+                synchronized(lifecycleLock) {
+                    val res = MessageQueueHelper.popAt(_queuedMessages.value, index)
+                    _queuedMessages.value = res.second
+                    res
+                }
+            val relayId = chats.currentRelayId()
+            chats.runInRepositoryScope {
+                chatQueueStore.replace(relayId, agentId, rest, System.currentTimeMillis())
             }
             picked?.let { q ->
                 val next = MessageQueueHelper.putAheadOfDraft(q, currentDraft)
@@ -1123,22 +1288,30 @@ class ChatViewModel
         }
 
         fun removeQueuedMessage(index: Int) {
-            extra.update { cur ->
-                val (_, rest) = MessageQueueHelper.popAt(cur.queuedMessages, index)
-                cur.copy(queuedMessages = rest)
+            val rest =
+                synchronized(lifecycleLock) {
+                    val (_, remaining) = MessageQueueHelper.popAt(_queuedMessages.value, index)
+                    _queuedMessages.value = remaining
+                    remaining
+                }
+            val relayId = chats.currentRelayId()
+            chats.runInRepositoryScope {
+                chatQueueStore.replace(relayId, agentId, rest, System.currentTimeMillis())
             }
         }
 
         fun sendQueuedNow(index: Int) {
-            var picked: String? = null
-            extra.update { cur ->
-                val (popped, rest) = MessageQueueHelper.popAt(cur.queuedMessages, index)
-                picked = popped
-                cur.copy(queuedMessages = rest)
-            }
+            val (picked, rest) =
+                synchronized(lifecycleLock) {
+                    val res = MessageQueueHelper.popAt(_queuedMessages.value, index)
+                    _queuedMessages.value = res.second
+                    res
+                }
             val text = picked ?: return
-            abort()
+            val relayId = chats.currentRelayId()
             viewModelScope.launch {
+                chatQueueStore.replace(relayId, agentId, rest, System.currentTimeMillis())
+                withTimeoutOrNull(800L) { session.abortAndWait() }
                 kotlinx.coroutines.delay(160)
                 sendImmediate(text = text, onSent = {}, onRestoreDraft = {}, forceAutoDelivery = true)
             }
@@ -1148,14 +1321,20 @@ class ChatViewModel
             val s = state.value
             val status = s.agent?.status
             val busy = status == "working" || status == "compacting"
-            if (busy || s.agent?.online != true || s.sending || s.queuedMessages.isEmpty()) return
-            var head: String? = null
-            extra.update { cur ->
-                val (popped, rest) = MessageQueueHelper.popAt(cur.queuedMessages, 0)
-                head = popped
-                cur.copy(queuedMessages = rest)
-            }
+            if (busy || s.agent?.online != true || s.sending) return
+            val popped =
+                synchronized(lifecycleLock) {
+                    if (suppressAutoFlush || _queuedMessages.value.isEmpty()) return@synchronized null
+                    val res = MessageQueueHelper.popAt(_queuedMessages.value, 0)
+                    _queuedMessages.value = res.second
+                    res
+                } ?: return
+            val (head, rest) = popped
             val text = head ?: return
+            val relayId = chats.currentRelayId()
+            chats.runInRepositoryScope {
+                chatQueueStore.replace(relayId, agentId, rest, System.currentTimeMillis())
+            }
             sendImmediate(text = text, onSent = {}, onRestoreDraft = {}, forceAutoDelivery = true)
         }
 
@@ -1179,6 +1358,7 @@ class ChatViewModel
                         extra.update { it.copy(message = "Quita los adjuntos con error antes de enviar") }
                         return
                     }
+                    suppressAutoFlush = false
                     val sentAttachments = e.attachments.mapNotNull { a -> a.toRef()?.let { a.id to it } }
                     val sentIds = sentAttachments.map { it.first }.toSet()
                     val sentUiAttachments = e.attachments.filter { it.id in sentIds }
@@ -1227,18 +1407,42 @@ class ChatViewModel
                         null
                     }
                 }
+            val clientMsgId = Ulid.new()
+            val relayId = chats.currentRelayId()
+            val visibleItemsSnapshot = session.state.value.items
             setDraft("")
             onSent()
             val sendDeferred =
                 chats.runInRepositoryScope {
                     var handedBackToViewModel = false
                     try {
+                        if (body.isNotEmpty()) {
+                            heldDraftReconciler.holdBeforeSend(
+                                relayId = relayId,
+                                agentId = agentId,
+                                clientMsgId = clientMsgId,
+                                text = text,
+                                visibleItems = visibleItemsSnapshot,
+                                now = System.currentTimeMillis(),
+                            )
+                        }
                         for ((blobId, file) in imageFilesToCache) {
                             attachmentsRepo.cacheSentImage(blobId, file)
                         }
-                        val res = session.send(body, refs, delivery, method, asCommand)
-                        if (res is SendResult.Failed) {
+                        val res = session.send(body, refs, delivery, method, asCommand, clientMsgId = clientMsgId)
+                        val reconciled =
                             if (body.isNotEmpty()) {
+                                heldDraftReconciler.onSendResult(clientMsgId, res)
+                            } else {
+                                dev.j3pf.rp.data.chat.HeldDraftReconcileResult()
+                            }
+                        if (res is SendResult.Failed) {
+                            if (reconciled.hasRestored) {
+                                val merged = HeldDraftReconciler.prependRestoredToDraft(reconciled.restoredTexts, _draft.value)
+                                drafts[agentId] = merged
+                                _draft.value = merged
+                                draftStore.put(relayId, agentId, merged, System.currentTimeMillis())
+                            } else if (body.isNotEmpty()) {
                                 drafts.putIfAbsent(agentId, text)
                             }
                             synchronized(lifecycleLock) {
@@ -1247,8 +1451,13 @@ class ChatViewModel
                                     handedBackToViewModel = true
                                 }
                             }
+                        } else if (res is SendResult.Delivered && reconciled.hasRestored) {
+                            val merged = HeldDraftReconciler.prependRestoredToDraft(reconciled.restoredTexts, _draft.value)
+                            drafts[agentId] = merged
+                            _draft.value = merged
+                            draftStore.put(relayId, agentId, merged, System.currentTimeMillis())
                         }
-                        res
+                        res to reconciled
                     } finally {
                         if (!handedBackToViewModel) {
                             takenLocals.values.forEach(attachmentsRepo::discard)
@@ -1257,17 +1466,23 @@ class ChatViewModel
                 }
             viewModelScope.launch {
                 try {
-                    when (val res = sendDeferred.await()) {
+                    val (res, reconciled) = sendDeferred.await()
+                    when (res) {
                         is SendResult.Delivered -> {
                             val err = res.ack?.error
                             val unavailable = err == "interactive_unavailable" || err == "herdr_unavailable"
+                            if (reconciled.hasRestored && isActive) {
+                                onRestoreDraft(_draft.value)
+                            }
                             extra.update {
                                 it.copy(
                                     sending = false,
                                     interactiveUnavailable = unavailable,
                                     message =
                                         mapDeliveryErrorMessage(err)
-                                            ?: if (res.ack?.disposition == "typed_after_dialog") {
+                                            ?: if (res.ack?.isFailure == true) {
+                                                HeldDraftNotices.DELIVERY_FAILED
+                                            } else if (res.ack?.disposition == "typed_after_dialog") {
                                                 "Se enviará al cerrarse el diálogo"
                                             } else {
                                                 null
@@ -1288,8 +1503,24 @@ class ChatViewModel
                         is SendResult.Failed -> {
                             val unavailable = res.reason == "interactive_unavailable" || res.reason == "herdr_unavailable"
                             if (body.isNotEmpty() && isActive) {
-                                onRestoreDraft(text)
+                                onRestoreDraft(_draft.value.ifEmpty { text })
                             }
+                            val mapped = mapDeliveryErrorMessage(res.reason)
+                            val fallbackNotice =
+                                if (mapped != null) {
+                                    mapped
+                                } else {
+                                    val clean = res.reason.trim()
+                                    val isGenericReject =
+                                        clean.isEmpty() ||
+                                            clean.equals("rejected", ignoreCase = true) ||
+                                            clean.equals("rechazado", ignoreCase = true)
+                                    if (isGenericReject) {
+                                        HeldDraftNotices.DELIVERY_FAILED
+                                    } else {
+                                        "${HeldDraftNotices.DELIVERY_FAILED}: $clean"
+                                    }
+                                }
                             extra.update {
                                 it.copy(
                                     sending = false,
@@ -1301,7 +1532,7 @@ class ChatViewModel
                                             sentUiAttachments.filterNot { a -> a.id in existingIds } + it.attachments
                                         },
                                     interactiveUnavailable = unavailable,
-                                    message = mapDeliveryErrorMessage(res.reason) ?: res.reason,
+                                    message = fallbackNotice,
                                 )
                             }
                         }

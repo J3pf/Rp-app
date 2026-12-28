@@ -8,6 +8,11 @@ import dev.j3pf.rp.client.ws.RelayLock
 import dev.j3pf.rp.client.ws.UrlSessionSocketDriver
 import dev.j3pf.rp.data.crypto.Aes256Gcm
 import dev.j3pf.rp.data.crypto.DEVICE_KEY_TAG
+import dev.j3pf.rp.data.db.ChatPersistenceStorageKeys
+import dev.j3pf.rp.data.db.KeyValueAgentSeenStore
+import dev.j3pf.rp.data.db.KeyValueChatQueueStore
+import dev.j3pf.rp.data.db.KeyValueDraftStore
+import dev.j3pf.rp.data.db.KeyValueHeldDraftStore
 import dev.j3pf.rp.data.net.WsReply
 import dev.j3pf.rp.data.ports.BiometricAuthResult
 import dev.j3pf.rp.data.ports.BiometricAuthorizer
@@ -331,6 +336,27 @@ private class NsUserDefaultsSettingsBacking : SecretKeyValueBacking {
     }
 }
 
+private class NsUserDefaultsChatPersistenceBacking : SecretKeyValueBacking {
+    private val defaults: NSUserDefaults = NSUserDefaults.standardUserDefaults
+
+    override fun getString(key: String): String? = defaults.stringForKey(key)
+
+    override fun putString(
+        key: String,
+        value: String,
+    ) {
+        defaults.setObject(value, forKey = key)
+    }
+
+    override fun remove(key: String) {
+        defaults.removeObjectForKey(key)
+    }
+
+    override fun clear() {
+        ChatPersistenceStorageKeys.ALL.forEach { defaults.removeObjectForKey(it) }
+    }
+}
+
 object IosBiometricAuthorizer : BiometricAuthorizer {
     @OptIn(ExperimentalForeignApi::class)
     override suspend fun authenticate(reason: String): BiometricAuthResult =
@@ -521,6 +547,11 @@ object IosAppScope {
                     IosKeychainStoreBridge.putCriticalAlways(criticalAlways, sharedNseAccessGroup)
                 },
             )
+        val persistenceBacking = NsUserDefaultsChatPersistenceBacking()
+        val draftStore = KeyValueDraftStore(persistenceBacking)
+        val heldDraftStore = KeyValueHeldDraftStore(persistenceBacking)
+        val agentSeenStore = KeyValueAgentSeenStore(persistenceBacking)
+        val chatQueueStore = KeyValueChatQueueStore(persistenceBacking)
         val httpTransport = UrlSessionRelayTransport()
         val socketDriver = UrlSessionSocketDriver()
         val socketLock = RelayLock()
@@ -606,6 +637,10 @@ object IosAppScope {
                     }
                 },
                 showBatterySettings = false,
+                draftStore = draftStore,
+                heldDraftStore = heldDraftStore,
+                agentSeenStore = agentSeenStore,
+                chatQueueStore = chatQueueStore,
             )
         controllerRef = controller
         activeController = controller

@@ -44,7 +44,7 @@ class AppModuleDatabaseConfigTest {
     @Test
     fun destructiveFallbackThroughTheRealProviderWipesLegacyTablesAndKeepsSchemaFresh() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-        // Seed an UNROUTABLE version-5 file (no MIGRATION_4_5 exists anywhere).
+        // Seed an UNROUTABLE version-99 file (no migration to 99 exists anywhere).
         val helper =
             FrameworkSQLiteOpenHelperFactory()
                 .create(
@@ -74,7 +74,22 @@ class AppModuleDatabaseConfigTest {
                 .query("SELECT name FROM sqlite_master WHERE type='table'").use { c ->
                     buildSet { while (c.moveToNext()) add(c.getString(0)) }
                 }
-        assertTrue(tables.containsAll(setOf("machines", "agents", "prompts", "chat_records", "outbox", "notification_dedup")))
+        assertTrue(
+            tables.containsAll(
+                setOf(
+                    "machines",
+                    "agents",
+                    "prompts",
+                    "chat_records",
+                    "outbox",
+                    "notification_dedup",
+                    "agent_drafts",
+                    "held_drafts",
+                    "agent_seen_state",
+                    "agent_queued_messages",
+                ),
+            ),
+        )
         assertFalse("legacy_marker must be dropped by the REAL AppModule config", tables.contains("legacy_marker"))
     }
 
@@ -124,8 +139,8 @@ class AppModuleDatabaseConfigTest {
         }
     }
 
-    /** Creates (once) a bare file whose header says version 5, with an unrelated legacy table. */
-    private class LegacySchemaCallback : SupportSQLiteOpenHelper.Callback(5) {
+    /** Creates (once) a bare file whose header says version 99, with an unrelated legacy table. */
+    private class LegacySchemaCallback : SupportSQLiteOpenHelper.Callback(99) {
         override fun onCreate(sq: SupportSQLiteDatabase) {
             // Deliberately NOT the rp schema: simulates a foreign/legacy upgraded file (or a relay
             // data restore) whose version no shipped migration can reach.

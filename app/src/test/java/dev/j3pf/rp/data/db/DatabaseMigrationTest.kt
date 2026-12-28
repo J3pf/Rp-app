@@ -175,4 +175,111 @@ class DatabaseMigrationTest {
             dbFinal.close()
         }
     }
+
+    @Test
+    fun migrationFrom4To5CreatesResilienceTablesAndPreservesData() {
+        helper.createDatabase(testDb, 4).apply {
+            execSQL(
+                "INSERT INTO agents (relayId, agentId, machineId, machineName, machineContext, machineColor, " +
+                    "status, online, lastSeenAt, redacted, spawnedByHost, todoCompleted, todoTotal) " +
+                    "VALUES ('r1', 'a1', 'm1', 'PC', 'work', '#7AA2F7', 'idle', 1, 1700000123456, 0, 0, 1, 2)",
+            )
+            execSQL(
+                "INSERT INTO chat_records (relayId, agentId, kind, epoch, seq, json) " +
+                    "VALUES ('r1', 'a1', 'event', 'e1', 12, '{\"type\":\"message_end\"}')",
+            )
+            close()
+        }
+
+        val dbV5 = helper.runMigrationsAndValidate(testDb, 5, true, RpDatabase.MIGRATION_4_5)
+        try {
+            // Existing agent heartbeat (lastSeenAt) and chat records remain untouched.
+            dbV5.query("SELECT lastSeenAt, todoCompleted, todoTotal FROM agents WHERE agentId = 'a1'").use { c ->
+                assertEquals(1, c.count)
+                c.moveToFirst()
+                assertEquals(1700000123456L, c.getLong(0))
+                assertEquals(1, c.getInt(1))
+                assertEquals(2, c.getInt(2))
+            }
+            dbV5.query("SELECT seq FROM chat_records WHERE agentId = 'a1'").use { c ->
+                assertEquals(1, c.count)
+                c.moveToFirst()
+                assertEquals(12L, c.getLong(0))
+            }
+            // All 4 new resilience tables are usable immediately after migration.
+            dbV5.execSQL("INSERT INTO agent_drafts (relayId, agentId, text, updatedAt) VALUES ('r1', 'a1', 'draft text', 100)")
+            dbV5.execSQL(
+                "INSERT INTO held_drafts (clientMsgId, relayId, agentId, text, baselineUserMsgCount, createdAt, lost) " +
+                    "VALUES ('cm-1', 'r1', 'a1', 'hello', 2, 200, 1)",
+            )
+            dbV5.execSQL(
+                "INSERT INTO agent_seen_state (relayId, agentId, lastSeenSeq, lastSeenDoneSeq, lastSeenAt) " +
+                    "VALUES ('r1', 'a1', 15, 14, 300)",
+            )
+            dbV5.execSQL(
+                "INSERT INTO agent_queued_messages (relayId, agentId, position, text, createdAt) " +
+                    "VALUES ('r1', 'a1', 0, 'first follow-up', 400)",
+            )
+            dbV5.query("SELECT text FROM agent_drafts WHERE agentId = 'a1'").use { c ->
+                assertEquals(1, c.count)
+                c.moveToFirst()
+                assertEquals("draft text", c.getString(0))
+            }
+            dbV5.query("SELECT baselineUserMsgCount, lost FROM held_drafts WHERE clientMsgId = 'cm-1'").use { c ->
+                assertEquals(1, c.count)
+                c.moveToFirst()
+                assertEquals(2, c.getInt(0))
+                assertEquals(1, c.getInt(1))
+            }
+            dbV5.query("SELECT lastSeenSeq, lastSeenDoneSeq, lastSeenAt FROM agent_seen_state WHERE agentId = 'a1'").use { c ->
+                assertEquals(1, c.count)
+                c.moveToFirst()
+                assertEquals(15L, c.getLong(0))
+                assertEquals(14L, c.getLong(1))
+                assertEquals(300L, c.getLong(2))
+            }
+            dbV5.query("SELECT text FROM agent_queued_messages WHERE agentId = 'a1' ORDER BY position ASC").use { c ->
+                assertEquals(1, c.count)
+                c.moveToFirst()
+                assertEquals("first follow-up", c.getString(0))
+            }
+        } finally {
+            dbV5.close()
+        }
+    }
+
+    @Test
+    fun migrationFrom1To5EndToEnd() {
+        helper.createDatabase(testDb, 1).apply {
+            execSQL(
+                "INSERT INTO machines (relayId, machineId, name, context, color, online, hostOnline, agentCount, openPromptCount) " +
+                    "VALUES ('r1', 'm1', 'PC', 'personal', '#FFF', 1, 1, 1, 0)",
+            )
+            execSQL(
+                "INSERT INTO chat_records (relayId, agentId, kind, epoch, seq, json) " +
+                    "VALUES ('r1', 'a1', 'event', 'e1', 7, '{\"type\":\"agent_settled\"}')",
+            )
+            close()
+        }
+
+        val dbFinal =
+            helper.runMigrationsAndValidate(
+                testDb,
+                5,
+                true,
+                RpDatabase.MIGRATION_1_2,
+                RpDatabase.MIGRATION_2_3,
+                RpDatabase.MIGRATION_3_4,
+                RpDatabase.MIGRATION_4_5,
+            )
+        try {
+            dbFinal.query("SELECT seq FROM chat_records WHERE agentId = 'a1'").use { cursor ->
+                assertEquals(1, cursor.count)
+                cursor.moveToFirst()
+                assertEquals(7L, cursor.getLong(0))
+            }
+        } finally {
+            dbFinal.close()
+        }
+    }
 }

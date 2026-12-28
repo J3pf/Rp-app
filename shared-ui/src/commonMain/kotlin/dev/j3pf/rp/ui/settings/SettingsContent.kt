@@ -225,6 +225,7 @@ fun SettingsContent(
     onSelectFontScale: (Float) -> Unit = {},
     onSelectMessageSpacing: (String) -> Unit = {},
     onSelectMultitaskGrouping: (String) -> Unit = {},
+    onToggleShowThinkingByDefault: (Boolean) -> Unit = {},
     versionName: String = "0.13.0",
     onRepair: (() -> Unit)? = null,
     showBatterySettings: Boolean = true,
@@ -446,6 +447,29 @@ fun SettingsContent(
                 multitaskGroupingLabel(state.settings.multitaskGrouping),
                 icon = Icons.Filled.Palette,
             ) { showMultitaskGroupingDialog = true }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+            ListItem(
+                headlineContent = { Text("Mostrar pensamiento desplegado", fontWeight = FontWeight.Medium) },
+                supportingContent = {
+                    Text(
+                        "Mantener abierto el razonamiento al terminar de responder",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                trailingContent = {
+                    Switch(
+                        checked = state.settings.showThinkingByDefault,
+                        onCheckedChange = onToggleShowThinkingByDefault,
+                    )
+                },
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable { onToggleShowThinkingByDefault(!state.settings.showThinkingByDefault) },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
             NavRow("Notificaciones", healthSummary(state.health), icon = Icons.Filled.Notifications) { onNav(SettingsDest.Notifications) }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))

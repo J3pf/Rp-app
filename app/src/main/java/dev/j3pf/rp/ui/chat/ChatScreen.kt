@@ -902,7 +902,13 @@ fun ChatScreen(
                 .fromApplication(applicationContext, ChatVoiceInputEntryPoint::class.java)
                 .voiceInputHost()
         }
-    var text by rememberSaveable(vm.agentId) { mutableStateOf(vm.getDraft()) }
+    val persistedDraft by vm.draft.collectAsStateWithLifecycle()
+    var text by rememberSaveable(vm.agentId) { mutableStateOf(persistedDraft) }
+    LaunchedEffect(persistedDraft) {
+        if (persistedDraft != text) {
+            text = persistedDraft
+        }
+    }
     var busyPrompt by remember { mutableStateOf<String?>(null) }
     var authenticatingSend by remember { mutableStateOf(false) }
 
@@ -1288,6 +1294,7 @@ internal fun MessageList(
         hasMoreOlder = ui.chat.hasMoreOlder,
         loadingOlder = ui.loadingOlder,
         onLoadOlder = onLoadOlder,
+        showThinkingByDefault = ui.showThinkingByDefault,
     )
 }
 

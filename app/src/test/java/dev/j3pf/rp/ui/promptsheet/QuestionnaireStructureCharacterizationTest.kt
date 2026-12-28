@@ -1,5 +1,6 @@
 package dev.j3pf.rp.ui.promptsheet
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
@@ -14,6 +15,7 @@ import dev.j3pf.rp.protocol.PromptKind
 import dev.j3pf.rp.protocol.PromptOption
 import dev.j3pf.rp.protocol.QuestionAnswer
 import dev.j3pf.rp.protocol.QuestionDef
+import dev.j3pf.rp.ui.components.LocalFreshInteractionArmingMs
 import dev.j3pf.rp.ui.theme.RpTheme
 import kotlin.test.assertEquals
 import org.junit.Rule
@@ -60,7 +62,9 @@ class QuestionnaireStructureCharacterizationTest {
     fun `questionnaire advances pages only when each page is answered`() {
         val received = mutableListOf<Answer>()
         rule.setContent {
-            RpTheme { PromptContent(prompt = prompt(), busy = false, onAnswer = { received += it }) }
+            CompositionLocalProvider(LocalFreshInteractionArmingMs provides 0L) {
+                RpTheme { PromptContent(prompt = prompt(), busy = false, onAnswer = { received += it }) }
+            }
         }
 
         rule.onNodeWithText("Pregunta 1 de 2 · Despliegue").assertIsDisplayed()

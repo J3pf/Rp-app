@@ -25,4 +25,16 @@ class SchemaCopyIdentityTest {
         assertTrue(app.contains("\"identityHash\": \"b4ad483aeb2f27bb4b65b4b725d2cfd7\""), app.take(300))
         assertTrue(app.contains("\"version\": 3"), app.take(300))
     }
+
+    @Test
+    fun v5SchemaExportIsByteIdenticalBetweenAppAndDataCore() {
+        val app = readBytes("schemas/dev.j3pf.rp.data.db.RpDatabase/5.json")
+        val core = readBytes("../data-core/schemas/dev.j3pf.rp.data.db.RpDatabase/5.json")
+        assertEquals(app, core, "v5 schema exports must stay byte-identical between :app and :data-core")
+        assertTrue(app.contains("\"version\": 5"), app.take(300))
+        assertTrue(app.contains("\"tableName\": \"agent_drafts\""))
+        assertTrue(app.contains("\"tableName\": \"held_drafts\""))
+        assertTrue(app.contains("\"tableName\": \"agent_seen_state\""))
+        assertTrue(app.contains("\"tableName\": \"agent_queued_messages\""))
+    }
 }

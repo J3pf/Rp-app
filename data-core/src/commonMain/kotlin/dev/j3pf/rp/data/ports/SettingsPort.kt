@@ -54,6 +54,8 @@ interface SettingsStore {
 
     suspend fun setAgentsGroupByProject(enabled: Boolean) {}
 
+    suspend fun setShowThinkingByDefault(enabled: Boolean) {}
+
     suspend fun setAgentPinned(
         agentId: String,
         pinned: Boolean,

@@ -800,6 +800,7 @@ private fun SharedTabBody(
                 onSelectFontScale = appController::setChatFontScale,
                 onSelectMessageSpacing = appController::setChatMessageSpacing,
                 onSelectMultitaskGrouping = appController::setMultitaskGrouping,
+                onToggleShowThinkingByDefault = appController::setShowThinkingByDefault,
                 versionName = appController.appVersion,
                 onRepair = appController::openRepairScanner,
                 showBatterySettings = appController.showBatterySettings,
@@ -1093,7 +1094,13 @@ private fun SharedChatScreen(
                         (it.status == "waiting_input" || it.status == "working" || it.status == "compacting")
                 }.sortedBy { if (it.status == "waiting_input") 0 else 1 }
         }
-    var text by rememberSaveable(agentId) { mutableStateOf(appController.getDraft(agentId)) }
+    val persistedDraft by appController.observeDraft(agentId).collectAsState()
+    var text by rememberSaveable(agentId) { mutableStateOf(persistedDraft) }
+    LaunchedEffect(persistedDraft) {
+        if (persistedDraft != text) {
+            text = persistedDraft
+        }
+    }
     var choice by rememberSaveable(agentId) { mutableStateOf(DeliveryChoice.AUTO) }
     var workingDelivery by rememberSaveable(agentId) { mutableStateOf(Delivery.FOLLOW_UP) }
     var showInfo by remember { mutableStateOf(false) }
@@ -1381,7 +1388,7 @@ private fun SharedChatScreen(
                     )
                 }
             } else {
-                var queuedMessages by remember(agentId) { mutableStateOf<List<String>>(emptyList()) }
+                val queuedMessages by appController.observeQueuedMessages(agentId).collectAsState()
                 LaunchedEffect(agent?.status, agent?.online, queuedMessages.size) {
                     if (
                         queuedMessages.isNotEmpty() &&
@@ -1389,19 +1396,11 @@ private fun SharedChatScreen(
                         agent.status != "working" &&
                         agent.status != "compacting"
                     ) {
-                        val (head, rest) = MessageQueueHelper.popAt(queuedMessages, 0)
-                        queuedMessages = rest
-                        if (head != null) {
-                            appController.sendChatMessage(
-                                session = chatSession,
-                                text = head,
-                                choice = choice,
-                                workingDelivery = Delivery.AUTO,
-                                working = false,
-                                agent = agent,
-                                onSent = {},
-                            )
-                        }
+                        appController.flushNextQueuedIfIdle(
+                            session = chatSession,
+                            choice = choice,
+                            agent = agent,
+                        )
                     }
                 }
                 val bottomExpiredQuickTunnel by appController.isLikelyExpiredQuickTunnel.collectAsState(initial = false)
@@ -1446,7 +1445,7 @@ private fun SharedChatScreen(
                                     ttsSpeaker.stop()
                                     val msg = text
                                     if (MessageQueueHelper.shouldQueueLocally(working, workingDelivery, msg, false)) {
-                                        queuedMessages = MessageQueueHelper.enqueue(queuedMessages, msg)
+                                        appController.enqueueChatMessage(agentId, msg)
                                         text = ""
                                         appController.setDraft(agentId, "")
                                     } else {
@@ -1458,15 +1457,20 @@ private fun SharedChatScreen(
                                             working = working,
                                             agent = agent,
                                             onSent = {
-                                                text = ""
-                                                appController.setDraft(agentId, "")
+                                                if (text == msg) {
+                                                    text = ""
+                                                    appController.setDraft(agentId, "")
+                                                }
+                                            },
+                                            onRestoreDraft = { restored ->
+                                                text = restored
                                             },
                                         )
                                     }
                                 },
                                 onVoiceToggle = {},
                                 onVoiceStop = {},
-                                onAbort = { chatSession.abort() },
+                                onAbort = { appController.safeStopChat(chatSession) },
                                 onDismissShortcuts = { showQuickShortcuts = false },
                                 onToggleQuickShortcuts = { showQuickShortcuts = !showQuickShortcuts },
                                 onOpenPromptSnippets = { showPromptSnippets = true },
@@ -1478,32 +1482,18 @@ private fun SharedChatScreen(
                                     fileSuggestions = emptyList()
                                 },
                                 onEditQueuedMessage = { idx ->
-                                    val (popped, rest) = MessageQueueHelper.popAt(queuedMessages, idx)
-                                    queuedMessages = rest
-                                    if (popped != null) {
-                                        val next = MessageQueueHelper.putAheadOfDraft(popped, text)
-                                        text = next
-                                        appController.setDraft(agentId, next)
-                                    }
+                                    appController.editQueuedMessage(agentId, idx)
                                 },
                                 onSendQueuedNow = { idx ->
-                                    val (popped, rest) = MessageQueueHelper.popAt(queuedMessages, idx)
-                                    queuedMessages = rest
-                                    if (popped != null) {
-                                        chatSession.abort()
-                                        appController.sendChatMessage(
-                                            session = chatSession,
-                                            text = popped,
-                                            choice = choice,
-                                            workingDelivery = Delivery.AUTO,
-                                            working = false,
-                                            agent = agent,
-                                            onSent = {},
-                                        )
-                                    }
+                                    appController.sendQueuedMessageNow(
+                                        session = chatSession,
+                                        index = idx,
+                                        choice = choice,
+                                        agent = agent,
+                                    )
                                 },
                                 onRemoveQueuedMessage = { idx ->
-                                    queuedMessages = MessageQueueHelper.popAt(queuedMessages, idx).second
+                                    appController.removeQueuedMessage(agentId, idx)
                                 },
                             ),
                     )
@@ -1583,6 +1573,7 @@ private fun SharedChatScreen(
                                 agent = agent,
                                 onSent = {},
                                 asCommandOverride = false,
+                                holdDraft = false,
                             )
                         }
                     } else {
@@ -1633,6 +1624,7 @@ private fun SharedChatScreen(
                         hasMoreOlder = chatState.hasMoreOlder,
                         loadingOlder = loadingOlder,
                         onLoadOlder = { chatSession.requestLoadOlder() },
+                        showThinkingByDefault = settings.showThinkingByDefault,
                     )
                 }
             }

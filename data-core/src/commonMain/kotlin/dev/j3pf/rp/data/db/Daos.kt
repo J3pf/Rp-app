@@ -435,3 +435,153 @@ abstract class DedupDao {
         return insert(DedupEntity(key, now)) != -1L
     }
 }
+
+@Dao
+interface AgentDraftDao {
+    @Query("SELECT * FROM agent_drafts WHERE relayId = :relayId AND agentId = :agentId")
+    suspend fun get(
+        relayId: String,
+        agentId: String,
+    ): AgentDraftEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: AgentDraftEntity)
+
+    @Query("DELETE FROM agent_drafts WHERE relayId = :relayId AND agentId = :agentId")
+    suspend fun delete(
+        relayId: String,
+        agentId: String,
+    )
+
+    @Query("DELETE FROM agent_drafts WHERE relayId = :relayId")
+    suspend fun clearRelay(relayId: String)
+
+    @Query("DELETE FROM agent_drafts")
+    suspend fun clearAll()
+}
+
+@Dao
+interface HeldDraftDao {
+    @Query("SELECT * FROM held_drafts WHERE relayId = :relayId AND agentId = :agentId ORDER BY createdAt ASC")
+    suspend fun list(
+        relayId: String,
+        agentId: String,
+    ): List<HeldDraftEntity>
+
+    @Query("SELECT * FROM held_drafts WHERE clientMsgId = :clientMsgId")
+    suspend fun get(clientMsgId: String): HeldDraftEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: HeldDraftEntity)
+
+    @Query("UPDATE held_drafts SET lost = :lost WHERE clientMsgId = :clientMsgId")
+    suspend fun markLost(
+        clientMsgId: String,
+        lost: Boolean,
+    )
+
+    @Query("UPDATE held_drafts SET lost = 1 WHERE relayId = :relayId AND agentId = :agentId")
+    suspend fun markAllLost(
+        relayId: String,
+        agentId: String,
+    )
+
+    @Query("DELETE FROM held_drafts WHERE clientMsgId = :clientMsgId")
+    suspend fun delete(clientMsgId: String)
+
+    @Query("DELETE FROM held_drafts WHERE relayId = :relayId AND agentId = :agentId")
+    suspend fun clearAgent(
+        relayId: String,
+        agentId: String,
+    )
+
+    @Query("DELETE FROM held_drafts WHERE relayId = :relayId")
+    suspend fun clearRelay(relayId: String)
+
+    @Query("DELETE FROM held_drafts")
+    suspend fun clearAll()
+}
+
+@Dao
+interface AgentSeenDao {
+    @Query("SELECT * FROM agent_seen_state WHERE relayId = :relayId")
+    fun observe(relayId: String): Flow<List<AgentSeenEntity>>
+
+    @Query("SELECT * FROM agent_seen_state WHERE relayId = :relayId AND agentId = :agentId")
+    suspend fun get(
+        relayId: String,
+        agentId: String,
+    ): AgentSeenEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: AgentSeenEntity)
+
+    @Query("DELETE FROM agent_seen_state WHERE relayId = :relayId AND agentId = :agentId")
+    suspend fun delete(
+        relayId: String,
+        agentId: String,
+    )
+
+    @Query("DELETE FROM agent_seen_state WHERE relayId = :relayId")
+    suspend fun clearRelay(relayId: String)
+
+    @Query("DELETE FROM agent_seen_state")
+    suspend fun clearAll()
+}
+
+@Dao
+interface AgentQueuedMessageDao {
+    @Query(
+        "SELECT text FROM agent_queued_messages WHERE relayId = :relayId AND agentId = :agentId ORDER BY position ASC, id ASC",
+    )
+    fun observeTexts(
+        relayId: String,
+        agentId: String,
+    ): Flow<List<String>>
+
+    @Query(
+        "SELECT text FROM agent_queued_messages WHERE relayId = :relayId AND agentId = :agentId ORDER BY position ASC, id ASC",
+    )
+    suspend fun listTexts(
+        relayId: String,
+        agentId: String,
+    ): List<String>
+
+    @Insert
+    suspend fun insertAll(items: List<AgentQueuedMessageEntity>)
+
+    @Query("DELETE FROM agent_queued_messages WHERE relayId = :relayId AND agentId = :agentId")
+    suspend fun clearAgent(
+        relayId: String,
+        agentId: String,
+    )
+
+    @Transaction
+    suspend fun replaceForAgent(
+        relayId: String,
+        agentId: String,
+        items: List<String>,
+        now: Long,
+    ) {
+        clearAgent(relayId, agentId)
+        if (items.isNotEmpty()) {
+            insertAll(
+                items.mapIndexed { index, text ->
+                    AgentQueuedMessageEntity(
+                        relayId = relayId,
+                        agentId = agentId,
+                        position = index,
+                        text = text,
+                        createdAt = now,
+                    )
+                },
+            )
+        }
+    }
+
+    @Query("DELETE FROM agent_queued_messages WHERE relayId = :relayId")
+    suspend fun clearRelay(relayId: String)
+
+    @Query("DELETE FROM agent_queued_messages")
+    suspend fun clearAll()
+}

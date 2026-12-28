@@ -664,7 +664,7 @@ class ChatViewModelCharacterizationTest {
         failGate.countDown()
 
         withTimeout(15_000) { vm.state.first { !it.sending && it.message != null } }
-        assertEquals("borrador nuevo del usuario", vm.getDraft())
+        assertEquals("primer intento\n\nborrador nuevo del usuario", vm.getDraft())
         Unit
     }
 

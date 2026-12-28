@@ -11,12 +11,20 @@ import dev.j3pf.rp.client.session.SessionPolicy
 import dev.j3pf.rp.data.crypto.E2eContentHub
 import dev.j3pf.rp.data.crypto.loadOrCreateDeviceIdentity
 import dev.j3pf.rp.data.db.DedupDao
+import dev.j3pf.rp.data.db.InMemoryAgentSeenStore
+import dev.j3pf.rp.data.db.InMemoryChatQueueStore
+import dev.j3pf.rp.data.db.InMemoryDraftStore
+import dev.j3pf.rp.data.db.InMemoryHeldDraftStore
 import dev.j3pf.rp.data.net.RelayApi
 import dev.j3pf.rp.data.net.RelayConnection
 import dev.j3pf.rp.data.net.isRfc1918PrivateIpv4
-import dev.j3pf.rp.data.secure.SecretStore
 import dev.j3pf.rp.data.pairing.PairingQr
 import dev.j3pf.rp.data.pairing.PairingQrParser
+import dev.j3pf.rp.data.ports.AgentSeenStore
+import dev.j3pf.rp.data.ports.ChatQueueStore
+import dev.j3pf.rp.data.ports.DraftStore
+import dev.j3pf.rp.data.ports.HeldDraftStore
+import dev.j3pf.rp.data.secure.SecretStore
 import dev.j3pf.rp.data.secure.Session
 import dev.j3pf.rp.push.DirectPushService
 import dev.j3pf.rp.push.NotificationChannels
@@ -45,7 +53,46 @@ class SessionRepository
         private val dedup: DedupDao,
         private val tokens: PushTokenProvider,
         private val channels: NotificationChannels,
+        private val draftStore: DraftStore,
+        private val heldDraftStore: HeldDraftStore,
+        private val agentSeenStore: AgentSeenStore,
+        private val chatQueueStore: ChatQueueStore,
     ) {
+        internal constructor(
+            context: Context,
+            api: RelayApi,
+            secrets: SecretStore,
+            settings: SettingsRepository,
+            connection: RelayConnection,
+            machines: MachinesRepository,
+            agents: AgentsRepository,
+            chat: ChatRepository,
+            prompts: PromptsRepository,
+            hosts: HostRepository,
+            mesh: MeshRepository,
+            dedup: DedupDao,
+            tokens: PushTokenProvider,
+            channels: NotificationChannels,
+        ) : this(
+            context = context,
+            api = api,
+            secrets = secrets,
+            settings = settings,
+            connection = connection,
+            machines = machines,
+            agents = agents,
+            chat = chat,
+            prompts = prompts,
+            hosts = hosts,
+            mesh = mesh,
+            dedup = dedup,
+            tokens = tokens,
+            channels = channels,
+            draftStore = InMemoryDraftStore(),
+            heldDraftStore = InMemoryHeldDraftStore(),
+            agentSeenStore = InMemoryAgentSeenStore(),
+            chatQueueStore = InMemoryChatQueueStore(),
+        )
         private val shared =
             SessionPolicy(
                 normalizeUrl = ::normalizeUrl,
@@ -133,6 +180,10 @@ class SessionRepository
             hosts.clear()
             mesh.clear()
             dedup.clear()
+            draftStore.clearAll()
+            heldDraftStore.clearAll()
+            agentSeenStore.clearAll()
+            chatQueueStore.clearAll()
             ChatViewModel.clearDrafts()
             AttachmentsRepository.clearCache(context)
         }

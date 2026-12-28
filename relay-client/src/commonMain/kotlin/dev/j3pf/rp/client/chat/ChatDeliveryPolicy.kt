@@ -95,9 +95,14 @@ class ChatDeliveryPolicy(
         val timestamp = now()
         val imgCount = attachments.count { it.mime.startsWith("image/") }
         updateState {
-            if (clientMsgId != null) {
-                val targetKey = if (cId.startsWith("local:")) cId else "local:$cId"
-                val ackKey = "ack:${cId.removePrefix("local:")}"
+            val targetKey = if (cId.startsWith("local:")) cId else "local:$cId"
+            val ackKey = "ack:${cId.removePrefix("local:")}"
+            val hasExisting =
+                clientMsgId != null &&
+                    it.items.any { item ->
+                        item is UserMsg && (item.clientMsgId == cId || item.key == targetKey || item.key == ackKey)
+                    }
+            if (hasExisting) {
                 val nextItems =
                     it.items.map { item ->
                         if (item is UserMsg && (item.clientMsgId == cId || item.key == targetKey || item.key == ackKey)) {
@@ -306,9 +311,12 @@ class ChatDeliveryPolicy(
 
     fun abort(agentId: String) {
         scope.launch {
-            requestWs(Envelope.of(MsgType.AGENT_ABORT, AgentRef(agentId), id = newId()))
+            abortAndWait(agentId)
         }
     }
+
+    suspend fun abortAndWait(agentId: String): WsReply =
+        requestWs(Envelope.of(MsgType.AGENT_ABORT, AgentRef(agentId), id = newId()))
 
     suspend fun flushOutbox(relayId: String? = null): Boolean {
         val rid = relayId ?: platform.currentSession()?.relayId ?: return true

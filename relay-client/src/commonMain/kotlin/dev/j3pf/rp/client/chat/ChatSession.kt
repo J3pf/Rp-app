@@ -15,11 +15,15 @@ import dev.j3pf.rp.protocol.DeliveryMethod
 import dev.j3pf.rp.protocol.Envelope
 import dev.j3pf.rp.protocol.MsgType
 import dev.j3pf.rp.protocol.Prompt
+import dev.j3pf.rp.protocol.UserMessageAck
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.emptyFlow
@@ -43,6 +47,10 @@ class ChatSession(
     val syncing: StateFlow<Boolean> = _syncing.asStateFlow()
     private val _loadingOlder = MutableStateFlow(false)
     val loadingOlder: StateFlow<Boolean> = _loadingOlder.asStateFlow()
+    private val _historySnapshots = MutableSharedFlow<ChatState>(extraBufferCapacity = 16)
+    val historySnapshots: SharedFlow<ChatState> = _historySnapshots.asSharedFlow()
+    private val _rejectedAcks = MutableSharedFlow<UserMessageAck>(extraBufferCapacity = 16)
+    val rejectedAcks: SharedFlow<UserMessageAck> = _rejectedAcks.asSharedFlow()
     private val olderLock = RelayLock()
 
     private var job: Job? = null
@@ -66,8 +74,12 @@ class ChatSession(
             onHistory = { h, epochChanged -> platform.persistHistory(agentId, h, epochChanged) },
             onPersistEvent = { ev -> platform.persistEvent(agentId, ev) },
             onResyncNeeded = { scope.launch { subscribe() } },
-            onHistoryApplied = { syncPolicy.onHistoryReceived() },
+            onHistoryApplied = {
+                syncPolicy.onHistoryReceived()
+                _historySnapshots.tryEmit(_state.value)
+            },
             onSyncingResolved = { _syncing.value = false },
+            onRejectedAck = { ack -> _rejectedAcks.tryEmit(ack) },
             now = now,
             scope = scope,
         )
@@ -201,6 +213,8 @@ class ChatSession(
     fun abort() {
         deliveryPolicy.abort(agentId)
     }
+
+    suspend fun abortAndWait(): WsReply = deliveryPolicy.abortAndWait(agentId)
 
     fun removeLocal(clientMsgId: String) {
         deliveryPolicy.removeLocal(clientMsgId) { transform -> _state.update(transform) }

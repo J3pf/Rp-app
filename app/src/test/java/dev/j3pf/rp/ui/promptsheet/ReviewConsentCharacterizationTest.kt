@@ -1,5 +1,6 @@
 package dev.j3pf.rp.ui.promptsheet
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -21,6 +22,7 @@ import dev.j3pf.rp.protocol.PromptCategory
 import dev.j3pf.rp.protocol.PromptKind
 import dev.j3pf.rp.protocol.PromptOption
 import dev.j3pf.rp.protocol.Ulid
+import dev.j3pf.rp.ui.components.LocalFreshInteractionArmingMs
 import dev.j3pf.rp.ui.theme.RpTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -71,7 +73,9 @@ class ReviewConsentCharacterizationTest {
 
     private fun setContent(answers: (Answer) -> Unit = {}) {
         rule.setContent {
-            RpTheme { PromptContent(prompt = reviewPrompt(), busy = false, onAnswer = answers) }
+            CompositionLocalProvider(LocalFreshInteractionArmingMs provides 0L) {
+                RpTheme { PromptContent(prompt = reviewPrompt(), busy = false, onAnswer = answers) }
+            }
         }
     }
 

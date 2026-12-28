@@ -662,6 +662,7 @@ fun MessageList(
     hasMoreOlder: Boolean = false,
     loadingOlder: Boolean = false,
     onLoadOlder: () -> Unit = {},
+    showThinkingByDefault: Boolean = false,
 ) {
     val trimmedQuery = searchQuery.trim()
     val searchToolsKey = if (trimmedQuery.isNotEmpty()) tools else null
@@ -1104,6 +1105,7 @@ fun MessageList(
                                         resolveAttachmentThumbnail = resolveAttachmentThumbnail,
                                         onOpenAttachmentImage = onOpenAttachmentImage,
                                         onRequestBlobThumbnail = onRequestBlobThumbnail,
+                                        showThinkingByDefault = showThinkingByDefault,
                                     )
                                 }
                             }
@@ -1142,6 +1144,7 @@ fun MessageList(
                                     resolveAttachmentThumbnail = resolveAttachmentThumbnail,
                                     onOpenAttachmentImage = onOpenAttachmentImage,
                                     onRequestBlobThumbnail = onRequestBlobThumbnail,
+                                    showThinkingByDefault = showThinkingByDefault,
                                 )
                             }
                         }

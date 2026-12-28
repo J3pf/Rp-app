@@ -9,7 +9,19 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import dev.j3pf.rp.data.db.AgentDraftDao
+import dev.j3pf.rp.data.db.AgentQueuedMessageDao
+import dev.j3pf.rp.data.db.AgentSeenDao
+import dev.j3pf.rp.data.db.HeldDraftDao
+import dev.j3pf.rp.data.db.RoomAgentSeenStore
+import dev.j3pf.rp.data.db.RoomChatQueueStore
+import dev.j3pf.rp.data.db.RoomDraftStore
+import dev.j3pf.rp.data.db.RoomHeldDraftStore
 import dev.j3pf.rp.data.db.RpDatabase
+import dev.j3pf.rp.data.ports.AgentSeenStore
+import dev.j3pf.rp.data.ports.ChatQueueStore
+import dev.j3pf.rp.data.ports.DraftStore
+import dev.j3pf.rp.data.ports.HeldDraftStore
 import dev.j3pf.rp.ui.mesh.layout.MeshLayoutEngine
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -55,8 +67,12 @@ object AppModule {
         Room
             .databaseBuilder(ctx, RpDatabase::class.java, "rp.db")
             .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
-            .addMigrations(RpDatabase.MIGRATION_1_2, RpDatabase.MIGRATION_2_3, RpDatabase.MIGRATION_3_4)
-            .fallbackToDestructiveMigration(dropAllTables = true)
+            .addMigrations(
+                RpDatabase.MIGRATION_1_2,
+                RpDatabase.MIGRATION_2_3,
+                RpDatabase.MIGRATION_3_4,
+                RpDatabase.MIGRATION_4_5,
+            ).fallbackToDestructiveMigration(dropAllTables = true)
             .build()
 
     @Provides fun machineDao(db: RpDatabase) = db.machines()
@@ -70,6 +86,30 @@ object AppModule {
     @Provides fun outboxDao(db: RpDatabase) = db.outbox()
 
     @Provides fun dedupDao(db: RpDatabase) = db.dedup()
+
+    @Provides fun agentDraftDao(db: RpDatabase): AgentDraftDao = db.agentDrafts()
+
+    @Provides fun heldDraftDao(db: RpDatabase): HeldDraftDao = db.heldDrafts()
+
+    @Provides fun agentSeenDao(db: RpDatabase): AgentSeenDao = db.agentSeen()
+
+    @Provides fun agentQueuedMessageDao(db: RpDatabase): AgentQueuedMessageDao = db.agentQueuedMessages()
+
+    @Provides
+    @Singleton
+    fun draftStore(dao: AgentDraftDao): DraftStore = RoomDraftStore(dao)
+
+    @Provides
+    @Singleton
+    fun heldDraftStore(dao: HeldDraftDao): HeldDraftStore = RoomHeldDraftStore(dao)
+
+    @Provides
+    @Singleton
+    fun agentSeenStore(dao: AgentSeenDao): AgentSeenStore = RoomAgentSeenStore(dao)
+
+    @Provides
+    @Singleton
+    fun chatQueueStore(dao: AgentQueuedMessageDao): ChatQueueStore = RoomChatQueueStore(dao)
 
     @Provides @Singleton
     fun meshLayoutEngine(): MeshLayoutEngine = MeshLayoutEngine()

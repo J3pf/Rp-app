@@ -186,7 +186,7 @@ class MigrationFidelityTest {
         val db =
             Room
                 .databaseBuilder(context, RpDatabase::class.java, testDb)
-                .addMigrations(RpDatabase.MIGRATION_3_4)
+                .addMigrations(RpDatabase.MIGRATION_3_4, RpDatabase.MIGRATION_4_5)
                 .allowMainThreadQueries()
                 .build()
         try {
@@ -248,7 +248,7 @@ class MigrationFidelityTest {
         val db =
             Room
                 .databaseBuilder(context, RpDatabase::class.java, "fixture-open.db")
-                .addMigrations(RpDatabase.MIGRATION_3_4)
+                .addMigrations(RpDatabase.MIGRATION_3_4, RpDatabase.MIGRATION_4_5)
                 .allowMainThreadQueries()
                 .build()
         try {
