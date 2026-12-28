@@ -708,8 +708,9 @@ fun ChatContent(
         )
     }
 
-    LaunchedEffect(ui.agent?.status, ui.agent?.online, ui.queuedMessages.size, ui.sending) {
+    LaunchedEffect(ui.agent?.status, ui.agent?.online, ui.queuedMessages.size, ui.sending, requiresAuthForSend) {
         if (
+            !requiresAuthForSend &&
             ui.queuedMessages.isNotEmpty() &&
             !ui.sending &&
             ui.agent?.online == true &&

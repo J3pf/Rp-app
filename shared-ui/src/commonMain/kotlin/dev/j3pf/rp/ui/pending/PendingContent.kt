@@ -225,7 +225,27 @@ fun PendingRow(
                 }
             }
 
-            if (onQuickAnswer != null) {
+            val canInlineAnswer = !p.redacted && !isReviewConsentPrompt(p)
+            if (!canInlineAnswer) {
+                Button(
+                    onClick = onClick,
+                    enabled = !busy,
+                    shape = RpShapes.pill,
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                    modifier = Modifier.height(34.dp),
+                ) {
+                    Text(
+                        text = "Abrir",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            } else if (onQuickAnswer != null) {
                 when {
                     p.category == PromptCategory.PERMISSION -> {
                         val opts = p.options
@@ -349,6 +369,15 @@ fun PendingRow(
         }
     }
 }
+
+private fun isReviewConsentPrompt(p: Prompt): Boolean =
+    p.kind == PromptKind.SELECT &&
+        p.category == PromptCategory.PERMISSION &&
+        p.danger == Danger.HIGH &&
+        p.tool == null &&
+        !p.allowFreeText &&
+        p.source?.tool != "agy-gate" &&
+        p.source?.tool != "claude-gate"
 
 private fun isPendingDeny(o: PromptOption) =
     o.label.lowercase().let {

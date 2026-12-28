@@ -160,4 +160,27 @@ class PromptContentTest {
         )
         assertTrue(sections.none { "RAW_CIPHERTEXT" in it.body })
     }
+
+    @Test
+    fun testCanEditPermissionCommandAcceptsBashAndRunCommand() {
+        val allow = PromptOption("allow", "Permitir")
+        val runCommandPrompt =
+            Prompt(
+                promptId = "P-agy-1",
+                agentId = "agent-1",
+                kind = PromptKind.CONFIRM,
+                category = PromptCategory.PERMISSION,
+                title = "Run command",
+                allowFreeText = true,
+                options = listOf(allow, PromptOption("deny", "Denegar")),
+                tool = PromptTool("run_command", RpJson.parseToJsonElement("""{"command":"npm test"}""")),
+            )
+        val bashPrompt = runCommandPrompt.copy(promptId = "P-bash-1", tool = PromptTool("bash"))
+        val readFilePrompt = runCommandPrompt.copy(promptId = "P-read-1", tool = PromptTool("read_file"))
+
+        assertTrue(canEditPermissionCommand(runCommandPrompt, allow, "npm test"))
+        assertTrue(canEditPermissionCommand(bashPrompt, allow, "npm test"))
+        assertFalse(canEditPermissionCommand(readFilePrompt, allow, "npm test"))
+        assertFalse(canEditPermissionCommand(runCommandPrompt.copy(allowFreeText = false), allow, "npm test"))
+    }
 }

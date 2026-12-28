@@ -7,6 +7,8 @@ import dev.j3pf.rp.data.db.KeyValueChatQueueStore
 import dev.j3pf.rp.data.db.KeyValueDraftStore
 import dev.j3pf.rp.data.db.KeyValueHeldDraftStore
 import dev.j3pf.rp.data.net.ConnState
+import dev.j3pf.rp.data.ports.BiometricAuthResult
+import dev.j3pf.rp.data.ports.BiometricAuthorizer
 import dev.j3pf.rp.data.ports.HeldDraftRecord
 import dev.j3pf.rp.data.secure.EncryptedKeyValueSecretStore
 import dev.j3pf.rp.data.secure.InMemorySecretKeyValueBacking
@@ -24,9 +26,11 @@ import dev.j3pf.rp.ui.chat.DeliveryChoice
 import dev.j3pf.rp.ui.chat.MessageQueueHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlin.test.Test
@@ -284,5 +288,107 @@ class Phase1ResilienceTest {
         scope.launch { store2.wipe() }
         assertFalse(store2.state.value.showThinkingByDefault)
         assertNotNull(store2.settings)
+    }
+
+    @Test
+    fun queuedSendRespectsBiometricAuthAndPreservesItemOnFailureOrUnavailable() {
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val secrets = EncryptedKeyValueSecretStore(InMemorySecretKeyValueBacking()).apply { save(sampleSession()) }
+        val queueStore = KeyValueChatQueueStore(InMemorySecretKeyValueBacking())
+        val sentEnvelopes = mutableListOf<Envelope>()
+        var nextAuthResult = BiometricAuthResult.FAILED
+        var authCalls = 0
+        val fakeAuth =
+            object : BiometricAuthorizer {
+                override suspend fun authenticate(reason: String): BiometricAuthResult {
+                    authCalls += 1
+                    return nextAuthResult
+                }
+
+                override suspend fun authenticate(
+                    title: String,
+                    reason: String,
+                ): BiometricAuthResult {
+                    authCalls += 1
+                    return nextAuthResult
+                }
+            }
+
+        lateinit var controller: SharedAppController
+        controller =
+            SharedAppController(
+                scope = scope,
+                secrets = secrets,
+                biometricAuthorizer = fakeAuth,
+                isSocketConnected = { true },
+                sendSocketText = { raw ->
+                    val env = Envelope.parse(raw)
+                    sentEnvelopes += env
+                    if (env.t == MsgType.USER_MESSAGE) {
+                        val msg = env.body<UserMessage>()
+                        val ack = UserMessageAck(clientMsgId = msg.clientMsgId, disposition = "accepted")
+                        controller.wsClient.onText(Envelope.of(MsgType.USER_MESSAGE_ACK, ack, re = env.id).encode())
+                    }
+                    true
+                },
+                connState = MutableStateFlow(ConnState.Connected),
+                chatQueueStore = queueStore,
+            )
+
+        val autoIdleAgent =
+            AgentSummary(
+                agentId = "m1:auto",
+                machineId = "m1",
+                machineName = "PC",
+                machineContext = "work",
+                machineColor = "#7AA2F7",
+                status = "idle",
+                online = true,
+                gentleMode = "auto",
+            )
+        val session = controller.chatSessions.open("m1:auto")
+        val queueFlow = controller.observeQueuedMessages("m1:auto")
+        controller.enqueueChatMessage("m1:auto", "deploy production")
+        assertEquals(listOf("deploy production"), queueFlow.value)
+
+        // 1) Auto-flush must NEVER pop or send when auth is required (Auto mode / TYPED).
+        sentEnvelopes.clear()
+        controller.flushNextQueuedIfIdle(session, DeliveryChoice.AUTO, autoIdleAgent)
+        controller.flushNextQueuedIfIdle(session, DeliveryChoice.TYPED, autoIdleAgent.copy(gentleMode = "normal"))
+        assertEquals(0, authCalls)
+        assertEquals(listOf("deploy production"), queueFlow.value)
+        assertEquals(listOf("deploy production"), runBlocking { queueStore.list("relay-1", "m1:auto") })
+        assertTrue(sentEnvelopes.none { it.t == MsgType.USER_MESSAGE })
+
+        // 2) sendQueuedMessageNow preserves queued item intact on FAILED and UNAVAILABLE.
+        nextAuthResult = BiometricAuthResult.FAILED
+        controller.sendQueuedMessageNow(session, 0, DeliveryChoice.AUTO, autoIdleAgent)
+        assertEquals(1, authCalls)
+        assertEquals(listOf("deploy production"), queueFlow.value)
+        assertEquals(listOf("deploy production"), runBlocking { queueStore.list("relay-1", "m1:auto") })
+        assertTrue(sentEnvelopes.none { it.t == MsgType.AGENT_ABORT || it.t == MsgType.USER_MESSAGE })
+
+        nextAuthResult = BiometricAuthResult.UNAVAILABLE
+        controller.sendQueuedMessageNow(session, 0, DeliveryChoice.AUTO, autoIdleAgent)
+        assertEquals(2, authCalls)
+        assertEquals(listOf("deploy production"), queueFlow.value)
+        assertEquals(listOf("deploy production"), runBlocking { queueStore.list("relay-1", "m1:auto") })
+        assertTrue(sentEnvelopes.none { it.t == MsgType.AGENT_ABORT || it.t == MsgType.USER_MESSAGE })
+
+        // 3) When auth succeeds (OK), prompts ONCE (no duplicate prompt), pops queue, and sends.
+        nextAuthResult = BiometricAuthResult.OK
+        controller.sendQueuedMessageNow(session, 0, DeliveryChoice.AUTO, autoIdleAgent)
+        runBlocking {
+            withTimeout(5_000) {
+                while (sentEnvelopes.none { it.t == MsgType.USER_MESSAGE }) {
+                    delay(20)
+                }
+            }
+        }
+        assertEquals(3, authCalls, "Must prompt biometric auth exactly once for the OK send")
+        assertTrue(queueFlow.value.isEmpty())
+        assertTrue(runBlocking { queueStore.list("relay-1", "m1:auto") }.isEmpty())
+        val sentMsg = sentEnvelopes.first { it.t == MsgType.USER_MESSAGE }.body<UserMessage>()
+        assertEquals("deploy production", sentMsg.text.clearText)
     }
 }

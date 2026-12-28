@@ -204,6 +204,7 @@ class ChatViewModel
         private val lifecycleLock = Any()
         private var cleared = false
         private var suppressAutoFlush = false
+        private var authenticatingQueuedSend = false
         private val local = java.util.concurrent.ConcurrentHashMap<String, LocalAttachment>()
         private val attachmentJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
         private val removedAttachments =
@@ -714,13 +715,13 @@ class ChatViewModel
         }
 
         /** ¿Este envío cuenta como "tecleado" y por tanto debe pedir biometría? (válida 5 min) */
-        fun needsAuth(): Boolean {
+        fun needsAuth(choice: DeliveryChoice = state.value.choice): Boolean {
             val s = state.value
-            return s.choice == DeliveryChoice.TYPED ||
+            return choice == DeliveryChoice.TYPED ||
                 (
                     s.requireUnlockToApprove &&
                         s.isAuto &&
-                        (s.choice == DeliveryChoice.AUTO || s.choice == DeliveryChoice.COMMAND)
+                        (choice == DeliveryChoice.AUTO || choice == DeliveryChoice.COMMAND)
                 )
         }
 
@@ -1389,19 +1390,64 @@ class ChatViewModel
         }
 
         fun sendQueuedNow(index: Int) {
-            val (picked, rest) =
+            val s = state.value
+            val peeked =
                 synchronized(lifecycleLock) {
-                    val res = MessageQueueHelper.popAt(_queuedMessages.value, index)
-                    _queuedMessages.value = res.second
-                    res
+                    if (authenticatingQueuedSend || extra.value.sending) return
+                    val item = _queuedMessages.value.getOrNull(index) ?: return
+                    authenticatingQueuedSend = true
+                    item
                 }
-            val text = picked ?: return
-            val relayId = chats.currentRelayId()
             viewModelScope.launch {
-                chatQueueStore.replace(relayId, agentId, rest, System.currentTimeMillis())
-                withTimeoutOrNull(800L) { session.abortAndWait() }
-                kotlinx.coroutines.delay(160)
-                sendImmediate(text = text, onSent = {}, onRestoreDraft = {}, forceAutoDelivery = true)
+                try {
+                    if (needsAuth(s.choice)) {
+                        when (
+                            gate.authenticate(
+                                "Enviar mensaje en cola",
+                                "Este mensaje autoriza acciones en modo Auto",
+                            )
+                        ) {
+                            dev.j3pf.rp.data.ports.BiometricAuthResult.OK -> {}
+                            dev.j3pf.rp.data.ports.BiometricAuthResult.UNAVAILABLE -> {
+                                extra.update {
+                                    it.copy(message = "Configura un bloqueo de pantalla para enviar como tecleado")
+                                }
+                                return@launch
+                            }
+                            dev.j3pf.rp.data.ports.BiometricAuthResult.FAILED -> {
+                                extra.update { it.copy(message = "Desbloqueo cancelado") }
+                                return@launch
+                            }
+                        }
+                    }
+                    val (picked, rest) =
+                        synchronized(lifecycleLock) {
+                            val current = _queuedMessages.value
+                            val resolvedIdx =
+                                if (current.getOrNull(index) == peeked) {
+                                    index
+                                } else {
+                                    current.indexOf(peeked)
+                                }
+                            if (resolvedIdx < 0) {
+                                null to current
+                            } else {
+                                val res = MessageQueueHelper.popAt(current, resolvedIdx)
+                                _queuedMessages.value = res.second
+                                res
+                            }
+                        }
+                    val text = picked ?: return@launch
+                    val relayId = chats.currentRelayId()
+                    chatQueueStore.replace(relayId, agentId, rest, System.currentTimeMillis())
+                    withTimeoutOrNull(800L) { session.abortAndWait() }
+                    kotlinx.coroutines.delay(160)
+                    sendImmediate(text = text, onSent = {}, onRestoreDraft = {}, forceAutoDelivery = true)
+                } finally {
+                    synchronized(lifecycleLock) {
+                        authenticatingQueuedSend = false
+                    }
+                }
             }
         }
 
@@ -1410,6 +1456,7 @@ class ChatViewModel
             val status = s.agent?.status
             val busy = status == "working" || status == "compacting"
             if (busy || s.agent?.online != true || s.sending) return
+            if (needsAuth(s.choice)) return
             val popped =
                 synchronized(lifecycleLock) {
                     if (suppressAutoFlush || _queuedMessages.value.isEmpty()) return@synchronized null

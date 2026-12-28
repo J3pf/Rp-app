@@ -394,7 +394,7 @@ private fun PermissionBody(
     val allow = opts.firstOrNull { isAllow(it) } ?: opts.firstOrNull()
     val always = opts.firstOrNull { isAlways(it) }
     val deny = opts.firstOrNull { isDeny(it) } ?: opts.takeIf { it.size > 1 }?.last()
-    val canEditCommand = p.allowFreeText && allow != null && p.tool?.name == "bash" && command.isNotBlank()
+    val canEditCommand = canEditPermissionCommand(p, allow, command)
 
     fun allowAnswer(editedText: String? = null) =
         if (allow == null) {
@@ -547,6 +547,16 @@ private fun PermissionBody(
         Text("Denegar con motivo…")
     }
 }
+
+internal fun canEditPermissionCommand(
+    prompt: Prompt,
+    allowOption: PromptOption?,
+    command: String,
+): Boolean =
+    prompt.allowFreeText &&
+        allowOption != null &&
+        prompt.tool?.name in setOf("bash", "run_command") &&
+        command.isNotBlank()
 
 private fun isDeny(o: PromptOption) =
     o.label.lowercase().let {

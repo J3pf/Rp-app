@@ -320,6 +320,7 @@ class SharedAppController(
     private val queueCollectorJobs = mutableMapOf<String, Job>()
     private val sessionWatcherJobs = mutableMapOf<String, Job>()
     private val suppressedAutoFlushAgents = mutableSetOf<String>()
+    private val authenticatingQueuedSendAgents = mutableSetOf<String>()
     private val heldDraftReconciler = HeldDraftReconciler(heldDraftStore)
 
     private fun currentRelayId(): String = secrets.current()?.relayId ?: DEFAULT_LOCAL_RELAY_ID
@@ -520,24 +521,72 @@ class SharedAppController(
         agent: AgentSummary? = _agents.value.firstOrNull { it.agentId == session.agentId },
     ) {
         val agentId = session.agentId
-        val flow = storeLock.withLock { queueFlows.getOrPut(agentId) { MutableStateFlow(emptyList()) } }
-        val (popped, rest) = MessageQueueHelper.popAt(flow.value, index)
-        flow.value = rest
-        val relayId = currentRelayId()
-        val picked = popped ?: return
+        val peeked =
+            storeLock.withLock {
+                if (agentId in authenticatingQueuedSendAgents) return@withLock null
+                val flow = queueFlows.getOrPut(agentId) { MutableStateFlow(emptyList()) }
+                val item = flow.value.getOrNull(index) ?: return@withLock null
+                authenticatingQueuedSendAgents.add(agentId)
+                item
+            } ?: return
         scope.launch {
-            chatQueueStore.replace(relayId, agentId, rest, currentTimeMillis())
-            withTimeoutOrNull(800L) { session.abortAndWait() }
-            delay(160L)
-            sendChatMessage(
-                session = session,
-                text = picked,
-                choice = choice,
-                workingDelivery = Delivery.AUTO,
-                working = false,
-                agent = agent,
-                onSent = {},
-            )
+            try {
+                if (requiresChatSendAuth(agent, choice)) {
+                    when (
+                        biometricAuthorizer.authenticate(
+                            "Enviar mensaje en cola",
+                            "Este mensaje autoriza acciones en modo Auto",
+                        )
+                    ) {
+                        BiometricAuthResult.OK -> {}
+                        BiometricAuthResult.UNAVAILABLE -> {
+                            _actionMessage.value = "Configura un bloqueo de pantalla para enviar como tecleado"
+                            return@launch
+                        }
+
+                        BiometricAuthResult.FAILED -> {
+                            _actionMessage.value = "Desbloqueo cancelado"
+                            return@launch
+                        }
+                    }
+                }
+                val poppedResult =
+                    storeLock.withLock {
+                        val flow = queueFlows.getOrPut(agentId) { MutableStateFlow(emptyList()) }
+                        val current = flow.value
+                        val resolvedIdx =
+                            if (current.getOrNull(index) == peeked) {
+                                index
+                            } else {
+                                current.indexOf(peeked)
+                            }
+                        if (resolvedIdx < 0) {
+                            null
+                        } else {
+                            val (popped, rest) = MessageQueueHelper.popAt(current, resolvedIdx)
+                            flow.value = rest
+                            popped to rest
+                        }
+                    } ?: return@launch
+                val (picked, rest) = poppedResult
+                if (picked == null) return@launch
+                val relayId = currentRelayId()
+                chatQueueStore.replace(relayId, agentId, rest, currentTimeMillis())
+                withTimeoutOrNull(800L) { session.abortAndWait() }
+                delay(160L)
+                sendChatMessageInternal(
+                    session = session,
+                    text = picked,
+                    choice = choice,
+                    workingDelivery = Delivery.AUTO,
+                    working = false,
+                    agent = agent,
+                    onSent = {},
+                    skipAuth = true,
+                )
+            } finally {
+                storeLock.withLock { authenticatingQueuedSendAgents.remove(agentId) }
+            }
         }
     }
 
@@ -550,6 +599,7 @@ class SharedAppController(
         val status = agent?.status
         val busy = status == AgentStatus.WORKING || status == AgentStatus.COMPACTING
         if (busy || agent?.online != true) return
+        if (requiresChatSendAuth(agent, choice)) return
         val popped =
             storeLock.withLock {
                 if (agentId in suppressedAutoFlushAgents) return@withLock null
@@ -565,7 +615,7 @@ class SharedAppController(
         scope.launch {
             chatQueueStore.replace(relayId, agentId, rest, currentTimeMillis())
         }
-        sendChatMessage(
+        sendChatMessageInternal(
             session = session,
             text = text,
             choice = choice,
@@ -573,6 +623,7 @@ class SharedAppController(
             working = false,
             agent = agent,
             onSent = {},
+            skipAuth = true,
         )
     }
 
@@ -2241,6 +2292,32 @@ class SharedAppController(
         onRestoreDraft: (String) -> Unit = {},
         asCommandOverride: Boolean? = null,
         holdDraft: Boolean = true,
+    ) = sendChatMessageInternal(
+        session = session,
+        text = text,
+        choice = choice,
+        workingDelivery = workingDelivery,
+        working = working,
+        agent = agent,
+        onSent = onSent,
+        onRestoreDraft = onRestoreDraft,
+        asCommandOverride = asCommandOverride,
+        holdDraft = holdDraft,
+        skipAuth = false,
+    )
+
+    private fun sendChatMessageInternal(
+        session: ChatSession,
+        text: String,
+        choice: DeliveryChoice,
+        workingDelivery: String,
+        working: Boolean,
+        agent: AgentSummary? = _agents.value.firstOrNull { it.agentId == session.agentId },
+        onSent: () -> Unit = {},
+        onRestoreDraft: (String) -> Unit = {},
+        asCommandOverride: Boolean? = null,
+        holdDraft: Boolean = true,
+        skipAuth: Boolean = false,
     ) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
@@ -2255,7 +2332,7 @@ class SharedAppController(
         val delivery = if (working) workingDelivery else Delivery.AUTO
         storeLock.withLock { suppressedAutoFlushAgents.remove(session.agentId) }
         scope.launch {
-            if (requiresChatSendAuth(agent, choice)) {
+            if (!skipAuth && requiresChatSendAuth(agent, choice)) {
                 when (biometricAuthorizer.authenticate("Enviar como tecleado", "Este mensaje autoriza acciones en modo Auto")) {
                     BiometricAuthResult.OK -> {}
                     BiometricAuthResult.UNAVAILABLE -> {

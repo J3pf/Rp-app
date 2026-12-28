@@ -32,6 +32,8 @@ import dev.j3pf.rp.ui.chat.ChatUiState
 import dev.j3pf.rp.ui.chat.Composer
 import dev.j3pf.rp.ui.components.LocalFreshInteractionArmingMs
 import dev.j3pf.rp.ui.components.LocalFreshInteractionClock
+import dev.j3pf.rp.ui.pending.PendingItem
+import dev.j3pf.rp.ui.pending.PendingRow
 import dev.j3pf.rp.ui.promptsheet.PromptContent
 import dev.j3pf.rp.ui.theme.RpTheme
 import org.junit.Rule
@@ -402,5 +404,61 @@ class ComposeUiTest {
         rule.onNodeWithText("Entrega: Automático").assertIsDisplayed()
         // Mientras se sube un adjunto no se puede enviar.
         rule.onNodeWithContentDescription("Enviar").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `pendingRow blocks inline permission buttons for redacted and review consent prompts and opens instead`() {
+        val quickAnswers = mutableListOf<Pair<String, Answer>>()
+        val opened = mutableListOf<String>()
+        val redactedPermission = permission.copy(promptId = "P-redacted", redacted = true)
+        rule.setContent {
+            CompositionLocalProvider(LocalFreshInteractionArmingMs provides 0L) {
+                RpTheme {
+                    androidx.compose.foundation.layout.Column {
+                        PendingRow(
+                            item = PendingItem(prompt = redactedPermission, agent = working),
+                            onQuickAnswer = { p, a -> quickAnswers += p.promptId to a },
+                            onClick = { opened += redactedPermission.promptId },
+                        )
+                        PendingRow(
+                            item = PendingItem(prompt = reviewConsent, agent = working),
+                            onQuickAnswer = { p, a -> quickAnswers += p.promptId to a },
+                            onClick = { opened += reviewConsent.promptId },
+                        )
+                    }
+                }
+            }
+        }
+
+        rule.onAllNodesWithText("Permitir").assertCountEquals(0)
+        rule.onAllNodesWithText("Permitir siempre (sesión)").assertCountEquals(0)
+        rule.onAllNodesWithText("Denegar").assertCountEquals(0)
+        rule.onAllNodesWithText("Abrir").assertCountEquals(2)
+        rule.onAllNodesWithText("Abrir")[0].performClick()
+        rule.onAllNodesWithText("Abrir")[1].performClick()
+        assertEquals(emptyList(), quickAnswers)
+        assertEquals(listOf("P-redacted", "C1"), opened)
+    }
+
+    @Test
+    fun `editable agy run_command permission prompt displays edit and allow button`() {
+        val editableRunCommand =
+            Prompt(
+                promptId = "P-agy-run-cmd",
+                agentId = "m:a",
+                kind = PromptKind.CONFIRM,
+                category = PromptCategory.PERMISSION,
+                title = "Ejecutar comando",
+                danger = Danger.MEDIUM,
+                allowFreeText = true,
+                options = listOf(PromptOption("0", "Permitir"), PromptOption("1", "Denegar")),
+                tool = PromptTool("run_command", RpJson.parseToJsonElement("""{"command":"npm test"}""")),
+            )
+        rule.setContent {
+            CompositionLocalProvider(LocalFreshInteractionArmingMs provides 0L) {
+                RpTheme { PromptContent(editableRunCommand, busy = false, onAnswer = {}) }
+            }
+        }
+        rule.onNodeWithText("Editar y permitir").assertIsDisplayed()
     }
 }

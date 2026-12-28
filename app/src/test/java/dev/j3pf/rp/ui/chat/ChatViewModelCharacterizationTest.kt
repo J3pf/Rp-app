@@ -84,6 +84,7 @@ class ChatViewModelCharacterizationTest {
     private lateinit var settingsRepo: SettingsRepository
     private lateinit var db: dev.j3pf.rp.data.db.RpDatabase
     private lateinit var scope: CoroutineScope
+    private lateinit var mainDispatcher: kotlinx.coroutines.test.TestDispatcher
 
     private val requests = LinkedBlockingQueue<Envelope>()
 
@@ -135,8 +136,13 @@ class ChatViewModelCharacterizationTest {
         Dispatchers.resetMain()
     }
 
-    private suspend fun connectHarness(gentleMode: String? = "auto"): ChatViewModel {
-        Dispatchers.setMain(UnconfinedTestDispatcher())
+    private suspend fun connectHarness(
+        gentleMode: String? = "auto",
+        gateOverride: dev.j3pf.rp.data.ports.BiometricAuthorizer? = null,
+        chatQueueStore: dev.j3pf.rp.data.ports.ChatQueueStore = dev.j3pf.rp.data.db.InMemoryChatQueueStore(),
+    ): ChatViewModel {
+        mainDispatcher = UnconfinedTestDispatcher()
+        Dispatchers.setMain(mainDispatcher)
         val context = ApplicationProvider.getApplicationContext<Application>()
         server = MockWebServer().also { it.start() }
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -219,7 +225,10 @@ class ChatViewModelCharacterizationTest {
                 attachmentsRepo = attachments,
                 hostRepo = host,
                 connection = connection,
-                gate = BiometricAuthorizerAndroid(BiometricGate(),ApplicationProvider.getApplicationContext<Application>()),
+                gate =
+                    gateOverride
+                        ?: BiometricAuthorizerAndroid(BiometricGate(), ApplicationProvider.getApplicationContext<Application>()),
+                chatQueueStore = chatQueueStore,
             )
         withTimeout(15_000) { vm.state.first { it.agent?.cwd == cwd } }
         return vm
@@ -709,6 +718,79 @@ class ChatViewModelCharacterizationTest {
         assertEquals("mensaje con adjunto", vm.getDraft())
         assertEquals(1, failedState.attachments.size)
         assertEquals("b-retry", failedState.attachments.first().blobId)
+        Unit
+    }
+
+    @Test
+    fun `queued messages never auto-flush when auth is required and sendQueuedNow preserves item when auth fails`() = runBlocking {
+        val queueStore = dev.j3pf.rp.data.db.InMemoryChatQueueStore()
+        queueStore.replace("r1", agentId, listOf("follow up auto"), 1L)
+        var nextAuth = dev.j3pf.rp.data.ports.BiometricAuthResult.FAILED
+        var authCalls = 0
+        val fakeGate =
+            object : dev.j3pf.rp.data.ports.BiometricAuthorizer {
+                override suspend fun authenticate(reason: String): dev.j3pf.rp.data.ports.BiometricAuthResult {
+                    authCalls += 1
+                    return nextAuth
+                }
+
+                override suspend fun authenticate(
+                    title: String,
+                    reason: String,
+                ): dev.j3pf.rp.data.ports.BiometricAuthResult {
+                    authCalls += 1
+                    return nextAuth
+                }
+            }
+        vm = connectHarness(gentleMode = "auto", gateOverride = fakeGate, chatQueueStore = queueStore)
+        ackReply = ::acceptedAck
+        withTimeout(15_000) { vm.state.first { it.queuedMessages == listOf("follow up auto") } }
+        requests.clear()
+
+        // 1) Auto-mode idle agent must NOT auto-flush without biometric auth.
+        vm.flushNextQueuedIfIdle()
+        assertEquals(0, authCalls)
+        assertEquals(listOf("follow up auto"), vm.state.value.queuedMessages)
+        assertEquals(listOf("follow up auto"), queueStore.list("r1", agentId))
+        assertNoRequest(MsgType.USER_MESSAGE)
+
+        // 2) TYPED choice also blocks auto-flush even if agent were non-auto.
+        vm.setChoice(DeliveryChoice.TYPED)
+        withTimeout(15_000) { vm.state.first { it.choice == DeliveryChoice.TYPED } }
+        vm.flushNextQueuedIfIdle()
+        assertEquals(0, authCalls)
+        assertEquals(listOf("follow up auto"), vm.state.value.queuedMessages)
+        assertEquals(listOf("follow up auto"), queueStore.list("r1", agentId))
+
+        // 3) sendQueuedNow preserves queued item on FAILED and UNAVAILABLE.
+        nextAuth = dev.j3pf.rp.data.ports.BiometricAuthResult.FAILED
+        vm.sendQueuedNow(0)
+        withTimeout(15_000) { vm.state.first { it.message == "Desbloqueo cancelado" } }
+        assertEquals(1, authCalls)
+        assertEquals(listOf("follow up auto"), vm.state.value.queuedMessages)
+        assertEquals(listOf("follow up auto"), queueStore.list("r1", agentId))
+        assertTrue(requests.none { it.t == MsgType.AGENT_ABORT || it.t == MsgType.USER_MESSAGE })
+
+        vm.consumeMessage()
+        nextAuth = dev.j3pf.rp.data.ports.BiometricAuthResult.UNAVAILABLE
+        vm.sendQueuedNow(0)
+        withTimeout(15_000) { vm.state.first { it.message?.contains("bloqueo de pantalla") == true } }
+        assertEquals(2, authCalls)
+        assertEquals(listOf("follow up auto"), vm.state.value.queuedMessages)
+        assertEquals(listOf("follow up auto"), queueStore.list("r1", agentId))
+        assertTrue(requests.none { it.t == MsgType.AGENT_ABORT || it.t == MsgType.USER_MESSAGE })
+
+        // 4) sendQueuedNow pops queue and sends once auth succeeds.
+        vm.consumeMessage()
+        nextAuth = dev.j3pf.rp.data.ports.BiometricAuthResult.OK
+        vm.sendQueuedNow(0)
+        mainDispatcher.scheduler.advanceTimeBy(1_500)
+        mainDispatcher.scheduler.runCurrent()
+        val wire = awaitRequest(MsgType.USER_MESSAGE).body<UserMessage>()
+        assertEquals("follow up auto", wire.text.clearText)
+        assertEquals(3, authCalls)
+        withTimeout(15_000) { vm.state.first { it.queuedMessages.isEmpty() } }
+        assertTrue(queueStore.list("r1", agentId).isEmpty())
         Unit
     }
 }
