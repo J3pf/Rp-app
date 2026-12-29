@@ -47,14 +47,30 @@ if [[ ! -d "$SDK/platforms/android-36" || ! -d "$SDK/build-tools/36.0.0" ]]; the
   if [[ ! -x "$SDKM" ]]; then
     say "Instalando las herramientas de línea de comandos del SDK en $SDK"
     case "$(uname -s)" in
-      Linux)  OS=linux ;;
-      Darwin) OS=mac ;;
+      Linux)
+        OS=linux
+        EXPECTED_SHA1="d313adb7aedccf6cf0cfca51ec180f0059f5f8f8"
+        ;;
+      Darwin)
+        OS=mac
+        EXPECTED_SHA1="37fb7dd41005b3b4ca6ea48ac27074b6fc4e3236"
+        ;;
       *) die "Sistema no soportado por este script (usa WSL en Windows)." ;;
     esac
     command -v curl >/dev/null && command -v unzip >/dev/null || die "Hacen falta curl y unzip."
     TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
     curl -fL --retry 3 -o "$TMP/cmd.zip" "https://dl.google.com/android/repository/commandlinetools-${OS}-11076708_latest.zip" \
       || die "No se pudo descargar el SDK desde dl.google.com (¿red o proxy?)."
+    if command -v sha1sum >/dev/null; then
+      ACTUAL_SHA1=$(sha1sum "$TMP/cmd.zip" | awk '{print $1}')
+    elif command -v shasum >/dev/null; then
+      ACTUAL_SHA1=$(shasum -a 1 "$TMP/cmd.zip" | awk '{print $1}')
+    else
+      die "No se encontró sha1sum ni shasum para verificar la integridad del archivo descargado."
+    fi
+    if [[ "$ACTUAL_SHA1" != "$EXPECTED_SHA1" ]]; then
+      die "Suma SHA-1 inválida para commandlinetools-${OS}-11076708_latest.zip (esperado: $EXPECTED_SHA1, recibido: $ACTUAL_SHA1)."
+    fi
     unzip -q "$TMP/cmd.zip" -d "$TMP/x"
     mkdir -p "$SDK/cmdline-tools"
     rm -rf "$SDK/cmdline-tools/latest"

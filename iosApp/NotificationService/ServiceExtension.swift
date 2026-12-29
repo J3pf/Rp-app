@@ -31,6 +31,14 @@ final class NotificationService: UNNotificationServiceExtension {
     private static let pushKeyAccount = "rp_nse_push_key"
     private static let mutedAgentsAccount = "rp_nse_muted_agents"
     private static let criticalAlwaysAccount = "rp_nse_critical_always"
+    // Optional NSE-scoped E2E accounts (populated only if the host app opts in to mirroring
+    // per-machine enc1 push keys into the shared NSE Keychain group; main app keeps rp_device_e2e
+    // isolated in its app-private Keychain group by default, in which case NSE fails closed).
+    private static let enc1KeysAccount = "rp_nse_e2e_keys"
+    private static let enc1DeviceKeyAccount = "rp_nse_device_e2e"
+    private static let enc1MachinePubkeysAccount = "rp_nse_machine_pubkeys"
+    private static let enc1HkdfInfo = Data("rp-e2e-v1".utf8)
+    private static let enc1KeyIdLength = 22
     private static let maxSeenPromptIds = 256
     private static let dedupeLock = NSLock()
     private static var seenPromptIds = Set<String>()
@@ -75,14 +83,31 @@ final class NotificationService: UNNotificationServiceExtension {
             let nonceB64 = request.content.userInfo["n"] as? String,
             let cipherB64 = request.content.userInfo["c"] as? String,
             let plaintext = Self.decryptWithCachedPushKey(nonceB64: nonceB64, cipherB64: cipherB64),
-            let json = (try? JSONSerialization.jsonObject(with: Data(plaintext.utf8))) as? [String: Any]
+            let outerJson = (try? JSONSerialization.jsonObject(with: Data(plaintext.utf8))) as? [String: Any]
         else {
             deliver(best)
             return
         }
 
-        let promptId = (json["promptId"] as? String) ?? (request.content.userInfo["aps-collapse-id"] as? String)
-        let agentId = json["agentId"] as? String
+        let json: [String: Any]
+        if outerJson["enc"] != nil {
+            if let sealed = outerJson["enc"] as? [String: Any],
+               let opened = Self.openSealedPush(enc: sealed)
+            {
+                json = opened
+            } else {
+                handleSealedFallback(kind: k, outerJson: outerJson, request: request, best: best)
+                return
+            }
+        } else {
+            json = outerJson
+        }
+
+        let promptId =
+            (json["promptId"] as? String)
+                ?? (outerJson["promptId"] as? String)
+                ?? (request.content.userInfo["aps-collapse-id"] as? String)
+        let agentId = (json["agentId"] as? String) ?? (outerJson["agentId"] as? String)
         if k != "cancel" {
             if let promptId, !promptId.isEmpty {
                 // Register promptId dedupe BEFORE the mute filter (Android-pinned order).
@@ -93,7 +118,7 @@ final class NotificationService: UNNotificationServiceExtension {
                 }
             }
 
-            let danger = json["danger"] as? String
+            let danger = (json["danger"] as? String) ?? (outerJson["danger"] as? String)
             if let agentId, Self.isMuted(agentId: agentId, isCritical: danger == "high") {
                 Self.silence(best)
                 deliver(best)
@@ -132,30 +157,87 @@ final class NotificationService: UNNotificationServiceExtension {
             best.title = titleText ?? "RemotePi"
             best.body = messageText ?? previewText ?? "Notificación de prueba"
         case "cancel":
-            Self.silence(best)
-            if let promptId, !promptId.isEmpty {
-                let center = UNUserNotificationCenter.current()
-                center.removeDeliveredNotifications(withIdentifiers: [promptId])
-                center.removePendingNotificationRequests(withIdentifiers: [promptId])
-                center.getDeliveredNotifications { notifications in
-                    let matchingIds = notifications
-                        .filter { notification in
-                            let collapseId = notification.request.content.userInfo["aps-collapse-id"] as? String
-                            return notification.request.identifier == promptId || collapseId == promptId
-                        }
-                        .map(\.request.identifier)
-                    if !matchingIds.isEmpty {
-                        center.removeDeliveredNotifications(withIdentifiers: matchingIds)
-                    }
-                    self.deliver(best)
-                }
-                return
-            }
-            deliver(best)
+            handleCancel(promptId: promptId, best: best)
             return
         default:
             best.body = titleText ?? previewText ?? messageText ?? best.body
         }
+
+        if let agentId, !agentId.isEmpty {
+            best.threadIdentifier = "rp.agent.\(agentId)"
+        }
+
+        deliver(best)
+    }
+
+    private func handleCancel(promptId: String?, best: UNMutableNotificationContent) {
+        Self.silence(best)
+        if let promptId, !promptId.isEmpty {
+            let center = UNUserNotificationCenter.current()
+            center.removeDeliveredNotifications(withIdentifiers: [promptId])
+            center.removePendingNotificationRequests(withIdentifiers: [promptId])
+            center.getDeliveredNotifications { notifications in
+                let matchingIds = notifications
+                    .filter { notification in
+                        let collapseId = notification.request.content.userInfo["aps-collapse-id"] as? String
+                        return notification.request.identifier == promptId || collapseId == promptId
+                    }
+                    .map(\.request.identifier)
+                if !matchingIds.isEmpty {
+                    center.removeDeliveredNotifications(withIdentifiers: matchingIds)
+                }
+                self.deliver(best)
+            }
+            return
+        }
+        deliver(best)
+    }
+
+    /// Fail-closed handler for `enc1` sealed push envelopes when NSE cannot unseal `json["enc"]`
+    /// (for example because the device P-256 identity remains isolated in the app-private Keychain
+    /// group, or a machine key is unavailable). Never leaks raw JSON and still honors dedupe/mute
+    /// filters whenever outer routing metadata is present.
+    private func handleSealedFallback(
+        kind: String,
+        outerJson: [String: Any],
+        request: UNNotificationRequest,
+        best: UNMutableNotificationContent
+    ) {
+        let promptId = (outerJson["promptId"] as? String) ?? (request.content.userInfo["aps-collapse-id"] as? String)
+        let agentId = outerJson["agentId"] as? String
+
+        if kind == "cancel" {
+            handleCancel(promptId: promptId, best: best)
+            return
+        }
+
+        if let promptId, !promptId.isEmpty {
+            if !Self.markFirstSeen(promptId: promptId) {
+                Self.silence(best)
+                deliver(best)
+                return
+            }
+        }
+
+        let danger = outerJson["danger"] as? String
+        if let agentId, !agentId.isEmpty, Self.isMuted(agentId: agentId, isCritical: danger == "high") {
+            Self.silence(best)
+            deliver(best)
+            return
+        }
+
+        let outerMachine = Self.cleanPreview(outerJson["machineName"] as? String, maxLen: 60)
+        let outerAgent = Self.cleanPreview(outerJson["agentLabel"] as? String, maxLen: 60)
+        let encryptedLabel = (kind == "prompt") ? "Nueva solicitud cifrada" : "Notificación cifrada"
+
+        if let outerMachine, !outerMachine.isEmpty, let outerAgent, !outerAgent.isEmpty {
+            best.title = "\(outerMachine) · \(outerAgent)"
+            best.subtitle = encryptedLabel
+        } else {
+            best.title = encryptedLabel
+            best.subtitle = ""
+        }
+        best.body = (kind == "prompt") ? "Abre RP para ver y responder" : "Abre RP para ver el contenido"
 
         if let agentId, !agentId.isEmpty {
             best.threadIdentifier = "rp.agent.\(agentId)"
@@ -277,6 +359,137 @@ final class NotificationService: UNNotificationServiceExtension {
             return nil
         }
         return String(data: decrypted, encoding: .utf8)
+    }
+
+    private static func openSealedPush(enc: [String: Any]) -> [String: Any]? {
+        if let schemaVersion = enc["s"] {
+            guard
+                let number = schemaVersion as? NSNumber,
+                CFGetTypeID(number) != CFBooleanGetTypeID(),
+                number.intValue == 1,
+                number.doubleValue == 1.0
+            else {
+                return nil
+            }
+        }
+        guard
+            let keyId = enc["k"] as? String, !keyId.isEmpty,
+            let nonceB64Url = enc["n"] as? String, !nonceB64Url.isEmpty,
+            let cipherB64Url = enc["c"] as? String, !cipherB64Url.isEmpty,
+            let symmetricKey = resolveEnc1Key(keyId: keyId),
+            let nonceData = decodeBase64Url(nonceB64Url), nonceData.count == 12,
+            let combinedCipher = decodeBase64Url(cipherB64Url), combinedCipher.count >= 16
+        else {
+            return nil
+        }
+
+        let ciphertext = combinedCipher.prefix(combinedCipher.count - 16)
+        let tag = combinedCipher.suffix(16)
+        // PROTOCOLO-V2 §3: AAD = keyId || 0x00 || "push" || 0x00
+        let pushAad = Data("\(keyId)\u{00}push\u{00}".utf8)
+
+        guard
+            let nonce = try? AES.GCM.Nonce(data: nonceData),
+            let sealedBox = try? AES.GCM.SealedBox(nonce: nonce, ciphertext: ciphertext, tag: tag),
+            let decrypted = try? AES.GCM.open(sealedBox, using: symmetricKey, authenticating: pushAad),
+            let opened = (try? JSONSerialization.jsonObject(with: decrypted)) as? [String: Any]
+        else {
+            return nil
+        }
+        return opened
+    }
+
+    private static func resolveEnc1Key(keyId: String) -> SymmetricKey? {
+        if let rawKeys = readKeychainString(account: enc1KeysAccount),
+           let data = rawKeys.data(using: .utf8),
+           let map = (try? JSONSerialization.jsonObject(with: data)) as? [String: String],
+           let keyText = map[keyId],
+           let keyData = decodeBase64Flexible(keyText),
+           keyData.count == 32
+        {
+            return SymmetricKey(data: keyData)
+        }
+
+        guard
+            let rawDeviceKey = readKeychainString(account: enc1DeviceKeyAccount),
+            let rawPubkeys = readKeychainString(account: enc1MachinePubkeysAccount),
+            let pubkeysData = rawPubkeys.data(using: .utf8),
+            let pubkeysMap = (try? JSONSerialization.jsonObject(with: pubkeysData)) as? [String: String]
+        else {
+            return nil
+        }
+
+        let parts = rawDeviceKey.split(separator: ".", omittingEmptySubsequences: false)
+        guard
+            parts.count == 2,
+            let privateBlob = decodeBase64Url(String(parts[1])),
+            privateBlob.count == 97,
+            let privateKey = try? P256.KeyAgreement.PrivateKey(x963Representation: privateBlob)
+        else {
+            return nil
+        }
+
+        let ownKeyId = keyIdOfSpkiDer(privateKey.publicKey.derRepresentation)
+        for spkiB64Url in pubkeysMap.values {
+            guard let spkiDer = decodeBase64Url(spkiB64Url) else { continue }
+            let peerKeyId = keyIdOfSpkiDer(spkiDer)
+            guard peerKeyId == keyId else { continue }
+            guard
+                let peerKey = try? P256.KeyAgreement.PublicKey(derRepresentation: spkiDer),
+                let sharedSecret = try? privateKey.sharedSecretFromKeyAgreement(with: peerKey)
+            else {
+                return nil
+            }
+            let ordered =
+                ownKeyId.compare(peerKeyId, options: .literal) != .orderedDescending
+                    ? "\(ownKeyId)\(peerKeyId)"
+                    : "\(peerKeyId)\(ownKeyId)"
+            let salt = Data(SHA256.hash(data: Data(ordered.utf8)))
+            return sharedSecret.hkdfDerivedSymmetricKey(
+                using: SHA256.self,
+                salt: salt,
+                sharedInfo: enc1HkdfInfo,
+                outputByteCount: 32
+            )
+        }
+        return nil
+    }
+
+    private static func keyIdOfSpkiDer(_ spkiDer: Data) -> String {
+        let digest = Data(SHA256.hash(data: spkiDer))
+        return String(encodeBase64UrlNoPadding(digest).prefix(enc1KeyIdLength))
+    }
+
+    private static func decodeBase64Url(_ raw: String) -> Data? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains("+"), !trimmed.contains("/"), !trimmed.contains("=") else {
+            return nil
+        }
+        var b64 = trimmed
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        let remainder = b64.count % 4
+        if remainder == 1 { return nil }
+        if remainder > 0 {
+            b64.append(String(repeating: "=", count: 4 - remainder))
+        }
+        return Data(base64Encoded: b64)
+    }
+
+    private static func decodeBase64Flexible(_ raw: String) -> Data? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let decoded = decodeBase64Url(trimmed) {
+            return decoded
+        }
+        return Data(base64Encoded: trimmed)
+    }
+
+    private static func encodeBase64UrlNoPadding(_ data: Data) -> String {
+        data.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
     }
 
     private static func readKeychainString(account: String) -> String? {

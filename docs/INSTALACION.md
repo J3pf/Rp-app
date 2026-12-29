@@ -9,7 +9,7 @@ This guide explains how to install the **RP** mobile app on **Android** and **iO
 - **Mobile device:**
   - **Android:** Android 10 (API 29) or later; Android 12+ (API 31+) recommended for biometric authentication on notification actions.
   - **iOS / iPadOS:** iOS 16.0 or later (iPhone and iPad).
-- **Connectivity:** Network access to the **RP Relay** server (same local network, VPN/Tailscale, or a public HTTPS domain). Requires **Rp-relay >= 0.7.0** (for iOS APNs push; **>= 0.6.1** for Android) and **Rp-plugin >= 0.3.0**.
+- **Connectivity:** Network access to the **RP Relay** server (same local network, VPN/Tailscale, or a public HTTPS domain) or a Direct Mode tunnel (`/rp serve`). Requires **Rp-relay >= 0.14.0** and **Rp-plugin >= 0.11.1**.
 - **Optional build environment:**
   - JDK 17 or 21 (`openjdk-17-jdk` / `openjdk-21-jdk`).
   - **Android:** Android SDK platform 36 and `build-tools 36.0.0` (managed automatically by `scripts/build-apk.sh`).
@@ -27,7 +27,7 @@ This guide explains how to install the **RP** mobile app on **Android** and **iO
    👉 **[RP App Releases — GitHub](https://github.com/J3pf/Rp-app/releases)**
 2. Download the `direct` APK (Google-free WebSocket push channel) and install it on your phone or via ADB:
    ```bash
-   adb install -r rp-v0.7.0-direct.apk
+   adb install -r rp-v0.15.1-direct.apk
    ```
 
 #### Option B: Build Android APK locally from source
@@ -65,33 +65,33 @@ The generated APK is placed at `dist/rp-direct-debug.apk`.
 
 ---
 
-## 3. Pairing with the Relay
+## 3. Pairing with the Relay or Direct Mode (`/rp serve`)
 
-To connect the app to your agents:
+You can connect the app either to a central **RP Relay** server or directly to a single machine using **Direct Mode** (`/rp serve` via `cloudflared`, `cloudflare-named`, `tailscale`, `tailscale-serve`, or `lan`).
 
-### Step 1: Create an invitation on the relay
-On the server running `rp-relay`, run:
-
-```bash
-rp-relay pair device
-```
-
-*(Or run `npx rp-relay pair device` from the repository.)*
+### Step 1: Create an invitation
+- **Central relay:** On the server running `rp-relay`, run:
+  ```bash
+  rp-relay pair device
+  ```
+- **Direct Mode (single host, no VPS required):** Inside Pi or via `rp-host`, start Direct Mode with `/rp serve` to expose an embedded single-host relay with E2E `enc1` encryption and print a pinned pairing QR (`rp://pair?u=<URL>&c=<CODE>&k=direct&f=<FINGERPRINT>`).
 
 The command prints:
-- A **QR code** containing the URI `rp://pair?u=<URL>&c=<CODE>`.
-- The **relay URL** (for example, `http://192.168.1.50:8787` or `https://relay.example.com`).
+- A **QR code** containing `rp://pair?u=<URL>&c=<CODE>` (or with `&k=direct&f=<22-char fingerprint>` for Direct Mode, where the 22-character `f` fingerprint is required for end-to-end key pinning).
+- The **relay URL** (for example, `http://192.168.1.50:8787`, `https://relay.example.com`, or the Direct Mode tunnel URL).
 - An **8-character alphanumeric code** in Base32 (for example, `BTBJ-M9A1`).
 - *Note:* This code is **single-use** and expires after **10 minutes**.
 
 ### Step 2: Pair in the app
 1. Open **RP** on your phone.
 2. On the welcome screen, choose one of these options:
-   - **Scan QR code:** Tap the button, grant camera permission, and point the camera at the server terminal. The app detects the URL and code automatically.
-   - **Enter manually:** If you are on another network or do not have a camera, tap `Ingresar manualmente` and enter the relay URL and 8-character code.
+   - **Scan QR code:** Tap the button, grant camera permission, and point the camera at the terminal. The app detects the URL, code, and Direct Mode fingerprint (`f`) automatically.
+   - **Enter manually:** Tap `Ingresar manualmente` and enter the relay URL and 8-character code (plus the 22-character fingerprint when pairing with Direct Mode).
 3. Tap `Vincular`.
-4. The app calls `POST /v1/pair/device`, stores the encrypted device token and push key in **Android Keystore** (Tink AES-256-GCM) or **iOS Keychain** (`kSecClassGenericPassword` + AES-256-GCM), and opens a secure WebSocket channel.
+4. The app calls `POST /v1/pair/device`, stores the encrypted device token, push key, and P-256 E2E identity in **Android Keystore** (Tink AES-256-GCM) or **iOS Keychain** (`kSecClassGenericPassword` + AES-256-GCM), and opens a secure WebSocket channel.
 5. Your PCs and active agents appear in the app.
+
+> **Direct Mode quick re-pair:** If an ephemeral tunnel URL (such as `cloudflared` quick tunnels) rotates after restarting `/rp serve`, use the quick re-pair banner or **Settings → Re-pair** to scan the new Direct Mode QR without clearing your local app preferences.
 
 ---
 

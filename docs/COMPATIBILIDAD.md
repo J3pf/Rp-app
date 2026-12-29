@@ -1,5 +1,7 @@
 # RP — Compatibilidad con el entorno del usuario (herdr, gentle-ai, gentle-shell/gentle-pi) y separación por PC
 
+> **Registro histórico de diseño (v1):** esta investigación corresponde a la fase inicial v1 y no cubre los cambios actuales de `gentle-shell-server` v0.1.39+, perfiles v2, `agy` ni la arquitectura KMP de `Rp-app`. Para la referencia actualizada, consulta [README.md](../README.md), [AGENTS.md](../AGENTS.md) y `Rp-relay/docs/PROTOCOLO.md` / `Rp-relay/docs/PROTOCOLO-V2.md`.
+
 > Copia canónica en `rp-relay/docs/COMPATIBILIDAD.md` (copiada en `rp-plugin` y `rp-app`).
 > Investigación del 2026-10-13 leyendo el código fuente de cada proyecto. Versiones analizadas:
 

@@ -1,5 +1,7 @@
 # Plan — App Android (`rp-app`)
 
+> **Registro histórico de diseño (v1):** este documento describe el plan original de la fase Android v1 y no refleja la arquitectura actual Kotlin Multiplatform (Android + iOS), el cifrado E2E `enc1`, el Modo Directo (`/rp serve`) ni las integraciones recientes (AGY, Gentle Shell v0.1.39+). Para el estado vigente, consulta [README.md](../README.md), [AGENTS.md](../AGENTS.md) y el contrato del protocolo en `Rp-relay/docs/PROTOCOLO.md` / `Rp-relay/docs/PROTOCOLO-V2.md`.
+
 Contexto: [ARQUITECTURA.md](ARQUITECTURA.md) · [RESILIENCIA.md](RESILIENCIA.md) · [COMPATIBILIDAD.md](COMPATIBILIDAD.md) (herdr, gentle-shell/gentle-pi, separación por PC) · Contrato: `rp-relay/docs/PROTOCOLO.md`.
 
 ## 1. Objetivos de la app

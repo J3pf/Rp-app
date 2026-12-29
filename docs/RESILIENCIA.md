@@ -1,5 +1,7 @@
 # RP — Escalabilidad, resiliencia e independencia
 
+> **Registro histórico de diseño (v1):** este documento conserva las decisiones originales de resiliencia de v1 y no incluye las incorporaciones actuales de KMP/iOS (APNs + NSE), reconciliación de borradores (`HeldDraftReconciler`), cola de seguimiento KMP ni Modo Directo (`/rp serve`) con cifrado E2E `enc1`. Para el estado vigente, consulta [README.md](../README.md), [AGENTS.md](../AGENTS.md) y `Rp-relay/docs/PROTOCOLO.md` / `Rp-relay/docs/PROTOCOLO-V2.md`.
+
 > Copia canónica en `rp-relay/docs/RESILIENCIA.md` (copiada en `rp-plugin` y `rp-app`).
 > Decisiones del usuario (2026-10-13): **PC de la empresa = Windows**, **PC personal = Linux**; la política de la
 > empresa permite pasar el contenido por el relay propio; **usa el modo Auto de gentle-pi**; la solución debe ser
