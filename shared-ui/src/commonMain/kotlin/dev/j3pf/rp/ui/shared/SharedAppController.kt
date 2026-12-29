@@ -1121,6 +1121,15 @@ class SharedAppController(
             )
         }
 
+    val doneUnseenAgentIds: Flow<Set<String>> =
+        combine(_agents, agentSeenById, localFallbackDoneAgents) { agents, seenById, localFallbackDone ->
+            computeDoneUnseenAgentIds(
+                agents = agents,
+                seenByAgentId = seenById,
+                localFallbackDoneAgentIds = localFallbackDone,
+            )
+        }
+
     val pendingUiState: Flow<PendingUiState> =
         combine(_machines, _agents, _openPrompts, _settings) { machines, agents, prompts, cfg ->
             val agentMap = agents.associateBy { it.agentId }

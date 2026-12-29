@@ -931,6 +931,7 @@ fun ChatContent(
             onSelectAgent = onSwitchAgent,
             onOpenPrompt = onOpenPrompt,
             pinnedAgentIds = ui.pinnedAgentIds,
+            doneUnseenAgentIds = ui.doneUnseenAgentIds,
             onDismiss = { showMultitaskSwitcher = false },
         )
     }

@@ -1074,6 +1074,7 @@ private fun SharedChatScreen(
     val switchingSession = agentId in switchingSessionAgents
     val loadingOlder by chatSession.loadingOlder.collectAsState()
     val agents by appController.agents.collectAsState()
+    val doneUnseenAgentIds by appController.doneUnseenAgentIds.collectAsState(initial = emptySet())
     val openPrompts by appController.openPrompts.collectAsState()
     val openPromptsByAgent = remember(openPrompts) { indexOpenPromptsByAgent(openPrompts) }
     val settings by appController.settings.collectAsState()
@@ -1769,6 +1770,7 @@ private fun SharedChatScreen(
             },
             onOpenPrompt = appController::openPromptSheet,
             pinnedAgentIds = settings.pinnedAgents,
+            doneUnseenAgentIds = doneUnseenAgentIds,
             onDismiss = { showMultitaskSwitcher = false },
         )
     }

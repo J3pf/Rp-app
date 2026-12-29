@@ -1063,7 +1063,7 @@ fun AgentCard(
                         a.status == AgentStatus.WORKING -> "Trabajando"
                         a.status == AgentStatus.COMPACTING -> "Compactando"
                         a.status == AgentStatus.ERROR -> "Error"
-                        a.status == AgentStatus.DONE -> "Completado"
+                        a.status == AgentStatus.DONE || isDoneUnseenPriority -> "Completado"
                         else -> "Inactivo"
                     }
                 val modelTag = a.model?.label?.takeIf { it.isNotBlank() && it != "default" && it != "antigravity" && it != a.launcher }
@@ -1443,7 +1443,7 @@ private fun SubagentMiniChipsRow(
 
     BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(top = 2.dp)) {
         val spacing = 6.dp
-        val maxChipWidth = ((maxWidth - spacing) / 2f).coerceAtLeast(110.dp)
+        val maxChipWidth = ((maxWidth - spacing - 2.dp) / 2f).coerceAtLeast(110.dp)
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(spacing),

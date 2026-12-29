@@ -51,12 +51,15 @@ fun folderNameOf(agent: AgentSummary): String {
     return segment.ifEmpty { "General" }
 }
 
-internal fun multitaskUrgencyRank(agent: AgentSummary): Int {
+internal fun multitaskUrgencyRank(
+    agent: AgentSummary,
+    isDoneUnseen: Boolean = false,
+): Int {
     if (!agent.online) return 0
     return when {
         agent.openPromptCount > 0 || agent.status == AgentStatus.WAITING_INPUT -> 4
         agent.status == AgentStatus.WORKING || agent.status == AgentStatus.COMPACTING -> 3
-        agent.status == AgentStatus.DONE -> 2
+        agent.status == AgentStatus.DONE || isDoneUnseen -> 2
         else -> 1
     }
 }
@@ -64,11 +67,12 @@ internal fun multitaskUrgencyRank(agent: AgentSummary): Int {
 fun sortAgentsForMultitask(
     agents: List<AgentSummary>,
     pinnedAgentIds: Set<String> = emptySet(),
+    doneUnseenAgentIds: Set<String> = emptySet(),
 ): List<AgentSummary> =
     agents.sortedWith(
         compareByDescending<AgentSummary> { it.online }
             .thenByDescending { it.agentId in pinnedAgentIds }
-            .thenByDescending { multitaskUrgencyRank(it) }
+            .thenByDescending { multitaskUrgencyRank(it, it.agentId in doneUnseenAgentIds) }
             .thenByDescending { it.lastSeenAt ?: Long.MIN_VALUE }
             .thenBy { it.agentId },
     )
@@ -111,6 +115,7 @@ fun buildMultitaskPages(
     mode: MultitaskGroupingMode,
     pageSize: Int = 4,
     pinnedAgentIds: Set<String> = emptySet(),
+    doneUnseenAgentIds: Set<String> = emptySet(),
 ): List<MultitaskPage> {
     val safePageSize = pageSize.coerceAtLeast(1)
     val filtered =
@@ -123,7 +128,7 @@ fun buildMultitaskPages(
 
     return when (mode) {
         MultitaskGroupingMode.STATUS -> {
-            val sorted = sortAgentsForMultitask(filtered, pinnedAgentIds)
+            val sorted = sortAgentsForMultitask(filtered, pinnedAgentIds, doneUnseenAgentIds)
             val chunks = sorted.chunked(safePageSize)
             chunks.mapIndexed { idx, chunk ->
                 val title =
@@ -141,14 +146,14 @@ fun buildMultitaskPages(
                 filtered
                     .groupBy { folderNameOf(it) }
                     .entries
-                    .map { (folder, list) -> folder to sortAgentsForMultitask(list, pinnedAgentIds) }
+                    .map { (folder, list) -> folder to sortAgentsForMultitask(list, pinnedAgentIds, doneUnseenAgentIds) }
                     .sortedWith(
                         compareByDescending<Pair<String, List<AgentSummary>>> { (_, list) ->
                             list.any { it.online }
                         }.thenByDescending { (_, list) ->
                             list.any { it.online && it.agentId in pinnedAgentIds }
                         }.thenByDescending { (_, list) ->
-                            list.maxOfOrNull { multitaskUrgencyRank(it) } ?: 0
+                            list.maxOfOrNull { multitaskUrgencyRank(it, it.agentId in doneUnseenAgentIds) } ?: 0
                         }.thenByDescending { (_, list) ->
                             list.maxOfOrNull { it.lastSeenAt ?: Long.MIN_VALUE } ?: Long.MIN_VALUE
                         }.thenBy { (folder, _) -> folder.lowercase() },

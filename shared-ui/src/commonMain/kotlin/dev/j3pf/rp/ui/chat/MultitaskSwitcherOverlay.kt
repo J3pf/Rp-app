@@ -91,6 +91,7 @@ fun MultitaskSwitcherOverlay(
     onSelectAgent: (String) -> Unit,
     onOpenPrompt: ((String) -> Unit)? = null,
     pinnedAgentIds: Set<String> = emptySet(),
+    doneUnseenAgentIds: Set<String> = emptySet(),
     onDismiss: () -> Unit,
 ) {
     val currentAgent = remember(agents, currentAgentId) { agents.firstOrNull { it.agentId == currentAgentId } }
@@ -114,13 +115,14 @@ fun MultitaskSwitcherOverlay(
     var machineMenuExpanded by remember { mutableStateOf(false) }
 
     val pages =
-        remember(agents, effectiveSelectedMachineId, groupingMode, pinnedAgentIds) {
+        remember(agents, effectiveSelectedMachineId, groupingMode, pinnedAgentIds, doneUnseenAgentIds) {
             buildMultitaskPages(
                 agents = agents,
                 selectedMachineId = effectiveSelectedMachineId,
                 mode = groupingMode,
                 pageSize = 4,
                 pinnedAgentIds = pinnedAgentIds,
+                doneUnseenAgentIds = doneUnseenAgentIds,
             )
         }
     val initialPage =
@@ -138,7 +140,7 @@ fun MultitaskSwitcherOverlay(
     val reducedMotion = LocalReducedMotion.current
     val isForeground = rememberIsAppForeground()
     val hasActiveCards =
-        remember(pages) {
+        remember(pages, doneUnseenAgentIds) {
             pages.any { p ->
                 p.agents.any { a ->
                     a.online &&
@@ -147,7 +149,8 @@ fun MultitaskSwitcherOverlay(
                                 a.status == AgentStatus.WAITING_INPUT ||
                                 a.status == AgentStatus.WORKING ||
                                 a.status == AgentStatus.COMPACTING ||
-                                a.status == AgentStatus.DONE
+                                a.status == AgentStatus.DONE ||
+                                (a.agentId in doneUnseenAgentIds && a.status != AgentStatus.ERROR)
                         )
                 }
             }
@@ -304,6 +307,7 @@ fun MultitaskSwitcherOverlay(
                                 currentAgentId = currentAgentId,
                                 openPromptsByAgent = openPromptsByAgent,
                                 pinnedAgentIds = pinnedAgentIds,
+                                doneUnseenAgentIds = doneUnseenAgentIds,
                                 clockMsProvider = clockProvider,
                                 reducedMotion = reducedMotion,
                                 onSelectAgent = { id ->
@@ -324,6 +328,7 @@ fun MultitaskSwitcherOverlay(
                                 currentAgentId = currentAgentId,
                                 openPromptsByAgent = openPromptsByAgent,
                                 pinnedAgentIds = pinnedAgentIds,
+                                doneUnseenAgentIds = doneUnseenAgentIds,
                                 clockMsProvider = clockProvider,
                                 reducedMotion = reducedMotion,
                                 onSelectAgent = { id ->
@@ -468,6 +473,7 @@ private fun MultitaskGridRow(
     currentAgentId: String,
     openPromptsByAgent: Map<String, Prompt>,
     pinnedAgentIds: Set<String> = emptySet(),
+    doneUnseenAgentIds: Set<String> = emptySet(),
     clockMsProvider: () -> Long,
     reducedMotion: Boolean,
     onSelectAgent: (String) -> Unit,
@@ -490,6 +496,7 @@ private fun MultitaskGridRow(
                     onClick = { onSelectAgent(agent.agentId) },
                     onOpenPrompt = onOpenPrompt,
                     pinned = agent.agentId in pinnedAgentIds,
+                    isDoneUnseen = agent.agentId in doneUnseenAgentIds,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
             } else {
@@ -547,6 +554,7 @@ fun AgentGalleryTile(
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
     pinned: Boolean = false,
+    isDoneUnseen: Boolean = false,
 ) {
     val surfaces = MaterialTheme.colorScheme.rpSurfaces
     val semantic = MaterialTheme.colorScheme.rpSemantic
@@ -555,7 +563,9 @@ fun AgentGalleryTile(
     val accentColor = MaterialTheme.colorScheme.primary
     val isWorking = (agent.status == AgentStatus.WORKING || agent.status == AgentStatus.COMPACTING) && agent.online
     val isWaiting = (agent.openPromptCount > 0 || agent.status == AgentStatus.WAITING_INPUT) && agent.online
-    val isDone = agent.status == AgentStatus.DONE && agent.online
+    val isDone =
+        agent.online &&
+            (agent.status == AgentStatus.DONE || (isDoneUnseen && !isWorking && !isWaiting && agent.status != AgentStatus.ERROR))
 
     val statusColor =
         when {

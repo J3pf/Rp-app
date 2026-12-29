@@ -1117,6 +1117,7 @@ fun AgentsContent(
                                                                         onOpenPrompt = onOpenPrompt,
                                                                         onLongClick = { onForget(agent.agentId) },
                                                                         pinned = agent.agentId in state.pinnedAgentIds,
+                                                                        isDoneUnseen = agent.agentId in state.doneUnseenAgentIds,
                                                                         modifier = Modifier.weight(1f).height(186.dp),
                                                                     )
                                                                 } else {

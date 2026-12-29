@@ -120,4 +120,31 @@ class MultitaskSwitcherModelsTest {
         val onlyM1 = buildMultitaskMachineOptions(listOf(sampleAgent("a1", machineId = "m1", machineName = "Studio")))
         assertEquals("m1", reconcileSelectedMachineId("m2", onlyM1))
     }
+
+    @Test
+    fun doneUnseenIdleAgentsRankAheadOfPlainIdleInStatusAndFolderModes() {
+        val agents =
+            listOf(
+                sampleAgent("a-idle-new", cwd = "/code/alpha", status = AgentStatus.IDLE, lastSeenAt = 900L),
+                sampleAgent("a-done-unseen", cwd = "/code/zeta", status = AgentStatus.IDLE, lastSeenAt = 300L),
+                sampleAgent("a-work", cwd = "/code/mid", status = AgentStatus.WORKING, lastSeenAt = 200L),
+            )
+        val statusPages =
+            buildMultitaskPages(
+                agents = agents,
+                selectedMachineId = null,
+                mode = MultitaskGroupingMode.STATUS,
+                doneUnseenAgentIds = setOf("a-done-unseen"),
+            )
+        assertEquals(listOf("a-work", "a-done-unseen", "a-idle-new"), statusPages[0].agents.map { it.agentId })
+
+        val folderPages =
+            buildMultitaskPages(
+                agents = agents,
+                selectedMachineId = null,
+                mode = MultitaskGroupingMode.FOLDER,
+                doneUnseenAgentIds = setOf("a-done-unseen"),
+            )
+        assertEquals(listOf("mid", "zeta", "alpha"), folderPages.map { it.title })
+    }
 }

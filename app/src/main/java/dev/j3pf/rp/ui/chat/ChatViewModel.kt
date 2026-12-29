@@ -114,6 +114,7 @@ data class ChatUiState(
     val requireUnlockToApprove: Boolean = true,
     val promptSnippets: List<String> = AppSettings.DEFAULT_PROMPT_SNIPPETS,
     val pinnedAgentIds: Set<String> = emptySet(),
+    val doneUnseenAgentIds: Set<String> = emptySet(),
     val queuedMessages: List<String> = emptyList(),
 ) {
     val isAuto get() = agent?.gentleMode == "auto"
@@ -324,14 +325,27 @@ class ChatViewModel
                 .distinctUntilChanged()
                 .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
+        private val doneUnseenAgentIdsFlow: StateFlow<Set<String>> =
+            combine(
+                agentsRepo.agents,
+                agentSeenStore
+                    .observe(chats.currentRelayId())
+                    .map { records -> records.associateBy { it.agentId } },
+                agentsRepo.localFallbackDoneAgentIds,
+            ) { allAgents, seenMap, localFallbackDone ->
+                dev.j3pf.rp.ui.agents
+                    .computeDoneUnseenAgentIds(allAgents, seenMap, localFallbackDone)
+            }.distinctUntilChanged()
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
         val state: StateFlow<ChatUiState> =
             combine(
                 combine(session.state, session.syncing, session.loadingOlder, ::Triple),
                 combine(agentsRepo.observe(agentId), agentsRepo.agents, otherActiveAgentsFlow, ::Triple),
                 combine(connection.state, openPromptsByAgentFlow, _queuedMessages, ::Triple),
-                extra,
+                combine(extra, doneUnseenAgentIdsFlow, ::Pair),
                 settingsRepo.settings,
-            ) { (chat, syncing, loadingOlder), (agent, allAgents, siblings), (conn, openPromptsByAgent, queued), e, st ->
+            ) { (chat, syncing, loadingOlder), (agent, allAgents, siblings), (conn, openPromptsByAgent, queued), (e, doneUnseenIds), st ->
                 val hasHistoryEpoch = chat.epoch != null
                 val enrichedAgent =
                     agent?.copy(
@@ -360,6 +374,7 @@ class ChatViewModel
                     requireUnlockToApprove = st.requireUnlockToApprove,
                     promptSnippets = st.promptSnippets,
                     pinnedAgentIds = st.pinnedAgents,
+                    doneUnseenAgentIds = doneUnseenIds,
                     queuedMessages = queued,
                 )
             }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ChatUiState(readOnly = route.readOnly))
