@@ -2,9 +2,12 @@ package dev.j3pf.rp.ui.settings
 
 import android.annotation.SuppressLint
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.os.PersistableBundle
 import android.provider.Settings
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
@@ -129,17 +132,26 @@ fun AddMachineScreen(
         relayUrl = st.session?.relayUrl.orEmpty(),
         pairCode = code,
         onBack = onBack,
-        onCopyCommand = { copy(context, it) },
+        onCopyCommand = { copySensitive(context, it) },
         onNewCode = vm::createMachineCode,
         snackbarHostState = snackbar,
     )
 }
 
-private fun copy(
+internal fun copySensitive(
     context: Context,
     text: String,
 ) {
-    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("rp", text))
+    val clip =
+        ClipData.newPlainText("rp", text).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                description.extras =
+                    PersistableBundle().apply {
+                        putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                    }
+            }
+        }
+    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
 }
 
 // ───────────────────────────── Notificaciones ─────────────────────────────

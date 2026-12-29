@@ -19,6 +19,7 @@ import dev.j3pf.rp.protocol.PushPromptBody
 import dev.j3pf.rp.protocol.PushSettledBody
 import dev.j3pf.rp.protocol.RpJson
 import dev.j3pf.rp.protocol.str
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -34,7 +35,7 @@ import javax.inject.Singleton
  */
 @Singleton
 class PushRouter
-    private constructor(
+    internal constructor(
         private val factory: NotificationFactory,
         private val deduper: NotificationDeduper,
         private val pushEnvelopeCrypto: PushEnvelopeCrypto,
@@ -168,7 +169,14 @@ class PushRouter
         }
 
         private suspend fun refreshMachinePubkeysOnce() {
-            val res = runCatching { fetchMachines?.invoke() }.getOrNull() ?: return
+            val res =
+                try {
+                    fetchMachines?.invoke()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                } ?: return
             if (res is ApiResult.Ok && res.value.isNotEmpty()) {
                 runCatching {
                     val body =

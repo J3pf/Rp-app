@@ -106,6 +106,10 @@ class RelayConnection
         val consecutiveFailures: StateFlow<Int> get() = socket.consecutiveFailures
         val messages: SharedFlow<Envelope> get() = core.messages
         val isConnected: Boolean get() = socket.isConnected
+        private val sessionLock = Any()
+        private var startedSessionIdentity: Pair<String, String>? = null
+
+        private fun dev.j3pf.rp.data.secure.Session.identity(): Pair<String, String> = relayUrl to deviceToken
 
         /** Engancha el ciclo de vida del proceso y reinicia al cambiar la sesión. Llamar una vez desde `RpApp`. */
         fun attach() {
@@ -115,10 +119,18 @@ class RelayConnection
             )
             secrets.session
                 .distinctUntilChanged { a, b -> a?.deviceToken == b?.deviceToken && a?.relayUrl == b?.relayUrl }
-                .onEach {
-                    socket.stop()
-                    if (it != null && lifecycleMonitor.isForeground.value) {
-                        socket.start()
+                .onEach { session ->
+                    synchronized(sessionLock) {
+                        val nextIdentity = session?.identity()
+                        if (nextIdentity != null && nextIdentity == startedSessionIdentity) {
+                            return@onEach
+                        }
+                        startedSessionIdentity = null
+                        socket.stop()
+                        if (session != null && lifecycleMonitor.isForeground.value) {
+                            startedSessionIdentity = nextIdentity
+                            socket.start()
+                        }
                     }
                 }.launchIn(scope)
         }
@@ -126,10 +138,23 @@ class RelayConnection
         fun currentRelayUrl(): String? = secrets.current()?.relayUrl
 
         fun start() {
-            if (secrets.current() != null) socket.start()
+            synchronized(sessionLock) {
+                val current = secrets.current() ?: return
+                val nextIdentity = current.identity()
+                if (startedSessionIdentity != null && startedSessionIdentity != nextIdentity) {
+                    socket.stop()
+                }
+                startedSessionIdentity = nextIdentity
+                socket.start()
+            }
         }
 
-        fun stop() = socket.stop()
+        fun stop() {
+            synchronized(sessionLock) {
+                startedSessionIdentity = null
+                socket.stop()
+            }
+        }
 
         fun retryNow() = socket.retryNow()
 

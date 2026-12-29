@@ -12,14 +12,42 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.coroutineContext
+
+internal const val MAX_TEXT_RESPONSE_BYTES = 16L * 1024L * 1024L
+internal const val RESPONSE_TOO_LARGE_MESSAGE = "Respuesta demasiado grande"
+
+internal suspend fun Response.readBoundedUtf8(maxBytes: Long = MAX_TEXT_RESPONSE_BYTES): String? {
+    val declared = body.contentLength()
+    if (declared > maxBytes) return null
+    val out = ByteArrayOutputStream()
+    val buf = ByteArray(8192)
+    var total = 0L
+    body.byteStream().use { input ->
+        while (true) {
+            coroutineContext.ensureActive()
+            val read = input.read(buf)
+            if (read < 0) break
+            total += read
+            if (total > maxBytes) return null
+            out.write(buf, 0, read)
+        }
+    }
+    val charset = body.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
+    return out.toByteArray().toString(charset)
+}
 
 /** Native JSON transport; the existing cancellable Call.await bridge remains the I/O boundary. */
-class OkHttpRelayTransport(
+class OkHttpRelayTransport internal constructor(
     private val client: OkHttpClient,
+    private val maxTextResponseBytes: Long = MAX_TEXT_RESPONSE_BYTES,
 ) : RelayHttpTransport {
+    constructor(client: OkHttpClient) : this(client, MAX_TEXT_RESPONSE_BYTES)
+
     private val jsonType = "application/json; charset=utf-8".toMediaType()
 
     /** Cliente con timeout corto para las acciones de notificación (6 s, bajo el límite ANR de 10 s). */
@@ -41,7 +69,10 @@ class OkHttpRelayTransport(
         return withContext(Dispatchers.IO) {
             try {
                 http.newCall(native).await().use { response ->
-                    ApiResult.Ok(RelayHttpResponse(response.code, response.body.string()))
+                    val text =
+                        response.readBoundedUtf8(maxTextResponseBytes)
+                            ?: return@withContext ApiResult.Http(413, RESPONSE_TOO_LARGE_MESSAGE)
+                    ApiResult.Ok(RelayHttpResponse(response.code, text))
                 }
             } catch (e: IOException) {
                 ApiResult.Network(e)

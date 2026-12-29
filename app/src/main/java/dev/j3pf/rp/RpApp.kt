@@ -8,6 +8,7 @@ import dagger.hilt.android.HiltAndroidApp
 import dev.j3pf.rp.data.crypto.E2eContentHub
 import dev.j3pf.rp.data.net.RelayConnection
 import dev.j3pf.rp.data.ports.BiometricAuthorizer
+import dev.j3pf.rp.data.ports.HeldDraftStore
 import dev.j3pf.rp.data.repo.AgentsRepository
 import dev.j3pf.rp.data.repo.AttachmentsRepository
 import dev.j3pf.rp.data.repo.HostRepository
@@ -50,6 +51,8 @@ class RpApp :
 
     @Inject lateinit var secrets: SecretStore
 
+    @Inject lateinit var heldDraftStore: HeldDraftStore
+
     @Inject
     @AppScope
     lateinit var appScope: CoroutineScope
@@ -64,7 +67,11 @@ class RpApp :
         // content keys immediately before any WebSocket app.welcome frame arrives. Guard against
         // transient Android Keystore errors so Application.onCreate() never crash-loops.
         runCatching {
-            E2eContentHub.install(secrets, machineKeyCache = secrets) { secrets.current()?.fingerprint }
+            E2eContentHub.install(
+                store = secrets,
+                machineKeyCache = secrets,
+                machinePinStore = secrets,
+            ) { secrets.current()?.fingerprint }
         }.onFailure { err ->
             Log.w("RpApp", "Deferred E2E install after transient Keystore error", err)
         }
@@ -94,6 +101,10 @@ class RpApp :
         hosts.start()
         connection.attach()
         appScope.launch(Dispatchers.IO) {
+            val relayId = secrets.current()?.relayId
+            if (relayId != null) {
+                heldDraftStore.markAllLostForRelay(relayId)
+            }
             attachments.cleanup()
         }
     }

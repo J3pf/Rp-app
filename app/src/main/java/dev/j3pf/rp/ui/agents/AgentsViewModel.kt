@@ -224,29 +224,28 @@ class AgentsViewModel
                 onOpenPrompt(prompt.promptId)
                 return
             }
-            if (_busyPromptId.value != null) return
+            if (!_busyPromptId.compareAndSet(null, prompt.promptId)) return
             viewModelScope.launch {
-                if (requiresPromptAuth(prompt)) {
-                    val authGate = gate
-                    if (!hasActivity || authGate == null) {
-                        onOpenPrompt(prompt.promptId)
-                        return@launch
-                    }
-                    when (authGate.authenticate("Confirma tu identidad", prompt.title.take(80))) {
-                        BiometricAuthResult.OK -> {}
-                        BiometricAuthResult.UNAVAILABLE -> {
-                            _lifecycleState.update { it.copy(message = "Configura un bloqueo de pantalla para aprobar") }
-                            return@launch
-                        }
-
-                        BiometricAuthResult.FAILED -> {
-                            _lifecycleState.update { it.copy(message = "Desbloqueo cancelado") }
-                            return@launch
-                        }
-                    }
-                }
-                _busyPromptId.value = prompt.promptId
                 try {
+                    if (requiresPromptAuth(prompt)) {
+                        val authGate = gate
+                        if (!hasActivity || authGate == null) {
+                            onOpenPrompt(prompt.promptId)
+                            return@launch
+                        }
+                        when (authGate.authenticate("Confirma tu identidad", prompt.title.take(80))) {
+                            BiometricAuthResult.OK -> {}
+                            BiometricAuthResult.UNAVAILABLE -> {
+                                _lifecycleState.update { it.copy(message = "Configura un bloqueo de pantalla para aprobar") }
+                                return@launch
+                            }
+
+                            BiometricAuthResult.FAILED -> {
+                                _lifecycleState.update { it.copy(message = "Desbloqueo cancelado") }
+                                return@launch
+                            }
+                        }
+                    }
                     when (val res = repo.answer(prompt.promptId, answer)) {
                         AnswerOutcome.Sent -> {}
                         AnswerOutcome.AlreadyResolved -> {
@@ -283,33 +282,36 @@ class AgentsViewModel
                 onDone(false)
                 return
             }
+            if (!_quickSendBusy.compareAndSet(false, true)) {
+                onDone(false)
+                return
+            }
             val agent = state.value.allAgents.firstOrNull { it.agentId == agentId }
             val requiresAuth = latestRequireUnlockToApprove && agent?.gentleMode == "auto"
             viewModelScope.launch {
-                if (requiresAuth) {
-                    val authGate = gate
-                    if (!hasActivity || authGate == null) {
-                        _lifecycleState.update { it.copy(message = "Configura un bloqueo de pantalla para enviar en modo Auto") }
-                        onDone(false)
-                        return@launch
-                    }
-                    when (authGate.authenticate("Enviar mensaje rápido", "Este mensaje autoriza acciones en modo Auto")) {
-                        BiometricAuthResult.OK -> {}
-                        BiometricAuthResult.UNAVAILABLE -> {
+                try {
+                    if (requiresAuth) {
+                        val authGate = gate
+                        if (!hasActivity || authGate == null) {
                             _lifecycleState.update { it.copy(message = "Configura un bloqueo de pantalla para enviar en modo Auto") }
                             onDone(false)
                             return@launch
                         }
+                        when (authGate.authenticate("Enviar mensaje rápido", "Este mensaje autoriza acciones en modo Auto")) {
+                            BiometricAuthResult.OK -> {}
+                            BiometricAuthResult.UNAVAILABLE -> {
+                                _lifecycleState.update { it.copy(message = "Configura un bloqueo de pantalla para enviar en modo Auto") }
+                                onDone(false)
+                                return@launch
+                            }
 
-                        BiometricAuthResult.FAILED -> {
-                            _lifecycleState.update { it.copy(message = "Desbloqueo cancelado") }
-                            onDone(false)
-                            return@launch
+                            BiometricAuthResult.FAILED -> {
+                                _lifecycleState.update { it.copy(message = "Desbloqueo cancelado") }
+                                onDone(false)
+                                return@launch
+                            }
                         }
                     }
-                }
-                _quickSendBusy.value = true
-                try {
                     when (val res = chatRepository.sendQuickMessage(agentId, trimmed, heldDraftStore)) {
                         is SendResult.Delivered -> {
                             val err = res.ack?.error

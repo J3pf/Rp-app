@@ -130,11 +130,17 @@ class SessionRepository
                         override fun onSessionPaired() {
                             E2eContentHub.reset()
                             secrets.clearMachinePubkeys()
-                            E2eContentHub.install(secrets, machineKeyCache = secrets) { secrets.current()?.fingerprint }
+                            secrets.clearMachinePins()
+                            E2eContentHub.install(
+                                store = secrets,
+                                machineKeyCache = secrets,
+                                machinePinStore = secrets,
+                            ) { secrets.current()?.fingerprint }
                         }
 
                         override fun onSessionCleared() {
                             secrets.clearMachinePubkeys()
+                            secrets.clearMachinePins()
                             E2eContentHub.reset()
                         }
 

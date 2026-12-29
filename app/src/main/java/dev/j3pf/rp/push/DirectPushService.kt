@@ -42,6 +42,7 @@ import dev.j3pf.rp.protocol.PushNotify
 import dev.j3pf.rp.protocol.Ulid
 import dev.j3pf.rp.util.agentTitle
 import dev.j3pf.rp.util.lastSegment
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -208,7 +209,13 @@ class DirectPushService : LifecycleService() {
                     val isDirect = identity?.isDirect == true
                     val token =
                         if (!isDirect && BuildConfig.FLAVOR == "fcm" && ::pushTokenProvider.isInitialized) {
-                            runCatching { pushTokenProvider.currentToken() }.getOrNull()
+                            try {
+                                pushTokenProvider.currentToken()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                null
+                            }
                         } else {
                             null
                         }
@@ -560,7 +567,12 @@ class DirectPushService : LifecycleService() {
             MsgType.AGENTS_UPDATE ->
                 lifecycleScope.launch(Dispatchers.Default) {
                     val u = runCatching { env.body<AgentsUpdate>() }.getOrNull() ?: return@launch
-                    runCatching { agents.applyAgentsUpdate(u) }
+                    try {
+                        agents.applyAgentsUpdate(u)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                    }
                     if (u.upsert.any { it.status == AgentStatus.WORKING || it.status == AgentStatus.COMPACTING }) {
                         idleStandby.value = false
                     }

@@ -61,7 +61,7 @@ class NotificationFactoryTest {
         category: String = PromptCategory.PERMISSION,
         options: List<PromptOption> = emptyList(),
         allowFreeText: Boolean = false,
-        danger: String = Danger.HIGH,
+        danger: String = Danger.MEDIUM,
     ) = PushPromptBody(
         promptId = "01PROMPT",
         agentId = "m:s",
@@ -102,6 +102,8 @@ class NotificationFactoryTest {
             factory.showPrompt(
                 body(
                     kind = PromptKind.SELECT,
+                    category = PromptCategory.QUESTION,
+                    danger = Danger.LOW,
                     options = listOf(PromptOption("0", "Permitir"), PromptOption("1", "Permitir siempre"), PromptOption("2", "Denegar")),
                 ),
             )
@@ -483,7 +485,7 @@ class NotificationFactoryTest {
     fun `showPrompt marks actions authenticationRequired based on requireUnlockToApprove including free-text replies`() {
         runBlocking {
             settings.setRequireUnlock(true)
-            factory.showPrompt(body(category = PromptCategory.PERMISSION, danger = Danger.HIGH))
+            factory.showPrompt(body(category = PromptCategory.PERMISSION, danger = Danger.MEDIUM))
             val gated = posted()
             assertTrue(gated.actions.isNotEmpty())
             gated.actions.forEach { action ->
@@ -491,7 +493,7 @@ class NotificationFactoryTest {
             }
 
             settings.setRequireUnlock(false)
-            factory.showPrompt(body(category = PromptCategory.PERMISSION, danger = Danger.HIGH))
+            factory.showPrompt(body(category = PromptCategory.PERMISSION, danger = Danger.MEDIUM))
             val ungated = posted()
             assertTrue(ungated.actions.isNotEmpty())
             ungated.actions.forEach { action ->
@@ -580,9 +582,9 @@ class NotificationFactoryTest {
     }
 
     @Test
-    fun `prompt input publica MessagingStyle con reply y markAsRead manteniendo bloqueo en danger high`() {
+    fun `prompt input publica MessagingStyle con reply y markAsRead manteniendo bloqueo en question`() {
         runBlocking {
-            factory.showPrompt(body(kind = PromptKind.INPUT, category = PromptCategory.PERMISSION, danger = Danger.HIGH))
+            factory.showPrompt(body(kind = PromptKind.INPUT, category = PromptCategory.QUESTION, danger = Danger.LOW))
             val n = posted()
             val style = androidx.core.app.NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n)
             assertNotNull(style)

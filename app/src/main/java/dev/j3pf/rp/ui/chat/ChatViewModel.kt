@@ -207,6 +207,10 @@ class ChatViewModel
         private var cleared = false
         private var suppressAutoFlush = false
         private var authenticatingQueuedSend = false
+        private var historySnapshotGeneration = 0L
+        private var draftSaveJob: Job? = null
+        private var pendingDraftDirty = false
+        internal var draftPersistDebounceMs: Long = DRAFT_PERSIST_DEBOUNCE_MS
         private val local = java.util.concurrent.ConcurrentHashMap<String, LocalAttachment>()
         private val attachmentJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
         private val removedAttachments =
@@ -241,6 +245,9 @@ class ChatViewModel
             }
             viewModelScope.launch {
                 session.historySnapshots.collect { snapshot ->
+                    synchronized(lifecycleLock) {
+                        historySnapshotGeneration++
+                    }
                     clearSessionSwitching()
                     val reconciled =
                         heldDraftReconciler.reconcileOnHistorySnapshot(
@@ -388,6 +395,85 @@ class ChatViewModel
                 drafts[agentId] = text
             }
             _draft.value = text
+            scheduleDraftPersist(text)
+        }
+
+        private fun scheduleDraftPersist(text: String) {
+            val debounceMs = draftPersistDebounceMs
+            if (debounceMs <= 0L) {
+                persistDraftImmediate(text)
+                return
+            }
+            val shouldPersistNow =
+                synchronized(lifecycleLock) {
+                    draftSaveJob?.cancel()
+                    draftSaveJob = null
+                    pendingDraftDirty = true
+                    cleared
+                }
+            if (shouldPersistNow) {
+                persistDraftImmediate(text)
+                return
+            }
+            val job =
+                viewModelScope.launch {
+                    kotlinx.coroutines.delay(debounceMs)
+                    val stillPending =
+                        synchronized(lifecycleLock) {
+                            if (draftSaveJob === coroutineContext[Job]) {
+                                draftSaveJob = null
+                                pendingDraftDirty = false
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                    if (stillPending) {
+                        persistDraftToStore(text)
+                    }
+                }
+            synchronized(lifecycleLock) {
+                if (cleared) {
+                    job.cancel()
+                    pendingDraftDirty = false
+                    persistDraftToStore(text)
+                } else if (!job.isCompleted) {
+                    draftSaveJob?.cancel()
+                    draftSaveJob = job
+                }
+            }
+        }
+
+        private fun persistDraftImmediate(text: String) {
+            synchronized(lifecycleLock) {
+                draftSaveJob?.cancel()
+                draftSaveJob = null
+                pendingDraftDirty = false
+            }
+            persistDraftToStore(text)
+        }
+
+        private fun clearDraftImmediately() {
+            drafts.remove(agentId)
+            _draft.value = ""
+            persistDraftImmediate("")
+        }
+
+        private fun flushPendingDraftPersist() {
+            val dirty =
+                synchronized(lifecycleLock) {
+                    draftSaveJob?.cancel()
+                    draftSaveJob = null
+                    val wasDirty = pendingDraftDirty
+                    pendingDraftDirty = false
+                    wasDirty
+                }
+            if (dirty) {
+                persistDraftToStore(_draft.value)
+            }
+        }
+
+        private fun persistDraftToStore(text: String) {
             val relayId = chats.currentRelayId()
             chats.runInRepositoryScope {
                 if (text.isBlank()) {
@@ -404,6 +490,11 @@ class ChatViewModel
             onRestoreDraft: (String) -> Unit = {},
         ) {
             if (restoredTexts.isEmpty()) return
+            synchronized(lifecycleLock) {
+                draftSaveJob?.cancel()
+                draftSaveJob = null
+                pendingDraftDirty = false
+            }
             val merged = HeldDraftReconciler.prependRestoredToDraft(restoredTexts, _draft.value)
             if (merged.isBlank()) {
                 drafts.remove(agentId)
@@ -1209,9 +1300,23 @@ class ChatViewModel
         }
 
         suspend fun switchGentleSession(sessionId: String): Result<AgentControlResult> {
-            val result = sendGentleControl(action = "switch_session", sessionId = sessionId.trim().take(256))
-            if (result.getOrNull()?.ok == true) {
+            val agent = state.value.agent
+            val canSwitch = agent != null && !state.value.readOnly && agent.online && !agent.redacted
+            val snapshotGenBefore = synchronized(lifecycleLock) { historySnapshotGeneration }
+            if (canSwitch) {
                 markSessionSwitching()
+            }
+            val result =
+                try {
+                    sendGentleControl(action = "switch_session", sessionId = sessionId.trim().take(256))
+                } catch (e: CancellationException) {
+                    if (canSwitch) clearSessionSwitching()
+                    throw e
+                }
+            if (result.getOrNull()?.ok != true) {
+                if (canSwitch) clearSessionSwitching()
+            } else if (synchronized(lifecycleLock) { historySnapshotGeneration } != snapshotGenBefore) {
+                clearSessionSwitching()
             }
             return result
         }
@@ -1410,11 +1515,17 @@ class ChatViewModel
                 chats.runInRepositoryScope {
                     chatQueueStore.replace(relayId, agentId, next, System.currentTimeMillis())
                 }
-                setDraft("")
+                clearDraftImmediately()
                 onSent()
                 return
             }
-            sendImmediate(text = text, onSent = onSent, onRestoreDraft = onRestoreDraft, forceAutoDelivery = false)
+            sendImmediate(
+                text = text,
+                onSent = onSent,
+                onRestoreDraft = onRestoreDraft,
+                forceAutoDelivery = false,
+                includeComposerState = true,
+            )
         }
 
         fun editQueuedMessage(
@@ -1483,7 +1594,9 @@ class ChatViewModel
                             }
                         }
                     }
-                    val (picked, rest) =
+                    withTimeoutOrNull(800L) { session.abortAndWait() }
+                    kotlinx.coroutines.delay(160)
+                    val candidate =
                         synchronized(lifecycleLock) {
                             val current = _queuedMessages.value
                             val resolvedIdx =
@@ -1492,20 +1605,44 @@ class ChatViewModel
                                 } else {
                                     current.indexOf(peeked)
                                 }
-                            if (resolvedIdx < 0) {
-                                null to current
-                            } else {
-                                val res = MessageQueueHelper.popAt(current, resolvedIdx)
-                                _queuedMessages.value = res.second
-                                res
-                            }
+                            if (resolvedIdx < 0) null else current[resolvedIdx]
+                        } ?: return@launch
+                    var restToPersist: List<String>? = null
+                    val claimed =
+                        sendImmediate(
+                            text = candidate,
+                            onSent = {},
+                            onRestoreDraft = {},
+                            forceAutoDelivery = true,
+                            includeComposerState = false,
+                            onClaimedInLock = {
+                                val current = _queuedMessages.value
+                                val resolvedIdx =
+                                    if (current.getOrNull(index) == candidate) {
+                                        index
+                                    } else {
+                                        current.indexOf(candidate)
+                                    }
+                                if (resolvedIdx < 0) {
+                                    false
+                                } else {
+                                    val (picked, rest) = MessageQueueHelper.popAt(current, resolvedIdx)
+                                    if (picked == null) {
+                                        false
+                                    } else {
+                                        _queuedMessages.value = rest
+                                        restToPersist = rest
+                                        true
+                                    }
+                                }
+                            },
+                        )
+                    if (claimed) {
+                        restToPersist?.let { rest ->
+                            val relayId = chats.currentRelayId()
+                            chatQueueStore.replace(relayId, agentId, rest, System.currentTimeMillis())
                         }
-                    val text = picked ?: return@launch
-                    val relayId = chats.currentRelayId()
-                    chatQueueStore.replace(relayId, agentId, rest, System.currentTimeMillis())
-                    withTimeoutOrNull(800L) { session.abortAndWait() }
-                    kotlinx.coroutines.delay(160)
-                    sendImmediate(text = text, onSent = {}, onRestoreDraft = {}, forceAutoDelivery = true)
+                    }
                 } finally {
                     synchronized(lifecycleLock) {
                         authenticatingQueuedSend = false
@@ -1520,20 +1657,43 @@ class ChatViewModel
             val busy = status == "working" || status == "compacting"
             if (busy || s.agent?.online != true || s.sending || s.switchingSession) return
             if (needsAuth(s.choice)) return
-            val popped =
+            val head =
                 synchronized(lifecycleLock) {
-                    if (suppressAutoFlush || _queuedMessages.value.isEmpty()) return@synchronized null
-                    val res = MessageQueueHelper.popAt(_queuedMessages.value, 0)
-                    _queuedMessages.value = res.second
-                    res
+                    if (suppressAutoFlush || authenticatingQueuedSend || _queuedMessages.value.isEmpty()) {
+                        return@synchronized null
+                    }
+                    _queuedMessages.value.firstOrNull()
                 } ?: return
-            val (head, rest) = popped
-            val text = head ?: return
-            val relayId = chats.currentRelayId()
-            chats.runInRepositoryScope {
-                chatQueueStore.replace(relayId, agentId, rest, System.currentTimeMillis())
+            var restToPersist: List<String>? = null
+            val claimed =
+                sendImmediate(
+                    text = head,
+                    onSent = {},
+                    onRestoreDraft = {},
+                    forceAutoDelivery = true,
+                    includeComposerState = false,
+                    onClaimedInLock = {
+                        if (suppressAutoFlush || authenticatingQueuedSend) return@sendImmediate false
+                        val current = _queuedMessages.value
+                        if (current.firstOrNull() != head) return@sendImmediate false
+                        val (picked, rest) = MessageQueueHelper.popAt(current, 0)
+                        if (picked == null) {
+                            false
+                        } else {
+                            _queuedMessages.value = rest
+                            restToPersist = rest
+                            true
+                        }
+                    },
+                )
+            if (claimed) {
+                restToPersist?.let { rest ->
+                    val relayId = chats.currentRelayId()
+                    chats.runInRepositoryScope {
+                        chatQueueStore.replace(relayId, agentId, rest, System.currentTimeMillis())
+                    }
+                }
             }
-            sendImmediate(text = text, onSent = {}, onRestoreDraft = {}, forceAutoDelivery = true)
         }
 
         private fun sendImmediate(
@@ -1541,35 +1701,66 @@ class ChatViewModel
             onSent: () -> Unit,
             onRestoreDraft: (String) -> Unit,
             forceAutoDelivery: Boolean,
-        ) {
+            includeComposerState: Boolean = true,
+            onClaimedInLock: (() -> Boolean)? = null,
+        ): Boolean {
             val body = text.trim()
             val s = state.value
             val claimed =
                 synchronized(lifecycleLock) {
-                    if (cleared) return
+                    if (cleared) return false
                     val e = extra.value
-                    if (body.isEmpty() && e.attachments.isEmpty()) return
-                    val canSendNow =
-                        !e.sending &&
-                            !e.switchingSession &&
-                            e.attachments.none { it.state != UploadState.DONE && it.state != UploadState.ERROR }
-                    if (!canSendNow) return
-                    if (e.attachments.any { it.state == UploadState.ERROR }) {
-                        extra.update { it.copy(message = "Quita los adjuntos con error antes de enviar") }
-                        return
+                    if (includeComposerState) {
+                        if (body.isEmpty() && e.attachments.isEmpty()) return false
+                        val canSendNow =
+                            !e.sending &&
+                                !e.switchingSession &&
+                                e.attachments.none { it.state != UploadState.DONE && it.state != UploadState.ERROR }
+                        if (!canSendNow) return false
+                        if (e.attachments.any { it.state == UploadState.ERROR }) {
+                            extra.update { it.copy(message = "Quita los adjuntos con error antes de enviar") }
+                            return false
+                        }
+                    } else {
+                        if (body.isEmpty()) return false
+                        val canSendNow = !e.sending && !e.switchingSession
+                        if (!canSendNow) return false
+                    }
+                    if (onClaimedInLock != null && !onClaimedInLock()) {
+                        return false
                     }
                     suppressAutoFlush = false
-                    val sentAttachments = e.attachments.mapNotNull { a -> a.toRef()?.let { a.id to it } }
+                    val sentAttachments =
+                        if (includeComposerState) {
+                            e.attachments.mapNotNull { a -> a.toRef()?.let { a.id to it } }
+                        } else {
+                            emptyList()
+                        }
                     val sentIds = sentAttachments.map { it.first }.toSet()
-                    val sentUiAttachments = e.attachments.filter { it.id in sentIds }
+                    val sentUiAttachments =
+                        if (includeComposerState) {
+                            e.attachments.filter { it.id in sentIds }
+                        } else {
+                            emptyList()
+                        }
                     val refs = sentAttachments.map { it.second }
-                    val takenLocals = sentIds.mapNotNull { id -> local.remove(id)?.let { id to it } }.toMap()
+                    val takenLocals =
+                        if (includeComposerState) {
+                            sentIds.mapNotNull { id -> local.remove(id)?.let { id to it } }.toMap()
+                        } else {
+                            emptyMap()
+                        }
                     extra.update {
                         it.copy(
                             sending = true,
                             interactiveUnavailable = false,
                             message = null,
-                            attachments = it.attachments.filterNot { a -> a.id in sentIds },
+                            attachments =
+                                if (includeComposerState) {
+                                    it.attachments.filterNot { a -> a.id in sentIds }
+                                } else {
+                                    it.attachments
+                                },
                         )
                     }
                     ClaimedSend(
@@ -1610,7 +1801,9 @@ class ChatViewModel
             val clientMsgId = Ulid.new()
             val relayId = chats.currentRelayId()
             val visibleItemsSnapshot = session.state.value.items
-            setDraft("")
+            if (includeComposerState) {
+                clearDraftImmediately()
+            }
             onSent()
             val sendDeferred =
                 chats.runInRepositoryScope {
@@ -1638,6 +1831,11 @@ class ChatViewModel
                             }
                         if (res is SendResult.Failed) {
                             if (reconciled.hasRestored) {
+                                synchronized(lifecycleLock) {
+                                    draftSaveJob?.cancel()
+                                    draftSaveJob = null
+                                    pendingDraftDirty = false
+                                }
                                 val merged = HeldDraftReconciler.prependRestoredToDraft(reconciled.restoredTexts, _draft.value)
                                 drafts[agentId] = merged
                                 _draft.value = merged
@@ -1652,6 +1850,11 @@ class ChatViewModel
                                 }
                             }
                         } else if (res is SendResult.Delivered && reconciled.hasRestored) {
+                            synchronized(lifecycleLock) {
+                                draftSaveJob?.cancel()
+                                draftSaveJob = null
+                                pendingDraftDirty = false
+                            }
                             val merged = HeldDraftReconciler.prependRestoredToDraft(reconciled.restoredTexts, _draft.value)
                             drafts[agentId] = merged
                             _draft.value = merged
@@ -1741,6 +1944,7 @@ class ChatViewModel
                     extra.update { it.copy(sending = false) }
                 }
             }
+            return true
         }
 
         /**
@@ -1853,6 +2057,7 @@ class ChatViewModel
         }
 
         override fun onCleared() {
+            flushPendingDraftPersist()
             val currentAgent = state.value.agent
             val finalSeq = maxOf(currentAgent?.lastSeq ?: 0L, session.state.value.lastSeq)
             val finalDoneSeq = currentAgent?.lastDoneSeq ?: 0L
@@ -1877,6 +2082,7 @@ class ChatViewModel
 
         companion object {
             private const val SESSION_SWITCH_TIMEOUT_MS = 10_000L
+            internal const val DRAFT_PERSIST_DEBOUNCE_MS = 300L
             private const val UPLOAD_PROGRESS_MIN_DELTA = 0.05f
             private const val UPLOAD_PROGRESS_MIN_INTERVAL_MS = 100L
             private val drafts = java.util.concurrent.ConcurrentHashMap<String, String>()

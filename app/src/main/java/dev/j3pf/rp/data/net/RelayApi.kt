@@ -156,7 +156,10 @@ class RelayApi
             return withContext(Dispatchers.IO) {
                 try {
                     uploadClient.newCall(request).await().use { response ->
-                        shared.decodeResponse(RelayHttpResponse(response.code, response.body.string()), BlobInfo.serializer())
+                        val bodyText =
+                            response.readBoundedUtf8()
+                                ?: return@withContext ApiResult.Http(413, RESPONSE_TOO_LARGE_MESSAGE)
+                        shared.decodeResponse(RelayHttpResponse(response.code, bodyText), BlobInfo.serializer())
                     }
                 } catch (e: IOException) {
                     ApiResult.Network(e)

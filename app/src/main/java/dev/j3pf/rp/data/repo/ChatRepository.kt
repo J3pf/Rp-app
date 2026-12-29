@@ -25,6 +25,8 @@ import dev.j3pf.rp.data.crypto.userMessage
 import dev.j3pf.rp.data.db.AgentDao
 import dev.j3pf.rp.data.db.ChatDao
 import dev.j3pf.rp.data.db.ChatRecordEntity
+import dev.j3pf.rp.data.db.InMemoryDraftStore
+import dev.j3pf.rp.data.db.InMemoryHeldDraftStore
 import dev.j3pf.rp.data.db.OutboxDao
 import dev.j3pf.rp.data.db.OutboxEntity
 import dev.j3pf.rp.data.db.RecordKind
@@ -34,6 +36,7 @@ import dev.j3pf.rp.data.net.RelayApi
 import dev.j3pf.rp.data.net.RelayConnection
 import dev.j3pf.rp.data.net.WsReply
 import dev.j3pf.rp.data.ports.ChatSessionGate
+import dev.j3pf.rp.data.ports.DraftStore
 import dev.j3pf.rp.data.ports.HeldDraftStore
 import dev.j3pf.rp.data.secure.SecretStore
 import dev.j3pf.rp.data.secure.Session
@@ -68,6 +71,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
@@ -89,8 +93,45 @@ class ChatRepository
         private val api: RelayApi,
         @AppScope private val scope: CoroutineScope,
         private val agentDao: AgentDao,
+        private val heldDraftStore: HeldDraftStore,
+        private val draftStore: DraftStore,
     ) : ChatSessionGate {
+        internal constructor(
+            context: Context,
+            chatDao: ChatDao,
+            outboxDao: OutboxDao,
+            connection: RelayConnection,
+            bus: MessageBus,
+            secrets: SecretStore,
+            prompts: PromptsRepository,
+            api: RelayApi,
+            scope: CoroutineScope,
+            agentDao: AgentDao,
+        ) : this(
+            context = context,
+            chatDao = chatDao,
+            outboxDao = outboxDao,
+            connection = connection,
+            bus = bus,
+            secrets = secrets,
+            prompts = prompts,
+            api = api,
+            scope = scope,
+            agentDao = agentDao,
+            heldDraftStore = InMemoryHeldDraftStore(),
+            draftStore = InMemoryDraftStore(),
+        )
+
         private val persisted = AtomicInteger(0)
+        private val agentMachineIds = ConcurrentHashMap<String, String>()
+
+        private suspend fun cacheAgentMachineId(agentId: String) {
+            val relayId = secrets.current()?.relayId ?: return
+            val machineId = agentDao.get(relayId, agentId)?.machineId?.takeIf { it.isNotBlank() }
+            if (machineId != null) {
+                agentMachineIds[agentId] = machineId
+            }
+        }
         private val bufferMutex = Mutex()
         private val flushMutex = Mutex()
         private val pendingEvents = ArrayList<ChatRecordEntity>(EVENT_BATCH_MAX_SIZE)
@@ -191,6 +232,7 @@ class ChatRepository
 
                 override suspend fun loadInitialState(agentId: String): ChatState? {
                     val relayId = secrets.current()?.relayId ?: return null
+                    cacheAgentMachineId(agentId)
                     flushPendingEvents()
                     val fetched = chatDao.recent(relayId, agentId, INITIAL_ROOM_RECORDS + 1)
                     if (fetched.isEmpty()) return null
@@ -227,6 +269,8 @@ class ChatRepository
                                     hasMoreOlder = true,
                                     oldestSeq = earliestEventSeq,
                                     oldestEntryIndex = null,
+                                    hasEarlierHistory = meta?.hasEarlierHistory == true,
+                                    historyBefore = meta?.historyBefore,
                                 )
                             }
 
@@ -237,6 +281,8 @@ class ChatRepository
                                     hasMoreOlder = true,
                                     oldestSeq = null,
                                     oldestEntryIndex = computedOldestEntryIndex,
+                                    hasEarlierHistory = meta?.hasEarlierHistory == true,
+                                    historyBefore = meta?.historyBefore,
                                 )
                             }
 
@@ -416,6 +462,7 @@ class ChatRepository
                 sealTextResult = { agentId, text, clientMsgId ->
                     val session = secrets.current()
                     val requiresEncryption = !session?.fingerprint.isNullOrBlank()
+                    val machineId = agentMachineIds[agentId]
                     when (
                         val res =
                             E2eContentHub.sealForAgentChecked(
@@ -424,11 +471,23 @@ class ChatRepository
                                 type = MsgType.USER_MESSAGE,
                                 id = clientMsgId,
                                 requiresEncryption = requiresEncryption,
+                                machineId = machineId,
                             )
                     ) {
                         is SealResult.Sealed -> TextSealResult.Ok(res.value)
                         is SealResult.Clear -> TextSealResult.Ok(res.value)
                         is SealResult.Refused -> TextSealResult.Refused(res.reason.userMessage())
+                    }
+                },
+                onOutboxRejected = { msg, ack ->
+                    val reconciled = HeldDraftReconciler(heldDraftStore).onAsyncAck(ack)
+                    if (reconciled.hasRestored) {
+                        val relayId = currentRelayId()
+                        val existing = draftStore.get(relayId, msg.agentId)?.text.orEmpty()
+                        val merged = HeldDraftReconciler.prependRestoredToDraft(reconciled.restoredTexts, existing)
+                        if (merged.isNotBlank()) {
+                            draftStore.put(relayId, msg.agentId, merged, System.currentTimeMillis())
+                        }
                     }
                 },
             )
@@ -517,7 +576,10 @@ class ChatRepository
                 method: String,
                 asCommand: Boolean,
                 clientMsgId: String?,
-            ): SendResult = core.send(text, attachments, delivery, method, asCommand, clientMsgId)
+            ): SendResult {
+                cacheAgentMachineId(agentId)
+                return core.send(text, attachments, delivery, method, asCommand, clientMsgId)
+            }
 
             override fun abort() = core.abort()
 
@@ -542,6 +604,7 @@ class ChatRepository
         ): SendResult {
             val trimmed = text.trim()
             if (trimmed.isEmpty()) return SendResult.Failed("Mensaje vacío")
+            cacheAgentMachineId(agentId)
             val isSlash = trimmed.startsWith("/")
             val clientMsgId = Ulid.new()
             val relayId = currentRelayId()
@@ -586,6 +649,7 @@ class ChatRepository
 
         override suspend fun clear() {
             registry.clear()
+            agentMachineIds.clear()
             secrets.current()?.relayId?.let { chatPlatform.clearChat(it) }
             chatPlatform.clearOutbox()
         }

@@ -50,6 +50,8 @@ object AppModule {
     fun okHttp(): OkHttpClient =
         OkHttpClient
             .Builder()
+            .followRedirects(false)
+            .followSslRedirects(false)
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.SECONDS) // WS: no read timeout; relay already drives 25 s server pings
             .writeTimeout(30, TimeUnit.SECONDS)

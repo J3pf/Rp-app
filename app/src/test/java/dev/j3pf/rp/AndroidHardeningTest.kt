@@ -459,23 +459,44 @@ class AndroidHardeningTest {
         handler.handle(ctx, tampered)
         assertEquals(0, srv.requestCount, "Tampered authRequired=false must NOT bypass lockscreen auth")
 
-        // Unlock device; now test AnswerOutcome.Failed (400) dismisses notification WITHOUT calling deduper.markAnswered
+        // Unlock device; Danger.HIGH still refuses background approval when requireUnlockToApprove is enabled (C-01).
         shadowOf(km).setIsDeviceLocked(false)
+        handler.handle(ctx, tampered)
+        assertEquals(0, srv.requestCount, "Unlocked Danger.HIGH prompt must redirect to app instead of approving in background")
+
+        // Now test AnswerOutcome.Failed (400) on a non-HIGH confirm prompt dismisses notification WITHOUT calling deduper.markAnswered
+        database.prompts().upsert(
+            listOf(
+                Prompt(
+                    promptId = "01UNLOCKED_FAIL",
+                    agentId = "m:s",
+                    kind = PromptKind.CONFIRM,
+                    category = PromptCategory.PERMISSION,
+                    danger = Danger.MEDIUM,
+                    title = "Allow?",
+                ).toEntity("r1", System.currentTimeMillis()),
+            ),
+        )
         factory.showPrompt(
             PushPromptBody(
-                promptId = "01LOCKED",
+                promptId = "01UNLOCKED_FAIL",
                 agentId = "m:s",
                 agentLabel = "api",
                 machineId = "M1",
                 machineName = "PC",
                 kind = PromptKind.CONFIRM,
                 category = PromptCategory.PERMISSION,
+                danger = Danger.MEDIUM,
                 title = "Allow?",
             ),
         )
+        val mediumIntent = Intent(PromptActionReceiver.ACTION_ANSWER).apply {
+            putExtra(PromptActionReceiver.EXTRA_PROMPT_ID, "01UNLOCKED_FAIL")
+            putExtra(PromptActionReceiver.EXTRA_ANSWER_KIND, PromptActionReceiver.ANSWER_CONFIRM_YES)
+        }
         srv.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"bad_request"}"""))
-        handler.handle(ctx, tampered)
-        assertFalse(deduper.answeredRecently("01LOCKED"), "AnswerOutcome.Failed must NOT mark prompt as answered in deduper")
+        handler.handle(ctx, mediumIntent)
+        assertFalse(deduper.answeredRecently("01UNLOCKED_FAIL"), "AnswerOutcome.Failed must NOT mark prompt as answered in deduper")
     }
 
     @Test

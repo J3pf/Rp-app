@@ -6,6 +6,7 @@ import android.content.Intent
 import android.util.Log
 import androidx.core.app.RemoteInput
 import dagger.hilt.android.AndroidEntryPoint
+import dev.j3pf.rp.MainActivity
 import dev.j3pf.rp.data.crypto.E2eContentHub
 import dev.j3pf.rp.data.crypto.PromptAnswerSealResult
 import dev.j3pf.rp.data.crypto.SealResult
@@ -26,6 +27,7 @@ import dev.j3pf.rp.protocol.Answer
 import dev.j3pf.rp.protocol.Danger
 import dev.j3pf.rp.protocol.MsgType
 import dev.j3pf.rp.protocol.PromptCategory
+import dev.j3pf.rp.protocol.PromptKind
 import dev.j3pf.rp.protocol.ResolvedBy
 import dev.j3pf.rp.protocol.RpJson
 import dev.j3pf.rp.protocol.Ulid
@@ -84,6 +86,8 @@ class PromptActionReceiver : BroadcastReceiver() {
         const val EXTRA_MACHINE_ID = "machineId"
         const val EXTRA_PROMPT_CATEGORY = "promptCategory"
         const val EXTRA_PROMPT_DANGER = "promptDanger"
+        const val EXTRA_PROMPT_KIND = "promptKind"
+        const val EXTRA_ALLOW_FREE_TEXT = "allowFreeText"
         const val EXTRA_NOTIF_ID = "notifId"
         const val EXTRA_NOTIF_TAG = "notifTag"
         const val EXTRA_ANSWER_KIND = "answerKind"
@@ -148,6 +152,13 @@ class PromptActionHandler
             val answerKind = intent.getStringExtra(PromptActionReceiver.EXTRA_ANSWER_KIND)
             val fallbackCategory = intent.getStringExtra(PromptActionReceiver.EXTRA_PROMPT_CATEGORY)
             val fallbackDanger = intent.getStringExtra(PromptActionReceiver.EXTRA_PROMPT_DANGER)
+            val fallbackKind = intent.getStringExtra(PromptActionReceiver.EXTRA_PROMPT_KIND)
+            val fallbackAllowFreeText = intent.getBooleanExtra(PromptActionReceiver.EXTRA_ALLOW_FREE_TEXT, false)
+            val session = secrets.current()
+            val storedPrompt = session?.let { promptDao.get(it.relayId, promptId)?.toModel() }
+            val agentId =
+                intent.getStringExtra(PromptActionReceiver.EXTRA_AGENT_ID)?.takeIf { it.isNotBlank() }
+                    ?: storedPrompt?.agentId.orEmpty()
             if (
                 isLockedAndAuthRequired(
                     context = context,
@@ -157,6 +168,20 @@ class PromptActionHandler
                     fallbackDanger = fallbackDanger,
                 )
             ) {
+                return
+            }
+            if (
+                factory.requireUnlockToApprove() &&
+                requiresInAppApproval(
+                    storedPrompt = storedPrompt,
+                    answerKind = answerKind,
+                    fallbackCategory = fallbackCategory,
+                    fallbackDanger = fallbackDanger,
+                    fallbackKind = fallbackKind,
+                    fallbackAllowFreeText = fallbackAllowFreeText,
+                )
+            ) {
+                openInApp(context = context, promptId = promptId, agentId = agentId.ifEmpty { null })
                 return
             }
             val notifId = intent.getIntExtra(PromptActionReceiver.EXTRA_NOTIF_ID, NotificationFactory.notificationId(promptId))
@@ -190,12 +215,7 @@ class PromptActionHandler
                         return
                     }
                 }
-            val session = secrets.current()
             val requiresEncryption = !session?.fingerprint.isNullOrBlank()
-            val storedPrompt = session?.let { promptDao.get(it.relayId, promptId)?.toModel() }
-            val agentId =
-                intent.getStringExtra(PromptActionReceiver.EXTRA_AGENT_ID)?.takeIf { it.isNotBlank() }
-                    ?: storedPrompt?.agentId.orEmpty()
             val machineId =
                 intent.getStringExtra(PromptActionReceiver.EXTRA_MACHINE_ID)?.takeIf { it.isNotBlank() }
                     ?: if (session != null && agentId.isNotEmpty()) agentDao?.get(session.relayId, agentId)?.machineId else null
@@ -265,12 +285,17 @@ class PromptActionHandler
                     ?.trim()
             if (text.isNullOrEmpty()) return
             val s = secrets.current() ?: return
+            val targetAgent = agentDao?.get(s.relayId, agentId)
+            if (factory.requireUnlockToApprove() && targetAgent?.gentleMode == "auto") {
+                openInApp(context = context, promptId = null, agentId = agentId)
+                return
+            }
             // Fail closed on pinned or enc1 peers: never downgrade to plaintext or enqueue unsealed text.
             val clientMsgId = Ulid.new()
             val requiresEncryption = !s.fingerprint.isNullOrBlank()
             val machineId =
                 intent.getStringExtra(PromptActionReceiver.EXTRA_MACHINE_ID)?.takeIf { it.isNotBlank() }
-                    ?: agentDao?.get(s.relayId, agentId)?.machineId
+                    ?: targetAgent?.machineId
             val sealedText =
                 when (
                     val res =
@@ -336,6 +361,44 @@ class PromptActionHandler
                     ChatRepository.enqueueSend(context)
                 }
             }
+        }
+
+        private fun requiresInAppApproval(
+            storedPrompt: dev.j3pf.rp.protocol.Prompt?,
+            answerKind: String?,
+            fallbackCategory: String?,
+            fallbackDanger: String?,
+            fallbackKind: String?,
+            fallbackAllowFreeText: Boolean,
+        ): Boolean {
+            val effectiveCategory = storedPrompt?.category ?: fallbackCategory
+            val effectiveDanger = storedPrompt?.danger ?: fallbackDanger
+            val effectiveKind = storedPrompt?.kind ?: fallbackKind
+            val effectiveAllowFreeText = storedPrompt?.allowFreeText ?: fallbackAllowFreeText
+            val isHighDanger = effectiveDanger == Danger.HIGH
+            val isReviewConsent =
+                effectiveKind == PromptKind.SELECT &&
+                    effectiveCategory == PromptCategory.PERMISSION &&
+                    !effectiveAllowFreeText
+            val isEditablePermission =
+                effectiveCategory == PromptCategory.PERMISSION &&
+                    (effectiveAllowFreeText || answerKind == PromptActionReceiver.ANSWER_TEXT)
+            return isHighDanger || isReviewConsent || isEditablePermission
+        }
+
+        private fun openInApp(
+            context: Context,
+            promptId: String?,
+            agentId: String?,
+        ) {
+            val openIntent =
+                Intent(context, MainActivity::class.java).apply {
+                    action = MainActivity.ACTION_OPEN
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    promptId?.let { putExtra(MainActivity.EXTRA_PROMPT_ID, it) }
+                    agentId?.let { putExtra(MainActivity.EXTRA_AGENT_ID, it) }
+                }
+            runCatching { context.startActivity(openIntent) }
         }
 
         private suspend fun isLockedAndAuthRequired(

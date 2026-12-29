@@ -1,7 +1,9 @@
 package dev.j3pf.rp.ui.chat
 
 import android.Manifest
+import android.content.ComponentCallbacks2
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -25,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -82,8 +85,60 @@ import kotlinx.coroutines.launch
 import dev.j3pf.rp.data.ports.BiometricAuthResult as AuthResult
 
 private const val MAX_MEDIA_THUMBNAILS_IN_MEMORY = 48
+private const val MAX_MEDIA_THUMBNAIL_CACHE_BYTES = 24L * 1024L * 1024L
 private const val INLINE_IMAGE_DECODE_DIM = 720
 private const val FULLSCREEN_IMAGE_DECODE_DIM = 2048
+
+internal fun mediaThumbnailCacheKey(
+    agentId: String?,
+    blobId: String,
+): String = "${agentId.orEmpty()}:$blobId"
+
+internal fun estimateThumbnailByteCount(
+    width: Int,
+    height: Int,
+): Long = width.coerceAtLeast(1).toLong() * height.coerceAtLeast(1).toLong() * 4L
+
+internal class MediaThumbnailBudgetTracker(
+    private val maxBytes: Long = MAX_MEDIA_THUMBNAIL_CACHE_BYTES,
+    private val maxEntries: Int = MAX_MEDIA_THUMBNAILS_IN_MEMORY,
+) {
+    private val order = ArrayDeque<String>()
+    private val byteSizes = HashMap<String, Long>()
+    var totalBytes: Long = 0L
+        private set
+
+    fun record(
+        key: String,
+        bytes: Long,
+    ): List<String> {
+        val safeBytes = bytes.coerceAtLeast(0L)
+        val evicted = mutableListOf<String>()
+        byteSizes.remove(key)?.let { old ->
+            totalBytes = (totalBytes - old).coerceAtLeast(0L)
+            order.remove(key)
+        }
+        if (safeBytes > maxBytes) {
+            return evicted
+        }
+        order.addLast(key)
+        byteSizes[key] = safeBytes
+        totalBytes += safeBytes
+        while (order.size > maxEntries || totalBytes > maxBytes) {
+            val oldest = order.removeFirstOrNull() ?: break
+            val removedBytes = byteSizes.remove(oldest) ?: 0L
+            totalBytes = (totalBytes - removedBytes).coerceAtLeast(0L)
+            evicted.add(oldest)
+        }
+        return evicted
+    }
+
+    fun clear() {
+        order.clear()
+        byteSizes.clear()
+        totalBytes = 0L
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -267,28 +322,63 @@ fun ChatContent(
     }
     var viewingSentBlob by remember { mutableStateOf<AttachmentRef?>(null) }
     var viewingImageFilePath by remember(agent?.agentId) { mutableStateOf<String?>(null) }
+    val appContext = LocalContext.current.applicationContext
     val mediaScope = rememberCoroutineScope()
     val mediaThumbnailCache = remember { mutableStateMapOf<String, ImageBitmap>() }
-    val mediaThumbnailOrder = remember { ArrayDeque<String>() }
+    val mediaThumbnailTracker = remember { MediaThumbnailBudgetTracker() }
     val mediaInFlight = remember { mutableSetOf<String>() }
+    DisposableEffect(appContext) {
+        val trimCallbacks =
+            object : ComponentCallbacks2 {
+                override fun onConfigurationChanged(newConfig: Configuration) = Unit
+
+                @Deprecated("Deprecated in Java")
+                override fun onLowMemory() {
+                    mediaThumbnailCache.clear()
+                    mediaThumbnailTracker.clear()
+                }
+
+                override fun onTrimMemory(level: Int) {
+                    @Suppress("DEPRECATION")
+                    val shouldTrim =
+                        level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+                            level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
+                    if (shouldTrim) {
+                        mediaThumbnailCache.clear()
+                        mediaThumbnailTracker.clear()
+                    }
+                }
+            }
+        appContext.registerComponentCallbacks(trimCallbacks)
+        onDispose {
+            appContext.unregisterComponentCallbacks(trimCallbacks)
+            mediaThumbnailCache.clear()
+            mediaThumbnailTracker.clear()
+            mediaInFlight.clear()
+        }
+    }
+    val currentAgentId = agent?.agentId
     val requestBlobThumbnail: (String, String?) -> Unit =
-        remember(loadChatImageBitmap) {
+        remember(loadChatImageBitmap, currentAgentId) {
             { blobId, sha256 ->
-                if (blobId !in mediaThumbnailCache && mediaInFlight.add(blobId)) {
+                val cacheKey = mediaThumbnailCacheKey(currentAgentId, blobId)
+                if (cacheKey !in mediaThumbnailCache && mediaInFlight.add(cacheKey)) {
                     mediaScope.launch {
                         try {
                             val bmp = loadChatImageBitmap(blobId, INLINE_IMAGE_DECODE_DIM, sha256)
                             if (bmp != null) {
-                                mediaThumbnailCache[blobId] = bmp.asImageBitmap()
-                                mediaThumbnailOrder.remove(blobId)
-                                mediaThumbnailOrder.addLast(blobId)
-                                while (mediaThumbnailOrder.size > MAX_MEDIA_THUMBNAILS_IN_MEMORY) {
-                                    val evicted = mediaThumbnailOrder.removeFirst()
-                                    mediaThumbnailCache.remove(evicted)
+                                val bytes =
+                                    bmp.allocationByteCount
+                                        .toLong()
+                                        .coerceAtLeast(estimateThumbnailByteCount(bmp.width, bmp.height))
+                                val evicted = mediaThumbnailTracker.record(cacheKey, bytes)
+                                evicted.forEach { mediaThumbnailCache.remove(it) }
+                                if (bytes <= MAX_MEDIA_THUMBNAIL_CACHE_BYTES) {
+                                    mediaThumbnailCache[cacheKey] = bmp.asImageBitmap()
                                 }
                             }
                         } finally {
-                            mediaInFlight.remove(blobId)
+                            mediaInFlight.remove(cacheKey)
                         }
                     }
                 }
@@ -416,7 +506,7 @@ fun ChatContent(
                             },
                         onStopSpeaking = { ttsSpeaker.stop() },
                         onOpenLiveTerminal =
-                            if (liveTerminalTarget != null && onTermSnapshot != null && onTermInput != null) {
+                            if (!ui.readOnly && liveTerminalTarget != null && onTermSnapshot != null && onTermInput != null) {
                                 { showLiveTerminal = true }
                             } else {
                                 null
@@ -561,7 +651,9 @@ fun ChatContent(
                         onAnswerPrompt = onAnswerPrompt,
                         onRetryUserMessage = onRetryUserMessage,
                         listState = listState,
-                        resolveAttachmentThumbnail = { blobId -> mediaThumbnailCache[blobId] },
+                        resolveAttachmentThumbnail = { blobId ->
+                            mediaThumbnailCache[mediaThumbnailCacheKey(agent?.agentId, blobId)]
+                        },
                         onOpenAttachmentImage = { ref -> viewingSentBlob = ref },
                         onRequestBlobThumbnail = requestBlobThumbnail,
                         onLoadOlder = onLoadOlder,
@@ -988,7 +1080,7 @@ fun ChatScreen(
         }
     }
     LaunchedEffect(promptStatus) {
-        when (promptStatus) {
+        when (val status = promptStatus) {
             AnswerUi.AlreadyResolved -> {
                 snackbar.showSnackbar("Ya respondido en otro lugar")
                 promptVm.reset()
@@ -1001,7 +1093,7 @@ fun ChatScreen(
             }
 
             is AnswerUi.Error -> {
-                snackbar.showSnackbar((promptStatus as AnswerUi.Error).message)
+                snackbar.showSnackbar(status.message)
                 promptVm.reset()
                 busyPrompt = null
             }
@@ -1340,12 +1432,7 @@ internal fun MessageList(
         sending = ui.sending,
         isWorking =
             ui.isEffectivelyWorking() &&
-                (
-                    ui.chat.streaming == null ||
-                        ui.chat.streaming!!
-                            .blocks
-                            .isEmpty()
-                ),
+                ui.chat.streaming?.blocks.isNullOrEmpty(),
         syncingHistory = ui.syncingHistory || ui.switchingSession,
         refreshing = ui.refreshing,
         conn = ui.conn,

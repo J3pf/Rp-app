@@ -44,7 +44,8 @@ open class SecretStore
     ) :
         SecretStore,
         dev.j3pf.rp.data.crypto.DeviceKeyStore,
-        dev.j3pf.rp.data.crypto.MachineKeyCache {
+        dev.j3pf.rp.data.crypto.MachineKeyCache,
+        dev.j3pf.rp.data.crypto.MachinePinStore {
         private val prefs: SharedPreferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         private val machineKeyPrefs: SharedPreferences = context.getSharedPreferences(PREFS_MACHINE_KEYS, Context.MODE_PRIVATE)
         private val aeadLock = Any()
@@ -188,6 +189,38 @@ open class SecretStore
             machineKeyPrefs.edit { clear() }
         }
 
+        /** Persistent encrypted TOFU `machineId -> keyId` pins stored inside `rp_secrets`. */
+        override fun loadMachinePins(): Map<String, String> =
+            runCatching {
+                val raw = decryptField(K_MACHINE_PINS) ?: return emptyMap()
+                val obj = RpJson.parseToJsonElement(raw).obj() ?: return emptyMap()
+                buildMap {
+                    obj.forEach { (machineId, element) ->
+                        val keyId = (element as? JsonPrimitive)?.takeIf { it.isString }?.content
+                        if (machineId.isNotBlank() && !keyId.isNullOrBlank()) {
+                            put(machineId, keyId)
+                        }
+                    }
+                }
+            }.getOrElse { emptyMap() }
+
+        override fun saveMachinePins(pins: Map<String, String>) {
+            val filtered = pins.filter { (machineId, keyId) -> machineId.isNotBlank() && keyId.isNotBlank() }
+            if (filtered.isEmpty()) {
+                clearMachinePins()
+                return
+            }
+            val encoded =
+                buildJsonObject {
+                    filtered.forEach { (machineId, keyId) -> put(machineId, keyId) }
+                }.toString()
+            prefs.edit { putString(K_MACHINE_PINS, encryptField(K_MACHINE_PINS, encoded)) }
+        }
+
+        override fun clearMachinePins() {
+            prefs.edit { remove(K_MACHINE_PINS) }
+        }
+
         /** Par E2E del dispositivo (PROTOCOLO-V2 §1): cifrado con la misma clave maestra que el token. */
         override fun readDeviceKey(tag: String): String? = decryptField(tag)
 
@@ -324,6 +357,7 @@ open class SecretStore
             const val K_PUSH_KEY = "pushKey"
             const val K_ENDPOINT_KIND = "endpointKind"
             const val K_FINGERPRINT = "fingerprint"
+            const val K_MACHINE_PINS = "machine_pins_v1"
 
             /**
              * Only permanent keyset/AEAD corruption should reset the Keystore master key and wipe credentials.

@@ -76,6 +76,12 @@ class AndroidVoiceInputHost internal constructor(
                         activeListener = null
                         mutableAmplitude.value = 0f
                         mutableListening.value = false
+                        val finishedEngine = engine
+                        engine = null
+                        try {
+                            finishedEngine?.destroy()
+                        } catch (_: Exception) {
+                        }
                         callback.onFinal(text)
                     }
 
@@ -85,6 +91,12 @@ class AndroidVoiceInputHost internal constructor(
                         activeListener = null
                         mutableAmplitude.value = 0f
                         mutableListening.value = false
+                        val finishedEngine = engine
+                        engine = null
+                        try {
+                            finishedEngine?.destroy()
+                        } catch (_: Exception) {
+                        }
                         callback.onError(mapSpeechError(error))
                     }
 
