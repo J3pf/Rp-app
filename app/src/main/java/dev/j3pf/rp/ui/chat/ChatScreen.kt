@@ -1385,27 +1385,12 @@ fun ChatScreen(
     }
 }
 
-internal fun ChatUiState.isEffectivelyWorking(): Boolean {
-    val hasPendingLocalMessage =
-        chat.items.any {
-            it is UserMsg &&
-                (it.key.startsWith("local:") || it.key.startsWith("ack:")) &&
-                !it.failed
-        }
-    val isAgentSettled =
-        agent != null &&
-            (
-                agent.status == dev.j3pf.rp.protocol.AgentStatus.DONE ||
-                    agent.status == dev.j3pf.rp.protocol.AgentStatus.IDLE ||
-                    agent.status == dev.j3pf.rp.protocol.AgentStatus.WAITING_INPUT ||
-                    agent.status == dev.j3pf.rp.protocol.AgentStatus.ERROR ||
-                    dev.j3pf.rp.protocol
-                        .parseHerdrTabMeta(agent.herdr?.tabId)
-                        .isDone
-            ) &&
-            !hasPendingLocalMessage
-    return sending || agent?.status == "working" || (!isAgentSettled && chat.working)
-}
+internal fun ChatUiState.isEffectivelyWorking(): Boolean =
+    dev.j3pf.rp.ui.chat.isEffectivelyWorking(
+        agent = agent,
+        chat = chat,
+        sending = sending,
+    )
 
 @Composable
 internal fun MessageList(

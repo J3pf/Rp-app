@@ -475,6 +475,8 @@ class SharedAppController(
         if (restoredTexts.isEmpty()) return
         val next =
             storeLock.withLock {
+                draftDebounceJobs.remove(agentId)?.cancel()
+                pendingDraftWrites.remove(agentId)
                 val current = drafts[agentId].orEmpty()
                 val merged = HeldDraftReconciler.prependRestoredToDraft(restoredTexts, current)
                 if (merged.isBlank()) {
@@ -636,8 +638,11 @@ class SharedAppController(
                         }
                     }
                 }
+                withTimeoutOrNull(800L) { session.abortAndWait() }
+                delay(160L)
                 val poppedResult =
                     storeLock.withLock {
+                        if (agentId in _sendingAgents.value) return@withLock null
                         val flow = queueFlows.getOrPut(agentId) { MutableStateFlow(emptyList()) }
                         val current = flow.value
                         val resolvedIdx =
@@ -650,26 +655,38 @@ class SharedAppController(
                             null
                         } else {
                             val (popped, rest) = MessageQueueHelper.popAt(current, resolvedIdx)
-                            flow.value = rest
-                            popped to rest
+                            if (popped == null || popped.isBlank()) {
+                                null
+                            } else {
+                                flow.value = rest
+                                suppressedAutoFlushAgents.remove(agentId)
+                                _sendingAgents.value = _sendingAgents.value + agentId
+                                popped to rest
+                            }
                         }
                     } ?: return@launch
                 val (picked, rest) = poppedResult
-                if (picked == null) return@launch
                 val relayId = currentRelayId()
-                chatQueueStore.replace(relayId, agentId, rest, currentTimeMillis())
-                withTimeoutOrNull(800L) { session.abortAndWait() }
-                delay(160L)
-                sendChatMessageInternal(
-                    session = session,
-                    text = picked,
-                    choice = choice,
-                    workingDelivery = Delivery.AUTO,
-                    working = false,
-                    agent = agent,
-                    onSent = {},
-                    skipAuth = true,
-                )
+                var handedToSend = false
+                try {
+                    chatQueueStore.replace(relayId, agentId, rest, currentTimeMillis())
+                    handedToSend = true
+                    sendChatMessageInternal(
+                        session = session,
+                        text = picked,
+                        choice = choice,
+                        workingDelivery = Delivery.AUTO,
+                        working = false,
+                        agent = agent,
+                        onSent = {},
+                        skipAuth = true,
+                        alreadyClaimed = true,
+                    )
+                } finally {
+                    if (!handedToSend) {
+                        storeLock.withLock { _sendingAgents.value = _sendingAgents.value - agentId }
+                    }
+                }
             } finally {
                 storeLock.withLock { authenticatingQueuedSendAgents.remove(agentId) }
             }
@@ -688,15 +705,17 @@ class SharedAppController(
         if (requiresChatSendAuth(agent, choice)) return
         val popped =
             storeLock.withLock {
-                if (agentId in suppressedAutoFlushAgents) return@withLock null
+                if (agentId in suppressedAutoFlushAgents || agentId in _sendingAgents.value) return@withLock null
                 val flow = queueFlows[agentId] ?: return@withLock null
                 if (flow.value.isEmpty()) return@withLock null
                 val (head, rest) = MessageQueueHelper.popAt(flow.value, 0)
+                if (head == null || head.isBlank()) return@withLock null
                 flow.value = rest
+                suppressedAutoFlushAgents.remove(agentId)
+                _sendingAgents.value = _sendingAgents.value + agentId
                 head to rest
             } ?: return
-        val (head, rest) = popped
-        val text = head ?: return
+        val (text, rest) = popped
         val relayId = currentRelayId()
         scope.launch {
             chatQueueStore.replace(relayId, agentId, rest, currentTimeMillis())
@@ -710,6 +729,7 @@ class SharedAppController(
             agent = agent,
             onSent = {},
             skipAuth = true,
+            alreadyClaimed = true,
         )
     }
 
@@ -2485,9 +2505,15 @@ class SharedAppController(
         asCommandOverride: Boolean? = null,
         holdDraft: Boolean = true,
         skipAuth: Boolean = false,
+        alreadyClaimed: Boolean = false,
     ) {
         val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
+        if (trimmed.isEmpty()) {
+            if (alreadyClaimed) {
+                storeLock.withLock { _sendingAgents.value = _sendingAgents.value - session.agentId }
+            }
+            return
+        }
         val isSlash = trimmed.startsWith("/")
         val asCommand = asCommandOverride ?: (isSlash && (choice == DeliveryChoice.COMMAND || choice == DeliveryChoice.AUTO))
         val method =
@@ -2497,17 +2523,19 @@ class SharedAppController(
                 else -> DeliveryMethod.AUTO
             }
         val delivery = if (working) workingDelivery else Delivery.AUTO
-        val claimed =
-            storeLock.withLock {
-                if (session.agentId in _sendingAgents.value) {
-                    false
-                } else {
-                    suppressedAutoFlushAgents.remove(session.agentId)
-                    _sendingAgents.value = _sendingAgents.value + session.agentId
-                    true
+        if (!alreadyClaimed) {
+            val claimed =
+                storeLock.withLock {
+                    if (session.agentId in _sendingAgents.value) {
+                        false
+                    } else {
+                        suppressedAutoFlushAgents.remove(session.agentId)
+                        _sendingAgents.value = _sendingAgents.value + session.agentId
+                        true
+                    }
                 }
-            }
-        if (!claimed) return
+            if (!claimed) return
+        }
         flushPendingDraft(session.agentId)
         scope.launch {
             try {

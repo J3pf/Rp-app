@@ -49,11 +49,11 @@ if [[ ! -d "$SDK/platforms/android-36" || ! -d "$SDK/build-tools/36.0.0" ]]; the
     case "$(uname -s)" in
       Linux)
         OS=linux
-        EXPECTED_SHA1="d313adb7aedccf6cf0cfca51ec180f0059f5f8f8"
+        EXPECTED_SHA256="2d2d50857e4eb553af5a6dc3ad507a17adf43d115264b1afc116f95c92e5e258"
         ;;
       Darwin)
         OS=mac
-        EXPECTED_SHA1="37fb7dd41005b3b4ca6ea48ac27074b6fc4e3236"
+        EXPECTED_SHA256="7bc5c72ba0275c80a8f19684fb92793b83a6b5c94d4d179fc5988930282d7e64"
         ;;
       *) die "Sistema no soportado por este script (usa WSL en Windows)." ;;
     esac
@@ -61,15 +61,15 @@ if [[ ! -d "$SDK/platforms/android-36" || ! -d "$SDK/build-tools/36.0.0" ]]; the
     TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
     curl -fL --retry 3 -o "$TMP/cmd.zip" "https://dl.google.com/android/repository/commandlinetools-${OS}-11076708_latest.zip" \
       || die "No se pudo descargar el SDK desde dl.google.com (¿red o proxy?)."
-    if command -v sha1sum >/dev/null; then
-      ACTUAL_SHA1=$(sha1sum "$TMP/cmd.zip" | awk '{print $1}')
+    if command -v sha256sum >/dev/null; then
+      ACTUAL_SHA256=$(sha256sum "$TMP/cmd.zip" | awk '{print $1}')
     elif command -v shasum >/dev/null; then
-      ACTUAL_SHA1=$(shasum -a 1 "$TMP/cmd.zip" | awk '{print $1}')
+      ACTUAL_SHA256=$(shasum -a 256 "$TMP/cmd.zip" | awk '{print $1}')
     else
-      die "No se encontró sha1sum ni shasum para verificar la integridad del archivo descargado."
+      die "No se encontró sha256sum ni shasum para verificar la integridad del archivo descargado."
     fi
-    if [[ "$ACTUAL_SHA1" != "$EXPECTED_SHA1" ]]; then
-      die "Suma SHA-1 inválida para commandlinetools-${OS}-11076708_latest.zip (esperado: $EXPECTED_SHA1, recibido: $ACTUAL_SHA1)."
+    if [[ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]]; then
+      die "Suma SHA-256 inválida para commandlinetools-${OS}-11076708_latest.zip (esperado: $EXPECTED_SHA256, recibido: $ACTUAL_SHA256)."
     fi
     unzip -q "$TMP/cmd.zip" -d "$TMP/x"
     mkdir -p "$SDK/cmdline-tools"

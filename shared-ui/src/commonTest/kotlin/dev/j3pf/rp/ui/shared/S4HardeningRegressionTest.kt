@@ -9,6 +9,7 @@ import dev.j3pf.rp.client.http.RelayHttpTransport
 import dev.j3pf.rp.data.crypto.DeviceKeyStore
 import dev.j3pf.rp.data.crypto.E2eContentHub
 import dev.j3pf.rp.data.crypto.MachinePinStore
+import dev.j3pf.rp.data.db.InMemoryChatQueueStore
 import dev.j3pf.rp.data.db.InMemoryDraftStore
 import dev.j3pf.rp.data.db.InMemoryHeldDraftStore
 import dev.j3pf.rp.data.net.ApiResult
@@ -31,6 +32,7 @@ import dev.j3pf.rp.protocol.MachineSummary
 import dev.j3pf.rp.protocol.MachinesUpdate
 import dev.j3pf.rp.protocol.MsgType
 import dev.j3pf.rp.protocol.RpJson
+import dev.j3pf.rp.protocol.UserMessage
 import dev.j3pf.rp.protocol.UserMessageAck
 import dev.j3pf.rp.ui.chat.DeliveryChoice
 import dev.j3pf.rp.ui.chat.isEffectivelyWorking
@@ -420,4 +422,147 @@ class S4HardeningRegressionTest {
             )
         assertTrue(isEffectivelyWorking(idleAgent, pendingChat, sending = false))
     }
+
+    @Test
+    fun queuedFollowUpIsNotLostWhenSendIsAlreadyInFlight() =
+        runBlocking {
+            val scope = CoroutineScope(Dispatchers.Unconfined)
+            val secrets = EncryptedKeyValueSecretStore(InMemorySecretKeyValueBacking()).apply { save(sampleSession("r-q")) }
+            val queueStore = InMemoryChatQueueStore()
+            val sentPayloads = mutableListOf<String>()
+            val controller =
+                SharedAppController(
+                    scope = scope,
+                    secrets = secrets,
+                    chatQueueStore = queueStore,
+                    biometricAuthorizer = PermissiveBiometricAuthorizer,
+                    isSocketConnected = { true },
+                    sendSocketText = { raw ->
+                        val env = Envelope.parse(raw)
+                        if (env.t == MsgType.USER_MESSAGE) {
+                            sentPayloads += raw
+                        }
+                        true
+                    },
+                    connState = MutableStateFlow(ConnState.Connected),
+                )
+            val session = controller.chatSessions.open("m1:a1")
+            val idleAgent =
+                AgentSummary(
+                    agentId = "m1:a1",
+                    machineId = "m1",
+                    machineName = "PC",
+                    status = AgentStatus.IDLE,
+                    online = true,
+                )
+            val queuedFlow = controller.observeQueuedMessages("m1:a1")
+
+            // Start first send so m1:a1 is actively claimed in sendingAgents.
+            controller.sendChatMessage(
+                session = session,
+                text = "first-in-flight",
+                choice = DeliveryChoice.AUTO,
+                workingDelivery = Delivery.FOLLOW_UP,
+                working = false,
+                agent = idleAgent,
+            )
+            assertTrue("m1:a1" in controller.sendingAgents.value)
+
+            // Queue follow-up while first send is still in flight.
+            controller.enqueueChatMessage("m1:a1", "queued-follow-up")
+            assertEquals(listOf("queued-follow-up"), queuedFlow.value)
+
+            // Neither flushNextQueuedIfIdle nor sendQueuedMessageNow may pop/lose the item while sending!
+            controller.flushNextQueuedIfIdle(session, DeliveryChoice.AUTO, idleAgent)
+            assertEquals(listOf("queued-follow-up"), queuedFlow.value)
+            assertEquals(listOf("queued-follow-up"), queueStore.list("r-q", "m1:a1"))
+
+            controller.sendQueuedMessageNow(session, 0, DeliveryChoice.AUTO, idleAgent)
+            delay(250)
+            assertEquals(listOf("queued-follow-up"), queuedFlow.value)
+            assertEquals(listOf("queued-follow-up"), queueStore.list("r-q", "m1:a1"))
+            assertEquals(1, sentPayloads.size)
+
+            // Ack first send -> sendingAgents clears cleanly.
+            val reqEnv = Envelope.parse(sentPayloads.single())
+            controller.wsClient.onText(
+                Envelope
+                    .of(
+                        MsgType.USER_MESSAGE_ACK,
+                        UserMessageAck(clientMsgId = "c1", disposition = "delivered"),
+                        re = reqEnv.id,
+                    ).encode(),
+            )
+            assertFalse("m1:a1" in controller.sendingAgents.value)
+            controller.chatSessions.release(session.agentId)
+            controller.dispose()
+        }
+
+    @Test
+    fun restoreRestoredDraftsCancelsPendingDebouncedDraftWrite() =
+        runBlocking {
+            val scope = CoroutineScope(Dispatchers.Default)
+            val secrets = EncryptedKeyValueSecretStore(InMemorySecretKeyValueBacking()).apply { save(sampleSession("r-rest")) }
+            val draftStore = InMemoryDraftStore()
+            val heldStore = InMemoryHeldDraftStore()
+            val sentPayloads = mutableListOf<String>()
+            val controller =
+                SharedAppController(
+                    scope = scope,
+                    secrets = secrets,
+                    draftStore = draftStore,
+                    heldDraftStore = heldStore,
+                    biometricAuthorizer = PermissiveBiometricAuthorizer,
+                    isSocketConnected = { true },
+                    sendSocketText = { raw ->
+                        val env = Envelope.parse(raw)
+                        if (env.t == MsgType.USER_MESSAGE) {
+                            sentPayloads += raw
+                        }
+                        true
+                    },
+                    connState = MutableStateFlow(ConnState.Connected),
+                )
+            controller.draftPersistDebounceMs = 200L
+            val session = controller.chatSessions.open("m1:a1")
+
+            // Start a send that will receive a failed ack while a debounced setDraft("typing") is pending.
+            controller.sendChatMessage(
+                session = session,
+                text = "lost msg",
+                choice = DeliveryChoice.AUTO,
+                workingDelivery = Delivery.FOLLOW_UP,
+                working = false,
+            )
+            delay(30)
+            controller.setDraft("m1:a1", "typing")
+
+            // Deliver failed ack -> restoreRestoredDrafts runs while the 200ms debounce job is still pending!
+            val reqEnv = Envelope.parse(sentPayloads.single())
+            val sentMsg =
+                RpJson.decodeFromJsonElement(
+                    UserMessage.serializer(),
+                    requireNotNull(reqEnv.d),
+                )
+            controller.wsClient.onText(
+                Envelope
+                    .of(
+                        MsgType.USER_MESSAGE_ACK,
+                        UserMessageAck(
+                            clientMsgId = sentMsg.clientMsgId,
+                            disposition = "rejected",
+                            error = "agent_busy",
+                        ),
+                        re = reqEnv.id,
+                    ).encode(),
+            )
+            delay(50)
+            assertEquals("lost msg\n\ntyping", controller.getDraft("m1:a1"))
+
+            // Wait past the 200ms debounce window — stale "typing" write must NOT overwrite draftStore!
+            delay(250)
+            assertEquals("lost msg\n\ntyping", draftStore.get("r-rest", "m1:a1")?.text)
+            controller.chatSessions.release(session.agentId)
+            controller.dispose()
+        }
 }
