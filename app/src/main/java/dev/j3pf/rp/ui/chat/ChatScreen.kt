@@ -488,7 +488,9 @@ fun ChatContent(
                 onRetry = onRefresh,
             )
             SyncingBanner(
-                syncing = ui.conn == ConnState.Connected && ui.syncingHistory && ui.chat.items.isNotEmpty(),
+                syncing = ui.switchingSession || (ui.conn == ConnState.Connected && ui.syncingHistory && ui.chat.items.isNotEmpty()),
+                text = if (ui.switchingSession) "Cargando conversación…" else "Sincronizando mensajes…",
+                delayMs = if (ui.switchingSession) 0L else 220L,
             )
             ui.chat.terminalWait?.let { w ->
                 Surface(color = MaterialTheme.colorScheme.tertiaryContainer, modifier = Modifier.fillMaxWidth()) {
@@ -708,9 +710,10 @@ fun ChatContent(
         )
     }
 
-    LaunchedEffect(ui.agent?.status, ui.agent?.online, ui.queuedMessages.size, ui.sending, requiresAuthForSend) {
+    LaunchedEffect(ui.agent?.status, ui.agent?.online, ui.queuedMessages.size, ui.sending, ui.switchingSession, requiresAuthForSend) {
         if (
             !requiresAuthForSend &&
+            !ui.switchingSession &&
             ui.queuedMessages.isNotEmpty() &&
             !ui.sending &&
             ui.agent?.online == true &&
@@ -1342,7 +1345,7 @@ internal fun MessageList(
                             .blocks
                             .isEmpty()
                 ),
-        syncingHistory = ui.syncingHistory,
+        syncingHistory = ui.syncingHistory || ui.switchingSession,
         refreshing = ui.refreshing,
         conn = ui.conn,
         chatFontScale = ui.chatFontScale,

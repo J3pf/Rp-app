@@ -8,9 +8,11 @@ import dev.j3pf.rp.data.secure.InMemorySecretKeyValueBacking
 import dev.j3pf.rp.data.secure.Session
 import dev.j3pf.rp.protocol.AgentControlRequest
 import dev.j3pf.rp.protocol.AgentControlResult
+import dev.j3pf.rp.protocol.AgentHistory
 import dev.j3pf.rp.protocol.AgentModelInfo
 import dev.j3pf.rp.protocol.AgentStatus
 import dev.j3pf.rp.protocol.AgentSummary
+import dev.j3pf.rp.protocol.AgentsUpdate
 import dev.j3pf.rp.protocol.Envelope
 import dev.j3pf.rp.protocol.GentleProfileBinding
 import dev.j3pf.rp.protocol.GentleProfileEditorState
@@ -26,6 +28,7 @@ import dev.j3pf.rp.ui.chat.ParsedProfileConfig
 import dev.j3pf.rp.ui.chat.toGentleProfileDraft
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
@@ -355,5 +358,79 @@ class Phase4And5ControllerTest {
 
             controller.logout()
             assertTrue(controller.parkedProfileDrafts.value.isEmpty())
+        }
+
+    @Test
+    fun switchGentleSessionTracksTransitionUntilHistoryOfflineTimeoutOrLogout() =
+        runBlocking {
+            val scope = CoroutineScope(Dispatchers.Unconfined)
+            val agent = onlineGentleAgent()
+            var nextOk = false
+            val controller =
+                createController(
+                    scope = scope,
+                    onFrame = { env, respond ->
+                        if (env.t == MsgType.AGENT_CONTROL && env.id != null) {
+                            val req = env.body<AgentControlRequest>()
+                            respond(
+                                Envelope.of(
+                                    MsgType.AGENT_CONTROL_RESULT,
+                                    AgentControlResult(reqId = env.id!!, ok = nextOk, action = req.action),
+                                    re = env.id,
+                                ),
+                            )
+                        }
+                    },
+                )
+            val chatSession = controller.chatSessions.open(agent.agentId)
+            try {
+                // Failed switch must not enter switching state.
+                val failed = controller.switchGentleSession(agent, "sess-2").getOrThrow()
+                assertFalse(failed.ok)
+                assertFalse(agent.agentId in controller.switchingSessionAgents.value)
+
+                // Successful switch marks switching, then AGENT_HISTORY clears it.
+                nextOk = true
+                val ok = controller.switchGentleSession(agent, "sess-2").getOrThrow()
+                assertTrue(ok.ok)
+                assertTrue(agent.agentId in controller.switchingSessionAgents.value)
+
+                controller.wsClient.onText(
+                    Envelope
+                        .of(
+                            MsgType.AGENT_HISTORY,
+                            AgentHistory(agentId = agent.agentId, epoch = "e-switched", entries = emptyList()),
+                        ).encode(),
+                )
+                assertFalse(agent.agentId in controller.switchingSessionAgents.value)
+
+                // Agent going offline during switch clears switching immediately.
+                controller.switchGentleSession(agent, "sess-3").getOrThrow()
+                assertTrue(agent.agentId in controller.switchingSessionAgents.value)
+                controller.wsClient.onText(
+                    Envelope
+                        .of(
+                            MsgType.AGENTS_UPDATE,
+                            AgentsUpdate(upsert = listOf(agent.copy(online = false))),
+                        ).encode(),
+                )
+                assertFalse(agent.agentId in controller.switchingSessionAgents.value)
+
+                // Safety timeout clears switching if no snapshot arrives.
+                controller.sessionSwitchTimeoutMs = 40L
+                controller.switchGentleSession(agent, "sess-4").getOrThrow()
+                assertTrue(agent.agentId in controller.switchingSessionAgents.value)
+                delay(120L)
+                assertFalse(agent.agentId in controller.switchingSessionAgents.value)
+
+                // Logout clears switching state as well.
+                controller.sessionSwitchTimeoutMs = 10_000L
+                controller.switchGentleSession(agent, "sess-5").getOrThrow()
+                assertTrue(agent.agentId in controller.switchingSessionAgents.value)
+                controller.logout()
+                assertTrue(controller.switchingSessionAgents.value.isEmpty())
+            } finally {
+                controller.chatSessions.release(chatSession.agentId)
+            }
         }
 }

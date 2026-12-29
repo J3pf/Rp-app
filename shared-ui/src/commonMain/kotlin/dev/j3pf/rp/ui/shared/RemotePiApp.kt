@@ -1070,6 +1070,8 @@ private fun SharedChatScreen(
 
     val chatState by chatSession.state.collectAsState()
     val syncing by chatSession.syncing.collectAsState()
+    val switchingSessionAgents by appController.switchingSessionAgents.collectAsState()
+    val switchingSession = agentId in switchingSessionAgents
     val loadingOlder by chatSession.loadingOlder.collectAsState()
     val agents by appController.agents.collectAsState()
     val openPrompts by appController.openPrompts.collectAsState()
@@ -1431,8 +1433,9 @@ private fun SharedChatScreen(
                 }
             } else {
                 val queuedMessages by appController.observeQueuedMessages(agentId).collectAsState()
-                LaunchedEffect(agent?.status, agent?.online, queuedMessages.size) {
+                LaunchedEffect(agent?.status, agent?.online, queuedMessages.size, switchingSession) {
                     if (
+                        !switchingSession &&
                         queuedMessages.isNotEmpty() &&
                         agent?.online == true &&
                         agent.status != "working" &&
@@ -1458,7 +1461,7 @@ private fun SharedChatScreen(
                                 working = working,
                                 text = text,
                                 attachments = emptyList(),
-                                canSend = text.isNotBlank(),
+                                canSend = !switchingSession && text.isNotBlank(),
                                 sending = false,
                                 choice = choice,
                                 workingDelivery = workingDelivery,
@@ -1484,30 +1487,32 @@ private fun SharedChatScreen(
                                 onRemoveAttachment = {},
                                 onRetryAttachment = {},
                                 onSend = {
-                                    ttsSpeaker.stop()
-                                    val msg = text
-                                    if (MessageQueueHelper.shouldQueueLocally(working, workingDelivery, msg, false)) {
-                                        appController.enqueueChatMessage(agentId, msg)
-                                        text = ""
-                                        appController.setDraft(agentId, "")
-                                    } else {
-                                        appController.sendChatMessage(
-                                            session = chatSession,
-                                            text = msg,
-                                            choice = choice,
-                                            workingDelivery = workingDelivery,
-                                            working = working,
-                                            agent = agent,
-                                            onSent = {
-                                                if (text == msg) {
-                                                    text = ""
-                                                    appController.setDraft(agentId, "")
-                                                }
-                                            },
-                                            onRestoreDraft = { restored ->
-                                                text = restored
-                                            },
-                                        )
+                                    if (!switchingSession) {
+                                        ttsSpeaker.stop()
+                                        val msg = text
+                                        if (MessageQueueHelper.shouldQueueLocally(working, workingDelivery, msg, false)) {
+                                            appController.enqueueChatMessage(agentId, msg)
+                                            text = ""
+                                            appController.setDraft(agentId, "")
+                                        } else {
+                                            appController.sendChatMessage(
+                                                session = chatSession,
+                                                text = msg,
+                                                choice = choice,
+                                                workingDelivery = workingDelivery,
+                                                working = working,
+                                                agent = agent,
+                                                onSent = {
+                                                    if (text == msg) {
+                                                        text = ""
+                                                        appController.setDraft(agentId, "")
+                                                    }
+                                                },
+                                                onRestoreDraft = { restored ->
+                                                    text = restored
+                                                },
+                                            )
+                                        }
                                     }
                                 },
                                 onVoiceToggle = {},
@@ -1557,7 +1562,9 @@ private fun SharedChatScreen(
                 onRetry = { chatSession.refresh() },
             )
             SyncingBanner(
-                syncing = conn == ConnState.Connected && syncing && chatState.items.isNotEmpty(),
+                syncing = switchingSession || (conn == ConnState.Connected && syncing && chatState.items.isNotEmpty()),
+                text = if (switchingSession) "Cargando conversación…" else "Sincronizando mensajes…",
+                delayMs = if (switchingSession) 0L else 220L,
             )
             chatState.terminalWait?.let { w ->
                 Surface(color = MaterialTheme.colorScheme.tertiaryContainer, modifier = Modifier.fillMaxWidth()) {
@@ -1636,7 +1643,7 @@ private fun SharedChatScreen(
                         tools = chatState.tools,
                         sending = false,
                         isWorking = working && (chatState.streaming == null || chatState.streaming!!.blocks.isEmpty()),
-                        syncingHistory = syncing,
+                        syncingHistory = syncing || switchingSession,
                         refreshing = refreshing,
                         conn = conn,
                         chatFontScale = settings.chatFontScale,

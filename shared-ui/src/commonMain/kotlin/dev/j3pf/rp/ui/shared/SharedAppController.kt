@@ -319,6 +319,10 @@ class SharedAppController(
     private val queueFlows = mutableMapOf<String, MutableStateFlow<List<String>>>()
     private val queueCollectorJobs = mutableMapOf<String, Job>()
     private val sessionWatcherJobs = mutableMapOf<String, Job>()
+    private val _switchingSessionAgents = MutableStateFlow<Set<String>>(emptySet())
+    val switchingSessionAgents: StateFlow<Set<String>> = _switchingSessionAgents.asStateFlow()
+    private val sessionSwitchTimeoutJobs = mutableMapOf<String, Job>()
+    internal var sessionSwitchTimeoutMs: Long = 10_000L
     private val suppressedAutoFlushAgents = mutableSetOf<String>()
     private val authenticatingQueuedSendAgents = mutableSetOf<String>()
     private val heldDraftReconciler = HeldDraftReconciler(heldDraftStore)
@@ -598,7 +602,7 @@ class SharedAppController(
         val agentId = session.agentId
         val status = agent?.status
         val busy = status == AgentStatus.WORKING || status == AgentStatus.COMPACTING
-        if (busy || agent?.online != true) return
+        if (busy || agent?.online != true || agentId in _switchingSessionAgents.value) return
         if (requiresChatSendAuth(agent, choice)) return
         val popped =
             storeLock.withLock {
@@ -930,6 +934,7 @@ class SharedAppController(
                     scope.launch {
                         launch {
                             session.historySnapshots.collect { snapshot ->
+                                clearSessionSwitching(agentId)
                                 val pendingOutboxIds =
                                     storeLock.withLock {
                                         outboxStore.values
@@ -972,6 +977,7 @@ class SharedAppController(
                 }
             },
             onStop = { session ->
+                clearSessionSwitching(session.agentId)
                 storeLock.withLock {
                     sessionWatcherJobs.remove(session.agentId)?.cancel()
                 }
@@ -1020,12 +1026,15 @@ class SharedAppController(
                             queueFlows.clear()
                             sessionWatcherJobs.values.forEach { it.cancel() }
                             sessionWatcherJobs.clear()
+                            sessionSwitchTimeoutJobs.values.forEach { it.cancel() }
+                            sessionSwitchTimeoutJobs.clear()
                             suppressedAutoFlushAgents.clear()
                         }
                         draftStore.clearAll()
                         heldDraftStore.clearAll()
                         agentSeenStore.clearAll()
                         chatQueueStore.clearAll()
+                        _switchingSessionAgents.value = emptySet()
                         _machines.value = emptyList()
                         _agents.value = emptyList()
                         _openPrompts.value = emptyList()
@@ -1260,6 +1269,19 @@ class SharedAppController(
                         }
                     }
                 }
+            }
+        }
+        scope.launch {
+            _agents.collect { agents ->
+                val switching = _switchingSessionAgents.value
+                if (switching.isEmpty()) return@collect
+                val onlineIds =
+                    agents
+                        .asSequence()
+                        .filter { it.online }
+                        .map { it.agentId }
+                        .toSet()
+                switching.filterNot { it in onlineIds }.forEach(::clearSessionSwitching)
             }
         }
         scope.launch {
@@ -1523,7 +1545,10 @@ class SharedAppController(
         storeLock.withLock {
             activeChatSessions.clear()
             pendingPromptAnswers.clear()
+            sessionSwitchTimeoutJobs.values.forEach { it.cancel() }
+            sessionSwitchTimeoutJobs.clear()
         }
+        _switchingSessionAgents.value = emptySet()
         onDisposePlatform()
     }
 
@@ -3018,10 +3043,40 @@ class SharedAppController(
         return result
     }
 
+    private fun markSessionSwitching(agentId: String) {
+        _switchingSessionAgents.update { it + agentId }
+        val timeoutJob =
+            scope.launch {
+                delay(sessionSwitchTimeoutMs)
+                clearSessionSwitching(agentId)
+            }
+        storeLock.withLock {
+            if (!timeoutJob.isCompleted) {
+                sessionSwitchTimeoutJobs.put(agentId, timeoutJob)?.cancel()
+            } else {
+                sessionSwitchTimeoutJobs.remove(agentId)?.cancel()
+            }
+        }
+    }
+
+    private fun clearSessionSwitching(agentId: String) {
+        storeLock.withLock {
+            sessionSwitchTimeoutJobs.remove(agentId)?.cancel()
+        }
+        _switchingSessionAgents.update { if (agentId in it) it - agentId else it }
+    }
+
     suspend fun switchGentleSession(
         agent: AgentSummary?,
         sessionId: String,
-    ): Result<AgentControlResult> = sendGentleControl(agent = agent, action = "switch_session", sessionId = sessionId.trim().take(256))
+    ): Result<AgentControlResult> {
+        val result = sendGentleControl(agent = agent, action = "switch_session", sessionId = sessionId.trim().take(256))
+        val targetId = agent?.agentId
+        if (targetId != null && result.getOrNull()?.ok == true) {
+            markSessionSwitching(targetId)
+        }
+        return result
+    }
 
     suspend fun runGentleControlAction(
         agent: AgentSummary?,

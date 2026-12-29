@@ -91,6 +91,12 @@ class ChatViewModelCharacterizationTest {
     /** Per-test reply for USER_MESSAGE envelopes; null (default) = silent. */
     private var ackReply: ((Envelope) -> Envelope?)? = null
 
+    /** Per-test reply for AGENT_CONTROL envelopes; null (default) = silent. */
+    private var agentControlReply: ((Envelope) -> Envelope?)? = null
+
+    /** Active server-side WebSocket for pushing unsolicited frames (e.g. AGENT_HISTORY) in tests. */
+    private var serverSocket: WebSocket? = null
+
     /** When set, AGENT_CLOSE replies with this error instead of ok (close-failure path). */
     private var agentCloseError: Pair<String, String>? = null
 
@@ -115,6 +121,8 @@ class ChatViewModelCharacterizationTest {
     @Before
     fun resetDefaults() {
         ackReply = null
+        agentControlReply = null
+        serverSocket = null
         agentCloseError = null
         ChatViewModel.clearDrafts()
     }
@@ -194,6 +202,7 @@ class ChatViewModelCharacterizationTest {
                         webSocket: WebSocket,
                         response: okhttp3.Response,
                     ) {
+                        serverSocket = webSocket
                         webSocket.send(Envelope.of(MsgType.APP_WELCOME, dev.j3pf.rp.protocol.AppWelcome()).encode())
                     }
 
@@ -258,6 +267,7 @@ class ChatViewModelCharacterizationTest {
                     HostGitDiscardResult(ok = true, path = env.body<HostGitDiscard>().path),
                     re = env.id,
                 )
+            MsgType.AGENT_CONTROL -> agentControlReply?.invoke(env)
             else -> null
         }
 
@@ -791,6 +801,63 @@ class ChatViewModelCharacterizationTest {
         assertEquals(3, authCalls)
         withTimeout(15_000) { vm.state.first { it.queuedMessages.isEmpty() } }
         assertTrue(queueStore.list("r1", agentId).isEmpty())
+        Unit
+    }
+
+    @Test
+    fun `switchGentleSession shows switching state, blocks sending, and clears on history, offline, or timeout`() = runBlocking {
+        var nextControlOk = false
+        agentControlReply = { env ->
+            val req = env.body<dev.j3pf.rp.protocol.AgentControlRequest>()
+            Envelope.of(
+                MsgType.AGENT_CONTROL_RESULT,
+                dev.j3pf.rp.protocol.AgentControlResult(reqId = env.id!!, ok = nextControlOk, action = req.action),
+                re = env.id,
+            )
+        }
+        vm = connectHarness(gentleMode = "normal")
+        assertFalse(vm.state.value.switchingSession)
+        assertTrue(vm.state.value.canSend)
+
+        // Failed switch keeps switchingSession = false.
+        val failed = vm.switchGentleSession("sess-2").getOrThrow()
+        assertFalse(failed.ok)
+        assertFalse(vm.state.value.switchingSession)
+        assertTrue(vm.state.value.canSend)
+
+        // Successful switch sets switchingSession = true and blocks canSend.
+        nextControlOk = true
+        val ok = vm.switchGentleSession("sess-2").getOrThrow()
+        assertTrue(ok.ok)
+        withTimeout(15_000) { vm.state.first { it.switchingSession } }
+        assertFalse(vm.state.value.canSend)
+
+        // Arrival of AGENT_HISTORY clears switchingSession and re-enables canSend.
+        serverSocket!!.send(
+            Envelope
+                .of(
+                    MsgType.AGENT_HISTORY,
+                    dev.j3pf.rp.protocol.AgentHistory(agentId = agentId, epoch = "epoch-switched", entries = emptyList()),
+                ).encode(),
+        )
+        withTimeout(15_000) { vm.state.first { !it.switchingSession } }
+        assertTrue(vm.state.value.canSend)
+
+        // Agent going offline clears switchingSession immediately.
+        vm.switchGentleSession("sess-3").getOrThrow()
+        withTimeout(15_000) { vm.state.first { it.switchingSession } }
+        db.agents().upsert(listOf(sampleAgent("normal").copy(online = false).toEntity(relayId = "r1")))
+        withTimeout(15_000) { vm.state.first { !it.switchingSession } }
+
+        // Restore online, then verify safety timeout clears switchingSession when no snapshot arrives.
+        db.agents().upsert(listOf(sampleAgent("normal").copy(online = true).toEntity(relayId = "r1")))
+        withTimeout(15_000) { vm.state.first { it.agent?.online == true } }
+        vm.sessionSwitchTimeoutMs = 50L
+        vm.switchGentleSession("sess-4").getOrThrow()
+        withTimeout(15_000) { vm.state.first { it.switchingSession } }
+        mainDispatcher.scheduler.advanceTimeBy(100L)
+        mainDispatcher.scheduler.runCurrent()
+        withTimeout(15_000) { vm.state.first { !it.switchingSession } }
         Unit
     }
 }

@@ -91,6 +91,7 @@ data class ChatUiState(
     val sending: Boolean = false,
     val refreshing: Boolean = false,
     val syncingHistory: Boolean = false,
+    val switchingSession: Boolean = false,
     val loadingOlder: Boolean = false,
     /** Notificaciones de este agente silenciadas (preferencia local). */
     val muted: Boolean = false,
@@ -116,7 +117,7 @@ data class ChatUiState(
     val queuedMessages: List<String> = emptyList(),
 ) {
     val isAuto get() = agent?.gentleMode == "auto"
-    val canSend get() = !sending && attachments.none { it.state != UploadState.DONE && it.state != UploadState.ERROR }
+    val canSend get() = !sending && !switchingSession && attachments.none { it.state != UploadState.DONE && it.state != UploadState.ERROR }
 }
 
 @HiltViewModel
@@ -214,6 +215,8 @@ class ChatViewModel
         val draft: StateFlow<String> = _draft.asStateFlow()
         private val _queuedMessages = MutableStateFlow<List<String>>(emptyList())
         private val extra = MutableStateFlow(ChatUiState(readOnly = route.readOnly))
+        private var sessionSwitchTimeoutJob: Job? = null
+        internal var sessionSwitchTimeoutMs: Long = SESSION_SWITCH_TIMEOUT_MS
         private var forgetOnDone: ((CloseOutcome, String?) -> Unit)? = null
 
         init {
@@ -237,6 +240,7 @@ class ChatViewModel
             }
             viewModelScope.launch {
                 session.historySnapshots.collect { snapshot ->
+                    clearSessionSwitching()
                     val reconciled =
                         heldDraftReconciler.reconcileOnHistorySnapshot(
                             relayId = chats.currentRelayId(),
@@ -275,6 +279,15 @@ class ChatViewModel
                 }.distinctUntilChanged().collect { (seq, doneSeq, _) ->
                     stampSeen(seq, doneSeq)
                 }
+            }
+            viewModelScope.launch {
+                agentsRepo
+                    .observe(agentId)
+                    .map { it?.online == true }
+                    .distinctUntilChanged()
+                    .collect { online ->
+                        if (!online) clearSessionSwitching()
+                    }
             }
             viewModelScope.launch {
                 var wasConnected = false
@@ -1150,8 +1163,43 @@ class ChatViewModel
             return result
         }
 
-        suspend fun switchGentleSession(sessionId: String): Result<AgentControlResult> =
-            sendGentleControl(action = "switch_session", sessionId = sessionId.trim().take(256))
+        private fun markSessionSwitching() {
+            synchronized(lifecycleLock) {
+                if (cleared) return
+                sessionSwitchTimeoutJob?.cancel()
+                sessionSwitchTimeoutJob = null
+            }
+            extra.update { it.copy(switchingSession = true) }
+            val job =
+                viewModelScope.launch {
+                    kotlinx.coroutines.delay(sessionSwitchTimeoutMs)
+                    clearSessionSwitching()
+                }
+            synchronized(lifecycleLock) {
+                if (cleared) {
+                    job.cancel()
+                } else if (!job.isCompleted) {
+                    sessionSwitchTimeoutJob?.cancel()
+                    sessionSwitchTimeoutJob = job
+                }
+            }
+        }
+
+        private fun clearSessionSwitching() {
+            synchronized(lifecycleLock) {
+                sessionSwitchTimeoutJob?.cancel()
+                sessionSwitchTimeoutJob = null
+            }
+            extra.update { if (it.switchingSession) it.copy(switchingSession = false) else it }
+        }
+
+        suspend fun switchGentleSession(sessionId: String): Result<AgentControlResult> {
+            val result = sendGentleControl(action = "switch_session", sessionId = sessionId.trim().take(256))
+            if (result.getOrNull()?.ok == true) {
+                markSessionSwitching()
+            }
+            return result
+        }
 
         suspend fun runGentleControlAction(req: AgentControlRequest): Result<AgentControlResult> {
             val agent = state.value.agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
@@ -1455,7 +1503,7 @@ class ChatViewModel
             val s = state.value
             val status = s.agent?.status
             val busy = status == "working" || status == "compacting"
-            if (busy || s.agent?.online != true || s.sending) return
+            if (busy || s.agent?.online != true || s.sending || s.switchingSession) return
             if (needsAuth(s.choice)) return
             val popped =
                 synchronized(lifecycleLock) {
@@ -1487,7 +1535,9 @@ class ChatViewModel
                     val e = extra.value
                     if (body.isEmpty() && e.attachments.isEmpty()) return
                     val canSendNow =
-                        !e.sending && e.attachments.none { it.state != UploadState.DONE && it.state != UploadState.ERROR }
+                        !e.sending &&
+                            !e.switchingSession &&
+                            e.attachments.none { it.state != UploadState.DONE && it.state != UploadState.ERROR }
                     if (!canSendNow) return
                     if (e.attachments.any { it.state == UploadState.ERROR }) {
                         extra.update { it.copy(message = "Quita los adjuntos con error antes de enviar") }
@@ -1800,6 +1850,8 @@ class ChatViewModel
             val toDiscard =
                 synchronized(lifecycleLock) {
                     cleared = true
+                    sessionSwitchTimeoutJob?.cancel()
+                    sessionSwitchTimeoutJob = null
                     val pending = local.values.toList()
                     local.clear()
                     pending
@@ -1809,6 +1861,7 @@ class ChatViewModel
         }
 
         companion object {
+            private const val SESSION_SWITCH_TIMEOUT_MS = 10_000L
             private const val UPLOAD_PROGRESS_MIN_DELTA = 0.05f
             private const val UPLOAD_PROGRESS_MIN_INTERVAL_MS = 100L
             private val drafts = java.util.concurrent.ConcurrentHashMap<String, String>()
