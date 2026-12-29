@@ -27,9 +27,11 @@ import dev.j3pf.rp.data.secure.SecretStoreIos
 import dev.j3pf.rp.data.secure.TransientSecretStoreException
 import dev.j3pf.rp.data.settings.SettingsKeys
 import dev.j3pf.rp.protocol.HostFileExportResult
+import dev.j3pf.rp.protocol.RpJson
 import dev.j3pf.rp.ui.push.IosPushRegistrationBridge
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -41,25 +43,42 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
+import platform.Foundation.NSApplicationSupportDirectory
 import platform.Foundation.NSBundle
+import platform.Foundation.NSData
+import platform.Foundation.NSDataWritingAtomic
+import platform.Foundation.NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication
+import platform.Foundation.NSDate
 import platform.Foundation.NSFileManager
+import platform.Foundation.NSFileProtectionCompleteUntilFirstUserAuthentication
+import platform.Foundation.NSFileProtectionKey
 import platform.Foundation.NSMutableData
 import platform.Foundation.NSMutableURLRequest
 import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSURL
+import platform.Foundation.NSURLIsExcludedFromBackupKey
 import platform.Foundation.NSURLRequest
 import platform.Foundation.NSURLRequestUseProtocolCachePolicy
 import platform.Foundation.NSUserDefaults
+import platform.Foundation.NSUserDomainMask
 import platform.Foundation.appendBytes
 import platform.Foundation.dataWithCapacity
+import platform.Foundation.dataWithContentsOfURL
+import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.Foundation.setValue
-import platform.Foundation.writeToFile
+import platform.Foundation.writeToURL
 import platform.LocalAuthentication.LAContext
 import platform.LocalAuthentication.LAPolicyDeviceOwnerAuthentication
 import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationOpenSettingsURLString
 import platform.UIKit.UIDevice
+import platform.UIKit.UIPasteboard
+import platform.UIKit.UIPasteboardOptionExpirationDate
+import platform.UIKit.UIPasteboardOptionLocalOnly
 import platform.UIKit.UISceneActivationStateForegroundActive
 import platform.UIKit.UIViewController
 import platform.UIKit.UIWindow
@@ -336,24 +355,163 @@ private class NsUserDefaultsSettingsBacking : SecretKeyValueBacking {
     }
 }
 
-private class NsUserDefaultsChatPersistenceBacking : SecretKeyValueBacking {
-    private val defaults: NSUserDefaults = NSUserDefaults.standardUserDefaults
+/**
+ * Private file-backed [SecretKeyValueBacking] for iOS chat persistence (`DraftStore`,
+ * `HeldDraftStore`, `ChatQueueStore`, `AgentSeenStore`) stored under `Application Support`
+ * with `NSURLIsExcludedFromBackupKey = true` and `NSFileProtectionCompleteUntilFirstUserAuthentication`.
+ *
+ * Migrates and removes any legacy keys previously stored in `NSUserDefaults` on first load.
+ */
+@OptIn(ExperimentalForeignApi::class)
+private class PrivateFileChatPersistenceBacking : SecretKeyValueBacking {
+    private val lock = RelayLock()
+    private val mapSerializer = MapSerializer(String.serializer(), String.serializer())
+    private var loaded = false
+    private val entries = mutableMapOf<String, String>()
 
-    override fun getString(key: String): String? = defaults.stringForKey(key)
+    private fun resolveStoreUrl(): NSURL? {
+        val fm = NSFileManager.defaultManager
+        val appSupport =
+            fm.URLForDirectory(
+                directory = NSApplicationSupportDirectory,
+                inDomain = NSUserDomainMask,
+                appropriateForURL = null,
+                create = true,
+                error = null,
+            ) ?: return null
+        val dirPath = appSupport.path
+        if (dirPath != null) {
+            fm.setAttributes(
+                mapOf(NSFileProtectionKey to NSFileProtectionCompleteUntilFirstUserAuthentication),
+                ofItemAtPath = dirPath,
+                error = null,
+            )
+        }
+        return appSupport.URLByAppendingPathComponent(CHAT_STATE_FILE_NAME)
+    }
+
+    private fun ensureLoadedLocked() {
+        if (loaded) return
+        loaded = true
+        val url = resolveStoreUrl()
+        if (url != null) {
+            val rawData = NSData.dataWithContentsOfURL(url)
+            val jsonText = rawData.toUtf8Text()
+            if (jsonText.isNotBlank()) {
+                runCatching { RpJson.decodeFromString(mapSerializer, jsonText) }
+                    .getOrNull()
+                    ?.let { entries.putAll(it) }
+            }
+        }
+        // One-time migration from legacy iCloud-backed NSUserDefaults chat keys.
+        val defaults = NSUserDefaults.standardUserDefaults
+        var migrated = false
+        for (key in ChatPersistenceStorageKeys.ALL) {
+            val legacy = defaults.stringForKey(key)
+            if (legacy != null) {
+                if (key !in entries) {
+                    entries[key] = legacy
+                    migrated = true
+                }
+                defaults.removeObjectForKey(key)
+            }
+        }
+        if (migrated) {
+            persistLocked()
+        }
+    }
+
+    private fun persistLocked() {
+        val url = resolveStoreUrl() ?: return
+        val encoded = RpJson.encodeToString(mapSerializer, entries).encodeToByteArray()
+        val data = NSMutableData.dataWithCapacity(encoded.size.toULong()) ?: return
+        if (encoded.isNotEmpty()) {
+            val count = encoded.size.toULong()
+            encoded.usePinned { data.appendBytes(it.addressOf(0), count) }
+        }
+        val options = NSDataWritingAtomic or NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication
+        if (data.writeToURL(url, options = options, error = null)) {
+            url.setResourceValue(true, forKey = NSURLIsExcludedFromBackupKey, error = null)
+            url.path?.let { path ->
+                NSFileManager.defaultManager.setAttributes(
+                    mapOf(NSFileProtectionKey to NSFileProtectionCompleteUntilFirstUserAuthentication),
+                    ofItemAtPath = path,
+                    error = null,
+                )
+            }
+        }
+    }
+
+    override fun getString(key: String): String? =
+        lock.withLock {
+            ensureLoadedLocked()
+            entries[key]
+        }
 
     override fun putString(
         key: String,
         value: String,
     ) {
-        defaults.setObject(value, forKey = key)
+        lock.withLock {
+            ensureLoadedLocked()
+            entries[key] = value
+            persistLocked()
+        }
     }
 
     override fun remove(key: String) {
-        defaults.removeObjectForKey(key)
+        lock.withLock {
+            ensureLoadedLocked()
+            if (entries.remove(key) != null) {
+                persistLocked()
+            }
+        }
     }
 
     override fun clear() {
-        ChatPersistenceStorageKeys.ALL.forEach { defaults.removeObjectForKey(it) }
+        lock.withLock {
+            ensureLoadedLocked()
+            entries.clear()
+            val defaults = NSUserDefaults.standardUserDefaults
+            ChatPersistenceStorageKeys.ALL.forEach { defaults.removeObjectForKey(it) }
+            val url = resolveStoreUrl()
+            url?.path?.let { path ->
+                runCatching { NSFileManager.defaultManager.removeItemAtPath(path, error = null) }
+            }
+        }
+    }
+
+    companion object {
+        private const val CHAT_STATE_FILE_NAME = "rp_chat_state.json"
+    }
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun NSData?.toUtf8Text(): String {
+    val data = this ?: return ""
+    val byteCount = data.length.toInt()
+    if (byteCount <= 0) return ""
+    val pointer = data.bytes ?: return ""
+    return pointer.readBytes(byteCount).decodeToString()
+}
+
+/**
+ * Sensitive clipboard helper for iOS using `UIPasteboard` with `localOnly = true` (no Universal
+ * Clipboard Handoff) and a 120-second expiration.
+ */
+object IosSensitiveClipboardBridge {
+    private const val EXPIRATION_SECONDS = 120.0
+
+    fun copySensitive(text: String) {
+        dispatch_async(dispatch_get_main_queue()) {
+            val items: List<Map<Any?, Any?>> = listOf(mapOf("public.utf8-plain-text" to text))
+            val options: Map<Any?, Any?> =
+                mapOf(
+                    UIPasteboardOptionLocalOnly to true,
+                    UIPasteboardOptionExpirationDate to NSDate.dateWithTimeIntervalSinceNow(EXPIRATION_SECONDS),
+                )
+            UIPasteboard.generalPasteboard.setItems(items, options = options)
+        }
     }
 }
 
@@ -422,10 +580,10 @@ object IosFileExportBridge {
     }
 
     @OptIn(ExperimentalForeignApi::class)
-    internal fun presentDownloadedFile(
+    internal suspend fun presentDownloadedFileAsync(
         meta: HostFileExportResult,
         bytes: ByteArray,
-    ) {
+    ): Boolean {
         val safeName =
             meta.name
                 .substringAfterLast('/')
@@ -433,21 +591,39 @@ object IosFileExportBridge {
                 .replace(Regex("[^A-Za-z0-9._-]"), "_")
                 .trimStart('.')
                 .ifBlank { "export.bin" }
-        val exportDir = NSTemporaryDirectory().trimEnd('/') + "/rp-exports"
-        NSFileManager.defaultManager.createDirectoryAtPath(
-            path = exportDir,
-            withIntermediateDirectories = true,
-            attributes = null,
-            error = null,
-        )
-        pruneStaleExports(exportDir, keepFileName = safeName)
-        val filePath = "$exportDir/$safeName"
-        val data = NSMutableData.dataWithCapacity(bytes.size.toULong()) ?: return
-        if (bytes.isNotEmpty()) {
-            val count = bytes.size.toULong()
-            bytes.usePinned { data.appendBytes(it.addressOf(0), count) }
-        }
-        if (!data.writeToFile(filePath, atomically = true)) return
+        val filePath =
+            withContext(Dispatchers.Default) {
+                val fm = NSFileManager.defaultManager
+                val exportDir = NSTemporaryDirectory().trimEnd('/') + "/rp-exports"
+                val created =
+                    fm.createDirectoryAtPath(
+                        path = exportDir,
+                        withIntermediateDirectories = true,
+                        attributes = mapOf(NSFileProtectionKey to NSFileProtectionCompleteUntilFirstUserAuthentication),
+                        error = null,
+                    )
+                if (!created && !fm.fileExistsAtPath(exportDir)) {
+                    return@withContext null
+                }
+                pruneStaleExports(exportDir, keepFileName = safeName)
+                val path = "$exportDir/$safeName"
+                val fileUrl = NSURL.fileURLWithPath(path)
+                val data = NSMutableData.dataWithCapacity(bytes.size.toULong()) ?: return@withContext null
+                if (bytes.isNotEmpty()) {
+                    val count = bytes.size.toULong()
+                    bytes.usePinned { data.appendBytes(it.addressOf(0), count) }
+                }
+                val options = NSDataWritingAtomic or NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication
+                if (!data.writeToURL(fileUrl, options = options, error = null)) {
+                    return@withContext null
+                }
+                fm.setAttributes(
+                    mapOf(NSFileProtectionKey to NSFileProtectionCompleteUntilFirstUserAuthentication),
+                    ofItemAtPath = path,
+                    error = null,
+                )
+                path
+            } ?: return false
 
         dispatch_async(dispatch_get_main_queue()) {
             val hook = exportHook
@@ -463,6 +639,54 @@ object IosFileExportBridge {
             }
             presenter.presentViewController(sheet, animated = true, completion = null)
         }
+        return true
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    internal fun presentDownloadedFile(
+        meta: HostFileExportResult,
+        bytes: ByteArray,
+    ): Boolean {
+        val safeName =
+            meta.name
+                .substringAfterLast('/')
+                .substringAfterLast('\\')
+                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                .trimStart('.')
+                .ifBlank { "export.bin" }
+        val fm = NSFileManager.defaultManager
+        val exportDir = NSTemporaryDirectory().trimEnd('/') + "/rp-exports"
+        fm.createDirectoryAtPath(
+            path = exportDir,
+            withIntermediateDirectories = true,
+            attributes = mapOf(NSFileProtectionKey to NSFileProtectionCompleteUntilFirstUserAuthentication),
+            error = null,
+        )
+        pruneStaleExports(exportDir, keepFileName = safeName)
+        val filePath = "$exportDir/$safeName"
+        val fileUrl = NSURL.fileURLWithPath(filePath)
+        val data = NSMutableData.dataWithCapacity(bytes.size.toULong()) ?: return false
+        if (bytes.isNotEmpty()) {
+            val count = bytes.size.toULong()
+            bytes.usePinned { data.appendBytes(it.addressOf(0), count) }
+        }
+        val options = NSDataWritingAtomic or NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication
+        if (!data.writeToURL(fileUrl, options = options, error = null)) return false
+
+        dispatch_async(dispatch_get_main_queue()) {
+            val hook = exportHook
+            if (hook != null) {
+                hook(filePath, meta.mime, safeName)
+                return@dispatch_async
+            }
+            val presenter = findTopViewController() ?: return@dispatch_async
+            val sheet = UIActivityViewController(activityItems = listOf(fileUrl), applicationActivities = null)
+            sheet.popoverPresentationController?.let { popover ->
+                popover.sourceView = presenter.view
+            }
+            presenter.presentViewController(sheet, animated = true, completion = null)
+        }
+        return true
     }
 
     private fun findTopViewController(): UIViewController? {
@@ -547,7 +771,7 @@ object IosAppScope {
                     IosKeychainStoreBridge.putCriticalAlways(criticalAlways, sharedNseAccessGroup)
                 },
             )
-        val persistenceBacking = NsUserDefaultsChatPersistenceBacking()
+        val persistenceBacking = PrivateFileChatPersistenceBacking()
         val draftStore = KeyValueDraftStore(persistenceBacking)
         val heldDraftStore = KeyValueHeldDraftStore(persistenceBacking)
         val agentSeenStore = KeyValueAgentSeenStore(persistenceBacking)
@@ -616,7 +840,8 @@ object IosAppScope {
                 isSocketConnected = { socketPolicy.isConnected },
                 sendSocketText = { socketPolicy.send(it) },
                 connState = socketPolicy.state,
-                onFileDownloaded = { meta, bytes -> IosFileExportBridge.presentDownloadedFile(meta, bytes) },
+                onFileDownloadedSuspend = { meta, bytes -> IosFileExportBridge.presentDownloadedFileAsync(meta, bytes) },
+                onCopySensitiveTextPlatform = { text -> IosSensitiveClipboardBridge.copySensitive(text) },
                 consecutiveFailures = socketPolicy.consecutiveFailures,
                 onDisposePlatform = {
                     if (activeController === controllerRef) {

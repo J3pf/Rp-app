@@ -317,29 +317,70 @@ class Phase4And5ControllerTest {
             assertTrue(editorRes.profileEditor?.canEdit == true)
             assertEquals("rev-1", editorRes.profileEditor?.revision)
 
-            // Park an unsaved draft
+            // Park an unsaved draft scoped to the agent's machine
             val baseJson = editorRes.profileEditor!!.profiles["fast-local"] as JsonObject
             val base = ParsedProfileConfig(defaultRoute = AgentRoute(model = "anthropic/claude-sonnet-4-5", thinking = "medium"))
             val edited = base.copy(defaultRoute = AgentRoute(model = "anthropic/claude-sonnet-4-5", thinking = "high"))
-            controller.parkProfileDraft("fast-local", base, baseJson, edited)
-            assertTrue("fast-local" in controller.parkedProfileDrafts.value)
+            controller.parkProfileDraft("fast-local", base, baseJson, edited, machineId = agent.machineId)
+            assertTrue("fast-local" in controller.parkedProfileDraftsForMachine(agent.machineId))
+            assertTrue(controller.parkedProfileDraftsForMachine("other-machine").isEmpty())
 
             // First save returns "stale" -> parked draft is preserved and marked stale
             val staleSave = controller.saveGentleProfile(agent, "fast-local", edited.toGentleProfileDraft(), baseJson).getOrThrow()
             assertEquals("stale", staleSave.profileSave?.status)
-            assertTrue(controller.parkedProfileDrafts.value["fast-local"]?.stale == true)
-            assertEquals("Changed on disk", controller.parkedProfileDrafts.value["fast-local"]?.staleMessage)
+            assertTrue(controller.parkedProfileDraftsForMachine(agent.machineId)["fast-local"]?.stale == true)
+            assertEquals("Changed on disk", controller.parkedProfileDraftsForMachine(agent.machineId)["fast-local"]?.staleMessage)
 
             // Rebase clears stale flag while keeping user's edited route
-            controller.rebaseProfileDraft("fast-local", base, baseJson)
-            assertFalse(controller.parkedProfileDrafts.value["fast-local"]?.stale == true)
+            controller.rebaseProfileDraft("fast-local", base, baseJson, machineId = agent.machineId)
+            assertFalse(controller.parkedProfileDraftsForMachine(agent.machineId)["fast-local"]?.stale == true)
 
             // Second save succeeds -> parked draft is cleared
             nextSaveStatus = "saved"
             val okSave = controller.saveGentleProfile(agent, "fast-local", edited.toGentleProfileDraft(), baseJson).getOrThrow()
             assertEquals("saved", okSave.profileSave?.status)
-            assertFalse("fast-local" in controller.parkedProfileDrafts.value)
+            assertFalse("fast-local" in controller.parkedProfileDraftsForMachine(agent.machineId))
             assertEquals(listOf("get_profile_editor", "save_profile", "save_profile"), sentRequests.map { it.action })
+        }
+
+    @Test
+    fun switchGentleSessionDoesNotStickWhenHistoryArrivesBeforeRpcReturns() =
+        runBlocking {
+            val scope = CoroutineScope(Dispatchers.Unconfined)
+            val agent = onlineGentleAgent()
+            lateinit var controller: SharedAppController
+            controller =
+                createController(
+                    scope = scope,
+                    onFrame = { env, respond ->
+                        if (env.t == MsgType.AGENT_CONTROL && env.id != null) {
+                            val req = env.body<AgentControlRequest>()
+                            // Simulate server delivering AGENT_HISTORY BEFORE the AGENT_CONTROL_RESULT reply.
+                            controller.wsClient.onText(
+                                Envelope
+                                    .of(
+                                        MsgType.AGENT_HISTORY,
+                                        AgentHistory(agentId = agent.agentId, epoch = "e-raced", entries = emptyList()),
+                                    ).encode(),
+                            )
+                            respond(
+                                Envelope.of(
+                                    MsgType.AGENT_CONTROL_RESULT,
+                                    AgentControlResult(reqId = env.id!!, ok = true, action = req.action),
+                                    re = env.id,
+                                ),
+                            )
+                        }
+                    },
+                )
+            val chatSession = controller.chatSessions.open(agent.agentId)
+            try {
+                val res = controller.switchGentleSession(agent, "sess-raced").getOrThrow()
+                assertTrue(res.ok)
+                assertFalse(agent.agentId in controller.switchingSessionAgents.value)
+            } finally {
+                controller.chatSessions.release(chatSession.agentId)
+            }
         }
 
     @Test

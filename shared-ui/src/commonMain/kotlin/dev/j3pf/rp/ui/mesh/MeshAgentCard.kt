@@ -383,22 +383,29 @@ fun meshStatusColor(
 
 @Composable
 private fun WorkingActivityDots() {
-    val transition = rememberInfiniteTransition(label = "workingDots")
-    val alphaState =
-        transition.animateFloat(
-            initialValue = 0.3f,
-            targetValue = 1f,
-            animationSpec =
-                infiniteRepeatable(
-                    animation = tween(durationMillis = 800, easing = LinearEasing),
-                    repeatMode = RepeatMode.Reverse,
-                ),
-            label = "dotsPulse",
-        )
+    val reducedMotion = LocalReducedMotion.current
+    val alphaModifier =
+        if (reducedMotion) {
+            Modifier.graphicsLayer { alpha = 0.75f }
+        } else {
+            val transition = rememberInfiniteTransition(label = "workingDots")
+            val alphaState =
+                transition.animateFloat(
+                    initialValue = 0.3f,
+                    targetValue = 1f,
+                    animationSpec =
+                        infiniteRepeatable(
+                            animation = tween(durationMillis = 800, easing = LinearEasing),
+                            repeatMode = RepeatMode.Reverse,
+                        ),
+                    label = "dotsPulse",
+                )
+            Modifier.graphicsLayer { alpha = alphaState.value }
+        }
     Row(
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.graphicsLayer { this.alpha = alphaState.value },
+        modifier = alphaModifier,
     ) {
         repeat(3) {
             Box(

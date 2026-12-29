@@ -183,4 +183,55 @@ class PromptContentTest {
         assertFalse(canEditPermissionCommand(readFilePrompt, allow, "npm test"))
         assertFalse(canEditPermissionCommand(runCommandPrompt.copy(allowFreeText = false), allow, "npm test"))
     }
+
+    @Test
+    fun testHasSealedPromptContextDetectsPartialAndFullSealedContexts() {
+        val partial =
+            PromptContext(
+                happening = TextOrSealed.Clear("Deploying"),
+                risk = TextOrSealed.Sealed("k1", "n1", "ct"),
+            )
+        val allSealed = PromptContext(done = TextOrSealed.Sealed("k1", "n1", "ct"))
+        val clearOnly = PromptContext(happening = TextOrSealed.Clear("All clear"))
+
+        assertTrue(hasSealedPromptContext(partial))
+        assertTrue(hasSealedPromptContext(allSealed))
+        assertTrue(extractPromptContextSections(allSealed).isEmpty())
+        assertFalse(hasSealedPromptContext(clearOnly))
+        assertFalse(hasSealedPromptContext(null))
+        assertEquals("Parte del contexto no se pudo descifrar", PARTIAL_UNSEAL_CONTEXT_WARNING)
+    }
+
+    @Test
+    fun testQuestionnairePersistenceRoundTripAndFreeTextClearsSingleSelect() {
+        val selected = mutableMapOf(0 to listOf("staging"), 1 to listOf("api", "worker"))
+        val texts = mutableMapOf(0 to "", 2 to "custom note")
+
+        val restoredSelected = decodeQuestionnaireSelections(encodeQuestionnaireSelections(selected))
+        val restoredTexts = decodeQuestionnaireTexts(encodeQuestionnaireTexts(texts))
+        assertEquals(selected, restoredSelected)
+        assertEquals(texts, restoredTexts)
+
+        // Single-select question: typing non-blank free text clears prior radio selection
+        applyQuestionnaireFreeTextChange(
+            pageIndex = 0,
+            multiSelect = false,
+            newText = "canary",
+            selected = selected,
+            texts = texts,
+        )
+        assertEquals("canary", texts[0])
+        assertFalse(0 in selected)
+
+        // Multi-select question: typing free text preserves existing checkbox selections
+        applyQuestionnaireFreeTextChange(
+            pageIndex = 1,
+            multiSelect = true,
+            newText = "extra-service",
+            selected = selected,
+            texts = texts,
+        )
+        assertEquals(listOf("api", "worker"), selected[1])
+        assertEquals("extra-service", texts[1])
+    }
 }

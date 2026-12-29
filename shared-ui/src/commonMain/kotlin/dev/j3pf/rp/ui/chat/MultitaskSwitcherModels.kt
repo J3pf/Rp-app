@@ -57,9 +57,10 @@ internal fun multitaskUrgencyRank(
 ): Int {
     if (!agent.online) return 0
     return when {
-        agent.openPromptCount > 0 || agent.status == AgentStatus.WAITING_INPUT -> 4
+        agent.openPromptCount > 0 || agent.status == AgentStatus.WAITING_INPUT -> 5
+        agent.status == AgentStatus.ERROR -> 4
         agent.status == AgentStatus.WORKING || agent.status == AgentStatus.COMPACTING -> 3
-        agent.status == AgentStatus.DONE || isDoneUnseen -> 2
+        isDoneUnseen -> 2
         else -> 1
     }
 }

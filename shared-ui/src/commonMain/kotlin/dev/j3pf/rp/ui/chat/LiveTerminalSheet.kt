@@ -54,6 +54,7 @@ import dev.j3pf.rp.protocol.HostTermSnapshotResult
 import dev.j3pf.rp.ui.components.RpModalBottomSheet
 import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
 import dev.j3pf.rp.ui.theme.RpShapes
+import dev.j3pf.rp.ui.theme.rememberIsAppForeground
 import dev.j3pf.rp.ui.theme.rpSemantic
 import dev.j3pf.rp.ui.theme.rpSurfaces
 import dev.j3pf.rp.ui.util.currentTimeMillis
@@ -188,8 +189,9 @@ fun LiveTerminalSheet(
         return succeeded
     }
 
-    LaunchedEffect(paneId, refreshTrigger, connected) {
-        if (!connected) {
+    val isForeground = rememberIsAppForeground()
+    LaunchedEffect(paneId, refreshTrigger, connected, isForeground) {
+        if (!connected || !isForeground) {
             loading = false
             return@LaunchedEffect
         }

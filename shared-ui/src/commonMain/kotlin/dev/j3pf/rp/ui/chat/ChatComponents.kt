@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -56,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -69,6 +71,9 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -839,7 +844,13 @@ fun MessageList(
                 }
             }
         if (targetIndex >= 0) {
-            runCatching { listState.animateScrollToItem(targetIndex) }
+            try {
+                listState.animateScrollToItem(targetIndex)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Ignore transient scroll layout race
+            }
         }
     }
     val currentIsWorking by rememberUpdatedState(isWorking)
@@ -1359,38 +1370,39 @@ private fun DarkPrecisionWorkingPulse(
     color: Color,
     reducedMotion: Boolean,
 ) {
-    val phase =
+    val phaseState: State<Float> =
         if (reducedMotion) {
-            1.2f
+            rememberUpdatedState(1.2f)
         } else {
             val transition = rememberInfiniteTransition(label = "chatWorkingPulse")
-            transition
-                .animateFloat(
-                    initialValue = 0f,
-                    targetValue = (2.0 * PI).toFloat(),
-                    animationSpec =
-                        infiniteRepeatable(
-                            animation = tween(durationMillis = 1050, easing = LinearEasing),
-                            repeatMode = RepeatMode.Restart,
-                        ),
-                    label = "chatWorkingPhase",
-                ).value
+            transition.animateFloat(
+                initialValue = 0f,
+                targetValue = (2.0 * PI).toFloat(),
+                animationSpec =
+                    infiniteRepeatable(
+                        animation = tween(durationMillis = 1050, easing = LinearEasing),
+                        repeatMode = RepeatMode.Restart,
+                    ),
+                label = "chatWorkingPhase",
+            )
         }
-    Row(
-        modifier = Modifier.height(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
-    ) {
+    Canvas(modifier = Modifier.width(12.5.dp).height(14.dp)) {
+        val phase = phaseState.value
+        val barWidthPx = 2.5.dp.toPx()
+        val spacingPx = 2.5.dp.toPx()
+        val minBarPx = 5.dp.toPx()
+        val extraBarPx = 9.dp.toPx()
+        val corner = CornerRadius(barWidthPx / 2f, barWidthPx / 2f)
         for (i in 0 until 3) {
             val wave = (sin(phase - i * 1.1f) + 1f) * 0.5f
-            val barHeight = (5f + wave * 9f).dp
-            Box(
-                modifier =
-                    Modifier
-                        .width(2.5.dp)
-                        .height(barHeight)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(color.copy(alpha = 0.42f + wave * 0.56f)),
+            val barHeightPx = minBarPx + wave * extraBarPx
+            val left = i * (barWidthPx + spacingPx)
+            val top = (size.height - barHeightPx) * 0.5f
+            drawRoundRect(
+                color = color.copy(alpha = 0.42f + wave * 0.56f),
+                topLeft = Offset(left, top),
+                size = Size(barWidthPx, barHeightPx),
+                cornerRadius = corner,
             )
         }
     }

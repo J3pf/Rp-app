@@ -28,6 +28,7 @@ import dev.j3pf.rp.data.chat.HeldDraftReconciler
 import dev.j3pf.rp.data.crypto.DeviceKeyStore
 import dev.j3pf.rp.data.crypto.E2eContentHub
 import dev.j3pf.rp.data.crypto.MachineKeyCache
+import dev.j3pf.rp.data.crypto.MachinePinStore
 import dev.j3pf.rp.data.crypto.PromptAnswerSealResult
 import dev.j3pf.rp.data.crypto.SealResult
 import dev.j3pf.rp.data.crypto.loadOrCreateDeviceIdentity
@@ -202,6 +203,7 @@ import dev.j3pf.rp.ui.util.currentTimeMillis
 import dev.j3pf.rp.ui.util.sha256Hex
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -218,8 +220,15 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
-/** Default [BiometricAuthorizer] for non-device/headless environments. */
+/** Fail-closed default [BiometricAuthorizer] when no platform authenticator is wired. */
+object UnavailableBiometricAuthorizer : BiometricAuthorizer {
+    override suspend fun authenticate(reason: String): BiometricAuthResult = BiometricAuthResult.UNAVAILABLE
+}
+
+/** Test-only [BiometricAuthorizer] for non-device/headless unit tests. */
 object PermissiveBiometricAuthorizer : BiometricAuthorizer {
     override suspend fun authenticate(reason: String): BiometricAuthResult = BiometricAuthResult.OK
 }
@@ -237,7 +246,7 @@ class SharedAppController(
     val secrets: SecretStore = EncryptedKeyValueSecretStore(InMemorySecretKeyValueBacking()),
     val settingsStore: SettingsStore = KeyValueSettingsStore(),
     httpTransport: RelayHttpTransport = NoOpRelayHttpTransport(),
-    val biometricAuthorizer: BiometricAuthorizer = PermissiveBiometricAuthorizer,
+    val biometricAuthorizer: BiometricAuthorizer = UnavailableBiometricAuthorizer,
     val appVersion: String = APP_VERSION,
     private val pushPlatform: SessionPushPlatform = SessionPushPlatform.IOS,
     private val deviceNameProvider: () -> String = { "RemotePi iOS" },
@@ -261,17 +270,28 @@ class SharedAppController(
     val heldDraftStore: HeldDraftStore = InMemoryHeldDraftStore(),
     val agentSeenStore: AgentSeenStore = InMemoryAgentSeenStore(),
     val chatQueueStore: ChatQueueStore = InMemoryChatQueueStore(),
+    private val onFileDownloadedSuspend: (suspend (HostFileExportResult, ByteArray) -> Boolean)? = null,
+    private val onCopySensitiveTextPlatform: ((String) -> Unit)? = null,
+    private val monotonicTimeSource: TimeSource = TimeSource.Monotonic,
 ) {
     private val directoryUsableHandler: () -> Unit = { sendAppHello() }
+
+    private fun installE2eHubIfSupported() {
+        runCatching {
+            (secrets as? DeviceKeyStore)?.let {
+                E2eContentHub.install(
+                    store = it,
+                    machineKeyCache = secrets as? MachineKeyCache,
+                    machinePinStore = secrets as? MachinePinStore,
+                ) { secrets.current()?.fingerprint }
+            }
+        }
+    }
 
     init {
         // Modo directo: si el almacén de secretos también guarda el par E2E, desde aquí los campos
         // sellados llegan descifrados al resto de la app (Android lo instala en su Application).
-        runCatching {
-            (secrets as? DeviceKeyStore)?.let {
-                E2eContentHub.install(it, machineKeyCache = secrets as? MachineKeyCache) { secrets.current()?.fingerprint }
-            }
-        }
+        installE2eHubIfSupported()
         // Mismo gancho que en Android: `Envelope.parse` entrega el cuerpo ya descifrado a todo el que lo
         // lea, y el directorio de claves (`app.welcome`, `machines.update`, `agents.update`) se alimenta
         // en esa misma pasada. Fuera de toda rama de éxito: un descifrado fallido no debe impedir
@@ -316,15 +336,22 @@ class SharedAppController(
     private val backStack = mutableListOf<Any>()
     private val drafts = mutableMapOf<String, String>()
     private val draftFlows = mutableMapOf<String, MutableStateFlow<String>>()
+    private val draftDebounceJobs = mutableMapOf<String, Job>()
+    private val pendingDraftWrites = mutableMapOf<String, Pair<String, String>>()
+    internal var draftPersistDebounceMs: Long = DEFAULT_DRAFT_DEBOUNCE_MS
     private val queueFlows = mutableMapOf<String, MutableStateFlow<List<String>>>()
     private val queueCollectorJobs = mutableMapOf<String, Job>()
     private val sessionWatcherJobs = mutableMapOf<String, Job>()
+    private val historySnapshotGenerations = mutableMapOf<String, Long>()
     private val _switchingSessionAgents = MutableStateFlow<Set<String>>(emptySet())
     val switchingSessionAgents: StateFlow<Set<String>> = _switchingSessionAgents.asStateFlow()
+    private val _sendingAgents = MutableStateFlow<Set<String>>(emptySet())
+    val sendingAgents: StateFlow<Set<String>> = _sendingAgents.asStateFlow()
     private val sessionSwitchTimeoutJobs = mutableMapOf<String, Job>()
     internal var sessionSwitchTimeoutMs: Long = 10_000L
     private val suppressedAutoFlushAgents = mutableSetOf<String>()
     private val authenticatingQueuedSendAgents = mutableSetOf<String>()
+    private val coldStartupMarkedRelays = mutableSetOf<String>()
     private val heldDraftReconciler = HeldDraftReconciler(heldDraftStore)
 
     private fun currentRelayId(): String = secrets.current()?.relayId ?: DEFAULT_LOCAL_RELAY_ID
@@ -364,6 +391,7 @@ class SharedAppController(
         agentId: String,
         text: String,
     ) {
+        val relayId = currentRelayId()
         val flow =
             storeLock.withLock {
                 if (text.isBlank()) {
@@ -371,15 +399,69 @@ class SharedAppController(
                 } else {
                     drafts[agentId] = text
                 }
+                pendingDraftWrites[agentId] = relayId to text
+                draftDebounceJobs.remove(agentId)?.cancel()
                 draftFlows.getOrPut(agentId) { MutableStateFlow("") }
             }
         flow.value = text
-        val relayId = currentRelayId()
-        scope.launch {
-            if (text.isBlank()) {
-                draftStore.delete(relayId, agentId)
-            } else {
-                draftStore.put(relayId, agentId, text, currentTimeMillis())
+        val debounceMs = draftPersistDebounceMs
+        if (text.isBlank() || debounceMs <= 0L) {
+            flushPendingDraft(agentId)
+        } else {
+            val job =
+                scope.launch {
+                    delay(debounceMs)
+                    val entry =
+                        storeLock.withLock {
+                            draftDebounceJobs.remove(agentId)
+                            pendingDraftWrites.remove(agentId)
+                        } ?: return@launch
+                    persistDraftEntry(entry.first, agentId, entry.second)
+                }
+            storeLock.withLock {
+                if (!job.isCompleted) {
+                    draftDebounceJobs.put(agentId, job)?.cancel()
+                }
+            }
+        }
+    }
+
+    private suspend fun persistDraftEntry(
+        relayId: String,
+        agentId: String,
+        text: String,
+    ) {
+        if (text.isBlank()) {
+            draftStore.delete(relayId, agentId)
+        } else {
+            draftStore.put(relayId, agentId, text, currentTimeMillis())
+        }
+    }
+
+    private fun flushPendingDraft(agentId: String) {
+        val entry =
+            storeLock.withLock {
+                draftDebounceJobs.remove(agentId)?.cancel()
+                pendingDraftWrites.remove(agentId)
+            } ?: return
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            persistDraftEntry(entry.first, agentId, entry.second)
+        }
+    }
+
+    private fun flushAllPendingDrafts() {
+        val snapshot =
+            storeLock.withLock {
+                draftDebounceJobs.values.forEach { it.cancel() }
+                draftDebounceJobs.clear()
+                val copy = pendingDraftWrites.entries.map { (agentId, pair) -> Triple(agentId, pair.first, pair.second) }
+                pendingDraftWrites.clear()
+                copy
+            }
+        if (snapshot.isEmpty()) return
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            for ((agentId, relayId, text) in snapshot) {
+                persistDraftEntry(relayId, agentId, text)
             }
         }
     }
@@ -649,7 +731,7 @@ class SharedAppController(
     private val _appLockMessage = MutableStateFlow<String?>(null)
     val appLockMessage: StateFlow<String?> = _appLockMessage.asStateFlow()
 
-    private var backgroundedAtMs: Long = 0L
+    private var backgroundedMark: TimeMark? = null
     private var wasBackgrounded: Boolean = false
     private var unlockJob: Job? = null
 
@@ -890,6 +972,7 @@ class SharedAppController(
             sealTextResult = { agentId, text, clientMsgId ->
                 val session = secrets.current()
                 val requiresEncryption = !session?.fingerprint.isNullOrBlank()
+                val machineId = _agents.value.firstOrNull { it.agentId == agentId }?.machineId
                 when (
                     val res =
                         E2eContentHub.sealForAgentChecked(
@@ -898,11 +981,33 @@ class SharedAppController(
                             type = MsgType.USER_MESSAGE,
                             id = clientMsgId,
                             requiresEncryption = requiresEncryption,
+                            machineId = machineId,
                         )
                 ) {
                     is SealResult.Sealed -> TextSealResult.Ok(res.value)
                     is SealResult.Clear -> TextSealResult.Ok(res.value)
                     is SealResult.Refused -> TextSealResult.Refused(res.reason.userMessage())
+                }
+            },
+            onOutboxRejected = { msg, ack ->
+                val reconciled = heldDraftReconciler.onAsyncAck(ack)
+                if (reconciled.hasRestored) {
+                    val mapped = ack.error?.takeIf { it.isNotBlank() }?.let(::mapSendErrorCode)
+                    if (ack.error == "interactive_unavailable" || ack.error == "herdr_unavailable") {
+                        _interactiveUnavailable.value = true
+                    }
+                    restoreRestoredDrafts(
+                        agentId = msg.agentId,
+                        restoredTexts = reconciled.restoredTexts,
+                        notice = mapped ?: reconciled.notice,
+                    )
+                } else {
+                    val err = ack.error?.takeIf { it.isNotBlank() }
+                    if (err != null) {
+                        handleSendErrorCode(err)
+                    } else {
+                        _actionMessage.value = HeldDraftNotices.DELIVERY_FAILED
+                    }
                 }
             },
             newId = ::newId,
@@ -934,6 +1039,9 @@ class SharedAppController(
                     scope.launch {
                         launch {
                             session.historySnapshots.collect { snapshot ->
+                                storeLock.withLock {
+                                    historySnapshotGenerations[agentId] = (historySnapshotGenerations[agentId] ?: 0L) + 1L
+                                }
                                 clearSessionSwitching(agentId)
                                 val pendingOutboxIds =
                                     storeLock.withLock {
@@ -980,6 +1088,8 @@ class SharedAppController(
                 clearSessionSwitching(session.agentId)
                 storeLock.withLock {
                     sessionWatcherJobs.remove(session.agentId)?.cancel()
+                    queueCollectorJobs.remove(session.agentId)?.cancel()
+                    queueFlows.remove(session.agentId)
                 }
                 session.stop()
                 val finalState = session.state.value
@@ -1018,6 +1128,9 @@ class SharedAppController(
                             outboxStore.clear()
                             pendingPromptAnswers.clear()
                             drafts.clear()
+                            draftDebounceJobs.values.forEach { it.cancel() }
+                            draftDebounceJobs.clear()
+                            pendingDraftWrites.clear()
                             draftFlows.values.forEach { it.value = "" }
                             draftFlows.clear()
                             queueCollectorJobs.values.forEach { it.cancel() }
@@ -1026,15 +1139,18 @@ class SharedAppController(
                             queueFlows.clear()
                             sessionWatcherJobs.values.forEach { it.cancel() }
                             sessionWatcherJobs.clear()
+                            historySnapshotGenerations.clear()
                             sessionSwitchTimeoutJobs.values.forEach { it.cancel() }
                             sessionSwitchTimeoutJobs.clear()
                             suppressedAutoFlushAgents.clear()
+                            coldStartupMarkedRelays.clear()
                         }
                         draftStore.clearAll()
                         heldDraftStore.clearAll()
                         agentSeenStore.clearAll()
                         chatQueueStore.clearAll()
                         _switchingSessionAgents.value = emptySet()
+                        _sendingAgents.value = emptySet()
                         _machines.value = emptyList()
                         _agents.value = emptyList()
                         _openPrompts.value = emptyList()
@@ -1066,16 +1182,16 @@ class SharedAppController(
                         (secrets as? DeviceKeyStore)?.let { loadOrCreateDeviceIdentity(it)?.pubkeyBase64Url }
 
                     override fun onSessionPaired() {
+                        E2eContentHub.clearMachinePins()
+                        (secrets as? MachinePinStore)?.clearMachinePins()
                         E2eContentHub.reset()
                         (secrets as? MachineKeyCache)?.clearMachinePubkeys()
-                        runCatching {
-                            (secrets as? DeviceKeyStore)?.let {
-                                E2eContentHub.install(it, machineKeyCache = secrets as? MachineKeyCache) { secrets.current()?.fingerprint }
-                            }
-                        }
+                        installE2eHubIfSupported()
                     }
 
                     override fun onSessionCleared() {
+                        E2eContentHub.clearMachinePins()
+                        (secrets as? MachinePinStore)?.clearMachinePins()
                         (secrets as? MachineKeyCache)?.clearMachinePubkeys()
                         E2eContentHub.reset()
                         onSessionClearedPlatform()
@@ -1217,6 +1333,10 @@ class SharedAppController(
         scope.launch {
             secrets.session.collectLatest { s ->
                 if (s != null) {
+                    val shouldMarkLost = storeLock.withLock { coldStartupMarkedRelays.add(s.relayId) }
+                    if (shouldMarkLost) {
+                        heldDraftReconciler.markAllLostForRelay(s.relayId)
+                    }
                     if (_currentRoute.value is OnboardingRoute || _currentRoute.value is PairRoute || _currentRoute.value is ScanRoute) {
                         _currentRoute.value = AgentsRoute
                         storeLock.withLock { backStack.clear() }
@@ -1534,7 +1654,14 @@ class SharedAppController(
         onOpenSystemSettingsPlatform?.invoke()
     }
 
+    fun copySensitiveText(text: String): Boolean {
+        val handler = onCopySensitiveTextPlatform ?: return false
+        handler(text)
+        return true
+    }
+
     fun dispose() {
+        flushAllPendingDrafts()
         if (_currentRoute.value is MeshRoute) {
             sendMeshUnsubscribe()
         }
@@ -1554,10 +1681,19 @@ class SharedAppController(
         storeLock.withLock {
             activeChatSessions.clear()
             pendingPromptAnswers.clear()
+            queueCollectorJobs.values.forEach { it.cancel() }
+            queueCollectorJobs.clear()
+            queueFlows.clear()
+            sessionWatcherJobs.values.forEach { it.cancel() }
+            sessionWatcherJobs.clear()
+            draftDebounceJobs.values.forEach { it.cancel() }
+            draftDebounceJobs.clear()
+            pendingDraftWrites.clear()
             sessionSwitchTimeoutJobs.values.forEach { it.cancel() }
             sessionSwitchTimeoutJobs.clear()
         }
         _switchingSessionAgents.value = emptySet()
+        _sendingAgents.value = emptySet()
         onDisposePlatform()
     }
 
@@ -1585,27 +1721,24 @@ class SharedAppController(
     }
 
     fun onAppBackgrounded() {
-        backgroundedAtMs = currentTimeMillis()
+        backgroundedMark = monotonicTimeSource.markNow()
         wasBackgrounded = true
+        flushAllPendingDrafts()
         stopSocketConnection()
     }
 
     fun onAppForegrounded() {
-        val bgAt = backgroundedAtMs
+        val bgMark = backgroundedMark
         val resumedFromBackground = wasBackgrounded
-        backgroundedAtMs = 0L
+        backgroundedMark = null
         wasBackgrounded = false
         secrets.reloadIfNeeded()
         if (E2eContentHub.current() == null) {
-            runCatching {
-                (secrets as? DeviceKeyStore)?.let {
-                    E2eContentHub.install(it, machineKeyCache = secrets as? MachineKeyCache) { secrets.current()?.fingerprint }
-                }
-            }
+            installE2eHubIfSupported()
         }
         val hasSession = secrets.current() != null
-        if (_settings.value.appLock && hasSession && bgAt > 0L) {
-            if (currentTimeMillis() - bgAt > APP_LOCK_TIMEOUT_MS) {
+        if (_settings.value.appLock && hasSession && bgMark != null) {
+            if (bgMark.elapsedNow().inWholeMilliseconds > APP_LOCK_TIMEOUT_MS) {
                 _isAppLocked.value = true
                 _appLockMessage.value = null
             }
@@ -2364,49 +2497,75 @@ class SharedAppController(
                 else -> DeliveryMethod.AUTO
             }
         val delivery = if (working) workingDelivery else Delivery.AUTO
-        storeLock.withLock { suppressedAutoFlushAgents.remove(session.agentId) }
-        scope.launch {
-            if (!skipAuth && requiresChatSendAuth(agent, choice)) {
-                when (biometricAuthorizer.authenticate("Enviar como tecleado", "Este mensaje autoriza acciones en modo Auto")) {
-                    BiometricAuthResult.OK -> {}
-                    BiometricAuthResult.UNAVAILABLE -> {
-                        _actionMessage.value = "Configura un bloqueo de pantalla para enviar como tecleado"
-                        return@launch
-                    }
-
-                    BiometricAuthResult.FAILED -> {
-                        _actionMessage.value = "Desbloqueo cancelado"
-                        return@launch
-                    }
+        val claimed =
+            storeLock.withLock {
+                if (session.agentId in _sendingAgents.value) {
+                    false
+                } else {
+                    suppressedAutoFlushAgents.remove(session.agentId)
+                    _sendingAgents.value = _sendingAgents.value + session.agentId
+                    true
                 }
             }
-            val clientMsgId = newId()
-            if (holdDraft) {
-                heldDraftReconciler.holdBeforeSend(
-                    relayId = currentRelayId(),
-                    agentId = session.agentId,
-                    clientMsgId = clientMsgId,
-                    text = text,
-                    visibleItems = session.state.value.items,
-                    now = currentTimeMillis(),
-                )
-            }
-            onSent()
-            _interactiveUnavailable.value = false
-            when (
-                val res =
-                    session.send(
-                        text = trimmed,
-                        delivery = delivery,
-                        method = method,
-                        asCommand = asCommand,
+        if (!claimed) return
+        flushPendingDraft(session.agentId)
+        scope.launch {
+            try {
+                if (!skipAuth && requiresChatSendAuth(agent, choice)) {
+                    when (biometricAuthorizer.authenticate("Enviar como tecleado", "Este mensaje autoriza acciones en modo Auto")) {
+                        BiometricAuthResult.OK -> {}
+                        BiometricAuthResult.UNAVAILABLE -> {
+                            _actionMessage.value = "Configura un bloqueo de pantalla para enviar como tecleado"
+                            return@launch
+                        }
+
+                        BiometricAuthResult.FAILED -> {
+                            _actionMessage.value = "Desbloqueo cancelado"
+                            return@launch
+                        }
+                    }
+                }
+                val clientMsgId = newId()
+                if (holdDraft) {
+                    heldDraftReconciler.holdBeforeSend(
+                        relayId = currentRelayId(),
+                        agentId = session.agentId,
                         clientMsgId = clientMsgId,
+                        text = text,
+                        visibleItems = session.state.value.items,
+                        now = currentTimeMillis(),
                     )
-            ) {
-                is SendResult.Failed -> {
-                    if (holdDraft) {
-                        val reconciled = heldDraftReconciler.onSendResult(clientMsgId, res)
-                        if (reconciled.hasRestored) {
+                }
+                onSent()
+                _interactiveUnavailable.value = false
+                when (
+                    val res =
+                        session.send(
+                            text = trimmed,
+                            delivery = delivery,
+                            method = method,
+                            asCommand = asCommand,
+                            clientMsgId = clientMsgId,
+                        )
+                ) {
+                    is SendResult.Failed -> {
+                        if (holdDraft) {
+                            val reconciled = heldDraftReconciler.onSendResult(clientMsgId, res)
+                            if (reconciled.hasRestored) {
+                                restoreRestoredDrafts(
+                                    agentId = session.agentId,
+                                    restoredTexts = reconciled.restoredTexts,
+                                    notice = null,
+                                    onRestoreDraft = onRestoreDraft,
+                                )
+                            }
+                        }
+                        handleSendErrorCode(res.reason)
+                    }
+
+                    is SendResult.Delivered -> {
+                        val reconciled = if (holdDraft) heldDraftReconciler.onSendResult(clientMsgId, res) else null
+                        if (reconciled != null && reconciled.hasRestored) {
                             restoreRestoredDrafts(
                                 agentId = session.agentId,
                                 restoredTexts = reconciled.restoredTexts,
@@ -2414,34 +2573,25 @@ class SharedAppController(
                                 onRestoreDraft = onRestoreDraft,
                             )
                         }
+                        val err = res.ack?.error
+                        if (!err.isNullOrBlank()) {
+                            handleSendErrorCode(err)
+                        } else if (res.ack?.isFailure == true) {
+                            _actionMessage.value = HeldDraftNotices.DELIVERY_FAILED
+                        } else if (res.ack?.disposition == "typed_after_dialog") {
+                            _actionMessage.value = "Se enviará al cerrarse el diálogo"
+                        }
                     }
-                    handleSendErrorCode(res.reason)
-                }
 
-                is SendResult.Delivered -> {
-                    val reconciled = if (holdDraft) heldDraftReconciler.onSendResult(clientMsgId, res) else null
-                    if (reconciled != null && reconciled.hasRestored) {
-                        restoreRestoredDrafts(
-                            agentId = session.agentId,
-                            restoredTexts = reconciled.restoredTexts,
-                            notice = null,
-                            onRestoreDraft = onRestoreDraft,
-                        )
-                    }
-                    val err = res.ack?.error
-                    if (!err.isNullOrBlank()) {
-                        handleSendErrorCode(err)
-                    } else if (res.ack?.isFailure == true) {
-                        _actionMessage.value = HeldDraftNotices.DELIVERY_FAILED
-                    } else if (res.ack?.disposition == "typed_after_dialog") {
-                        _actionMessage.value = "Se enviará al cerrarse el diálogo"
+                    SendResult.Queued -> {
+                        if (holdDraft) {
+                            heldDraftReconciler.onSendResult(clientMsgId, SendResult.Queued)
+                        }
                     }
                 }
-
-                SendResult.Queued -> {
-                    if (holdDraft) {
-                        heldDraftReconciler.onSendResult(clientMsgId, SendResult.Queued)
-                    }
+            } finally {
+                storeLock.withLock {
+                    _sendingAgents.value = _sendingAgents.value - session.agentId
                 }
             }
         }
@@ -2985,32 +3135,65 @@ class SharedAppController(
     private val _parkedProfileDrafts = MutableStateFlow<Map<String, ParkedProfileDraft>>(emptyMap())
     val parkedProfileDrafts: StateFlow<Map<String, ParkedProfileDraft>> = _parkedProfileDrafts.asStateFlow()
 
+    private fun parkedProfileKey(
+        machineId: String?,
+        profileName: String,
+    ): String {
+        val cleanMachine = machineId?.trim().orEmpty()
+        val cleanProfile = profileName.trim()
+        return if (cleanMachine.isEmpty()) cleanProfile else "$cleanMachine:$cleanProfile"
+    }
+
+    fun parkedProfileDraftsForMachine(machineId: String): Map<String, ParkedProfileDraft> {
+        val cleanMachine = machineId.trim()
+        if (cleanMachine.isEmpty()) return emptyMap()
+        val prefix = "$cleanMachine:"
+        return buildMap {
+            for ((key, draft) in _parkedProfileDrafts.value) {
+                if (key.startsWith(prefix)) {
+                    val cleanName = key.removePrefix(prefix)
+                    put(cleanName, draft.copy(profileName = cleanName))
+                }
+            }
+        }
+    }
+
     fun parkProfileDraft(
         profileName: String,
         base: ParsedProfileConfig,
         baseJson: JsonObject,
         draft: ParsedProfileConfig,
+        machineId: String? = null,
     ) {
-        _parkedProfileDrafts.update { ProfileDraftParking.park(it, profileName, base, baseJson, draft) }
+        val key = parkedProfileKey(machineId, profileName)
+        _parkedProfileDrafts.update { ProfileDraftParking.park(it, key, base, baseJson, draft) }
     }
 
     fun markProfileDraftStale(
         profileName: String,
         message: String? = null,
+        machineId: String? = null,
     ) {
-        _parkedProfileDrafts.update { ProfileDraftParking.markStale(it, profileName, message) }
+        val key = parkedProfileKey(machineId, profileName)
+        _parkedProfileDrafts.update { ProfileDraftParking.markStale(it, key, message) }
     }
 
     fun rebaseProfileDraft(
         profileName: String,
         freshBase: ParsedProfileConfig,
         freshBaseJson: JsonObject,
+        machineId: String? = null,
     ) {
-        _parkedProfileDrafts.update { ProfileDraftParking.rebaseOnReload(it, profileName, freshBase, freshBaseJson) }
+        val key = parkedProfileKey(machineId, profileName)
+        _parkedProfileDrafts.update { ProfileDraftParking.rebaseOnReload(it, key, freshBase, freshBaseJson) }
     }
 
-    fun discardProfileDraft(profileName: String) {
-        _parkedProfileDrafts.update { ProfileDraftParking.discard(it, profileName) }
+    fun discardProfileDraft(
+        profileName: String,
+        machineId: String? = null,
+    ) {
+        val key = parkedProfileKey(machineId, profileName)
+        _parkedProfileDrafts.update { ProfileDraftParking.discard(it, key) }
     }
 
     suspend fun getGentleProfileEditor(agent: AgentSummary?): Result<AgentControlResult> =
@@ -3037,7 +3220,7 @@ class SharedAppController(
             )
         result.onSuccess { res ->
             when (res.profileSave?.status) {
-                "saved" -> discardProfileDraft(cleanName)
+                "saved" -> discardProfileDraft(cleanName, machineId = agent?.machineId)
                 "stale" ->
                     markProfileDraftStale(
                         cleanName,
@@ -3046,6 +3229,7 @@ class SharedAppController(
                             ?.firstOrNull()
                             ?.text
                             ?: res.error,
+                        machineId = agent?.machineId,
                     )
             }
         }
@@ -3079,10 +3263,21 @@ class SharedAppController(
         agent: AgentSummary?,
         sessionId: String,
     ): Result<AgentControlResult> {
-        val result = sendGentleControl(agent = agent, action = "switch_session", sessionId = sessionId.trim().take(256))
         val targetId = agent?.agentId
-        if (targetId != null && result.getOrNull()?.ok == true) {
+        val preGen = if (targetId != null) storeLock.withLock { historySnapshotGenerations[targetId] ?: 0L } else 0L
+        val canPreMark = targetId != null && agent.online && !agent.redacted
+        if (canPreMark) {
             markSessionSwitching(targetId)
+        }
+        val result = sendGentleControl(agent = agent, action = "switch_session", sessionId = sessionId.trim().take(256))
+        if (targetId != null) {
+            val ok = result.getOrNull()?.ok == true
+            val postGen = storeLock.withLock { historySnapshotGenerations[targetId] ?: 0L }
+            if (!ok || postGen > preGen) {
+                clearSessionSwitching(targetId)
+            } else if (!canPreMark) {
+                markSessionSwitching(targetId)
+            }
         }
         return result
     }
@@ -3397,8 +3592,19 @@ class SharedAppController(
                                         _actionMessage.value = "Error de integridad al descargar ${res.name}"
                                     } else {
                                         onExported?.invoke(res, bytes)
-                                        onFileDownloaded?.invoke(res, bytes)
-                                        _actionMessage.value = "Archivo descargado: ${res.name} (${bytes.size} bytes)"
+                                        val savedOk =
+                                            if (onFileDownloadedSuspend != null) {
+                                                onFileDownloadedSuspend.invoke(res, bytes)
+                                            } else {
+                                                onFileDownloaded?.invoke(res, bytes)
+                                                true
+                                            }
+                                        _actionMessage.value =
+                                            if (savedOk) {
+                                                "Archivo descargado: ${res.name} (${bytes.size} bytes)"
+                                            } else {
+                                                "No se pudo guardar ${res.name} en el dispositivo"
+                                            }
                                     }
                                 }
 
@@ -3635,7 +3841,12 @@ class SharedAppController(
                             backend = effectiveBackend,
                             herdrTarget = target,
                             initialPrompt = f.initialPrompt.trim().ifEmpty { null },
-                            continueLast = if (f.continueLast && !f.useWorktree) true else null,
+                            continueLast =
+                                if (f.continueLast && !f.useWorktree && (!isAgy || f.agyResumeConversationId == null)) {
+                                    true
+                                } else {
+                                    null
+                                },
                             worktree = worktree,
                             model = if (isAgy) f.agyModel?.trim()?.ifEmpty { null } else null,
                             effort = if (isAgy) f.agyEffort?.trim()?.ifEmpty { null } else null,
@@ -4283,8 +4494,9 @@ class SharedAppController(
     }
 
     companion object {
-        const val APP_VERSION = "0.13.0"
+        const val APP_VERSION = "0.15.1"
         private const val DEFAULT_LOCAL_RELAY_ID = "local"
+        private const val DEFAULT_DRAFT_DEBOUNCE_MS = 300L
         private const val MAX_PENDING_PROMPT_ANSWERS = 32
         const val SOLO_GROUP_ID = "solo"
         internal const val MAX_CACHED_CHAT_HISTORIES = 8
@@ -4670,7 +4882,7 @@ internal fun createInMemorySocketController(
     secrets: SecretStore = EncryptedKeyValueSecretStore(InMemorySecretKeyValueBacking()),
     settingsStore: SettingsStore = KeyValueSettingsStore(),
     httpTransport: RelayHttpTransport = NoOpRelayHttpTransport(),
-    biometricAuthorizer: BiometricAuthorizer = PermissiveBiometricAuthorizer,
+    biometricAuthorizer: BiometricAuthorizer = UnavailableBiometricAuthorizer,
 ): SharedAppController {
     var controllerRef: SharedAppController? = null
     val socketPolicy =

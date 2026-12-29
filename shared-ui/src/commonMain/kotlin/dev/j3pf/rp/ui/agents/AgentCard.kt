@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.preferredFrameRate
@@ -1350,6 +1351,30 @@ private fun Modifier.perimeterOrbitBorder(
             }
             val totalLen = pathMeasure.length
             val beamLen = (totalLen * beamFraction).coerceAtLeast(1f)
+            val gradientRadius = (beamLen * 0.92f).coerceAtLeast(1f)
+            val haloBrush =
+                Brush.radialGradient(
+                    colors =
+                        listOf(
+                            accent.copy(alpha = haloAlpha),
+                            accent.copy(alpha = haloAlpha * 0.4f),
+                            Color.Transparent,
+                        ),
+                    center = Offset.Zero,
+                    radius = gradientRadius,
+                )
+            val coreBrush =
+                Brush.radialGradient(
+                    colors =
+                        listOf(
+                            tipColor,
+                            accent.copy(alpha = 0.92f),
+                            accent.copy(alpha = 0.35f),
+                            Color.Transparent,
+                        ),
+                    center = Offset.Zero,
+                    radius = gradientRadius,
+                )
             onDrawWithContent {
                 drawContent()
                 if (size.minDimension <= 0f || totalLen <= 1f) return@onDrawWithContent
@@ -1369,32 +1394,11 @@ private fun Modifier.perimeterOrbitBorder(
                     pathMeasure.getSegment(0f, head, segmentPath, startWithMoveTo = true)
                 }
                 val headPos = pathMeasure.getPosition(head)
-                val gradientRadius = (beamLen * 0.92f).coerceAtLeast(1f)
-                val haloBrush =
-                    Brush.radialGradient(
-                        colors =
-                            listOf(
-                                accent.copy(alpha = haloAlpha),
-                                accent.copy(alpha = haloAlpha * 0.4f),
-                                Color.Transparent,
-                            ),
-                        center = headPos,
-                        radius = gradientRadius,
-                    )
-                val coreBrush =
-                    Brush.radialGradient(
-                        colors =
-                            listOf(
-                                tipColor,
-                                accent.copy(alpha = 0.92f),
-                                accent.copy(alpha = 0.35f),
-                                Color.Transparent,
-                            ),
-                        center = headPos,
-                        radius = gradientRadius,
-                    )
-                drawPath(path = segmentPath, brush = haloBrush, style = haloStroke)
-                drawPath(path = segmentPath, brush = coreBrush, style = coreStroke)
+                segmentPath.translate(Offset(-headPos.x, -headPos.y))
+                translate(left = headPos.x, top = headPos.y) {
+                    drawPath(path = segmentPath, brush = haloBrush, style = haloStroke)
+                    drawPath(path = segmentPath, brush = coreBrush, style = coreStroke)
+                }
             }
         }
 

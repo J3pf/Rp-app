@@ -10,20 +10,52 @@ import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSProcessInfo
 import platform.Foundation.NSProcessInfoThermalState
+import platform.Foundation.NSProcessInfoThermalStateDidChangeNotification
 import platform.Foundation.thermalState
 import platform.UIKit.UIAccessibilityIsReduceMotionEnabled
+import platform.UIKit.UIAccessibilityReduceMotionStatusDidChangeNotification
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationDidBecomeActiveNotification
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationState
 import platform.UIKit.UIApplicationWillResignActiveNotification
 
-@Composable
-actual fun rememberIsReducedMotion(): Boolean {
+private fun computeIosReducedMotion(): Boolean {
     if (UIAccessibilityIsReduceMotionEnabled()) return true
     val thermal = NSProcessInfo.processInfo.thermalState
     return thermal == NSProcessInfoThermalState.NSProcessInfoThermalStateSerious ||
         thermal == NSProcessInfoThermalState.NSProcessInfoThermalStateCritical
+}
+
+@Composable
+actual fun rememberIsReducedMotion(): Boolean {
+    var reduced by remember { mutableStateOf(computeIosReducedMotion()) }
+    DisposableEffect(Unit) {
+        reduced = computeIosReducedMotion()
+        val center = NSNotificationCenter.defaultCenter
+        val queue = NSOperationQueue.mainQueue
+        val thermalObs =
+            center.addObserverForName(
+                name = NSProcessInfoThermalStateDidChangeNotification,
+                `object` = null,
+                queue = queue,
+            ) { _ ->
+                reduced = computeIosReducedMotion()
+            }
+        val reduceMotionObs =
+            center.addObserverForName(
+                name = UIAccessibilityReduceMotionStatusDidChangeNotification,
+                `object` = null,
+                queue = queue,
+            ) { _ ->
+                reduced = computeIosReducedMotion()
+            }
+        onDispose {
+            center.removeObserver(thermalObs)
+            center.removeObserver(reduceMotionObs)
+        }
+    }
+    return reduced
 }
 
 @Composable

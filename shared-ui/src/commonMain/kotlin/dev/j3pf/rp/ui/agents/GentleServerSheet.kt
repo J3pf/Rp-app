@@ -196,6 +196,7 @@ fun GentleServerSheet(
         scope.launch {
             onGentleSessions(HostGentleSessionsRequest(machineId = machineId, action = "get_close_asleep"))
                 .onSuccess { res ->
+                    if (selectedMachineId != machineId) return@onSuccess
                     if (res.ok) {
                         closeAsleepSeconds = res.closeAsleepSeconds ?: 0
                     }
@@ -209,7 +210,9 @@ fun GentleServerSheet(
         scope.launch {
             loading = true
             errorMsg = null
-            onGentleSessions(HostGentleSessionsRequest(machineId = mId, action = "list"))
+            val resResult = onGentleSessions(HostGentleSessionsRequest(machineId = mId, action = "list"))
+            if (selectedMachineId != mId) return@launch
+            resResult
                 .onSuccess { res ->
                     serverAvailable = res.available
                     sessions = res.sessions
@@ -245,24 +248,29 @@ fun GentleServerSheet(
             }
         }
         scope.launch {
-            onGentleSessions(
-                HostGentleSessionsRequest(
-                    machineId = mId,
-                    action = "details",
-                    sessionId = sess.id,
-                ),
-            ).onSuccess { res ->
-                res.capabilities?.let { capabilities = it }
-                if (res.ok && res.details != null) {
-                    detailsBySessionId = detailsBySessionId + (sess.id to res.details!!)
-                } else {
+            val detailsResult =
+                onGentleSessions(
+                    HostGentleSessionsRequest(
+                        machineId = mId,
+                        action = "details",
+                        sessionId = sess.id,
+                    ),
+                )
+            if (selectedMachineId != mId) return@launch
+            detailsResult
+                .onSuccess { res ->
+                    res.capabilities?.let { capabilities = it }
+                    val details = res.details
+                    if (res.ok && details != null) {
+                        detailsBySessionId = detailsBySessionId + (sess.id to details)
+                    } else {
+                        detailsErrorBySessionId =
+                            detailsErrorBySessionId + (sess.id to (res.error ?: "Vista previa no disponible"))
+                    }
+                }.onFailure { err ->
                     detailsErrorBySessionId =
-                        detailsErrorBySessionId + (sess.id to (res.error ?: "Vista previa no disponible"))
+                        detailsErrorBySessionId + (sess.id to (err.message ?: "Error al cargar detalles"))
                 }
-            }.onFailure { err ->
-                detailsErrorBySessionId =
-                    detailsErrorBySessionId + (sess.id to (err.message ?: "Error al cargar detalles"))
-            }
             if (loadingDetailsSessionId == sess.id) {
                 loadingDetailsSessionId = null
             }
@@ -274,7 +282,9 @@ fun GentleServerSheet(
         scope.launch {
             loading = true
             errorMsg = null
-            onGentleBots(HostGentleBotsRequest(machineId = mId, action = "list"))
+            val resResult = onGentleBots(HostGentleBotsRequest(machineId = mId, action = "list"))
+            if (selectedMachineId != mId) return@launch
+            resResult
                 .onSuccess { res ->
                     serverAvailable = res.available
                     bots = res.bots
@@ -289,11 +299,15 @@ fun GentleServerSheet(
         scope.launch {
             loading = true
             errorMsg = null
-            onGentleBots(HostGentleBotsRequest(machineId = mId, action = "list_assignments", botId = bot.id))
+            val assignResult = onGentleBots(HostGentleBotsRequest(machineId = mId, action = "list_assignments", botId = bot.id))
+            if (selectedMachineId != mId) return@launch
+            assignResult
                 .onSuccess { res ->
                     if (res.ok) assignments = res.assignments else errorMsg = res.error
                 }.onFailure { errorMsg = it.message }
-            onGentleBots(HostGentleBotsRequest(machineId = mId, action = "get_daily", botId = bot.id))
+            val dailyResult = onGentleBots(HostGentleBotsRequest(machineId = mId, action = "get_daily", botId = bot.id))
+            if (selectedMachineId != mId) return@launch
+            dailyResult
                 .onSuccess { res ->
                     val d = res.daily
                     dailyState = d

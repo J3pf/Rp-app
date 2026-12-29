@@ -49,8 +49,14 @@ actual fun QrScannerView(
         onDispose {
             disposed.set(true)
             cameraProvider.value?.unbindAll()
+            runCatching {
+                executor.execute {
+                    runCatching { scanner.close() }
+                }
+            }.onFailure {
+                runCatching { scanner.close() }
+            }
             executor.shutdown()
-            scanner.close()
         }
     }
 

@@ -18,7 +18,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -56,13 +55,11 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.j3pf.rp.data.net.ConnState
-import dev.j3pf.rp.protocol.AgentStatus
 import dev.j3pf.rp.protocol.ArchivedAgentSummary
 import dev.j3pf.rp.protocol.AttachmentRef
 import dev.j3pf.rp.protocol.Delivery
 import dev.j3pf.rp.protocol.HostFileEntry
 import dev.j3pf.rp.protocol.isManagedWorktreePath
-import dev.j3pf.rp.protocol.parseHerdrTabMeta
 import dev.j3pf.rp.ui.agents.AgentsContent
 import dev.j3pf.rp.ui.agents.AgentsUiState
 import dev.j3pf.rp.ui.agents.GentleServerSheet
@@ -97,12 +94,15 @@ import dev.j3pf.rp.ui.chat.TodoBanner
 import dev.j3pf.rp.ui.chat.applyAtMention
 import dev.j3pf.rp.ui.chat.decodeChatImageBitmap
 import dev.j3pf.rp.ui.chat.extractAtMentionQuery
+import dev.j3pf.rp.ui.chat.isEffectivelyWorking
+import dev.j3pf.rp.ui.chat.isPreviewableImagePath
 import dev.j3pf.rp.ui.chat.nextHandsFreeSpeechRate
 import dev.j3pf.rp.ui.chat.rememberPlatformTtsSpeaker
 import dev.j3pf.rp.ui.chat.resolveLiveTerminalTarget
 import dev.j3pf.rp.ui.chat.supportsAgyControl
 import dev.j3pf.rp.ui.chat.supportsGentleControl
 import dev.j3pf.rp.ui.chat.supportsModelPicker
+import dev.j3pf.rp.ui.components.AgentCloseConfirmationDialog
 import dev.j3pf.rp.ui.components.ConnectionBanner
 import dev.j3pf.rp.ui.components.ConnectionComposerHint
 import dev.j3pf.rp.ui.components.LocalFileLinkHandler
@@ -480,7 +480,11 @@ fun RemotePiApp(controller: SharedAppController? = null) {
                                     relayUrl = settingsState.session?.relayUrl.orEmpty(),
                                     pairCode = pairCode,
                                     onBack = { appController.navigateBack() },
-                                    onCopyCommand = { cmd -> clipboard.setText(AnnotatedString(cmd)) },
+                                    onCopyCommand = { cmd ->
+                                        if (!appController.copySensitiveText(cmd)) {
+                                            clipboard.setText(AnnotatedString(cmd))
+                                        }
+                                    },
                                     onNewCode = appController::generatePairCode,
                                 )
                             }
@@ -829,7 +833,7 @@ private fun ForgetAgentDialogHost(
     val targetAgentId = pendingForgetAgentId
     if (targetAgentId != null) {
         val targetAgent = agents.firstOrNull { it.agentId == targetAgentId }
-        SharedAgentCloseConfirmationDialog(
+        AgentCloseConfirmationDialog(
             isWorktree = isManagedWorktreePath(targetAgent?.cwd),
             onConfirm = { removeWorktree ->
                 val closingChatAgent = (appController.currentRoute.value as? ChatRoute)?.agentId == targetAgentId
@@ -870,61 +874,6 @@ private fun PromptSheetHost(appController: SharedAppController) {
             }
         }
     }
-}
-
-@Composable
-private fun SharedAgentCloseConfirmationDialog(
-    isWorktree: Boolean = false,
-    onConfirm: (removeWorktree: Boolean) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var removeWorktree by remember(isWorktree) { mutableStateOf(false) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Cerrar agente") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("¿Quieres cerrar este agente o archivar su historial si ya no tiene una ventana activa?")
-                if (isWorktree) {
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { removeWorktree = !removeWorktree }
-                                .padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Checkbox(
-                            checked = removeWorktree,
-                            onCheckedChange = { removeWorktree = it },
-                        )
-                        Column {
-                            Text(
-                                text = "Eliminar git worktree del disco",
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                            Text(
-                                text = "Solo se borra si no tiene cambios sin commitear",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(isWorktree && removeWorktree) }) {
-                Text("Cerrar", color = MaterialTheme.colorScheme.error)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancelar")
-            }
-        },
-    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1149,6 +1098,13 @@ private fun SharedChatScreen(
     var showProfileQuickSwitch by remember(agentId) { mutableStateOf(false) }
     var activeProfileName by remember(agentId) { mutableStateOf<String?>(null) }
     val parkedProfileDrafts by appController.parkedProfileDrafts.collectAsState()
+    val machineParkedProfileDrafts =
+        remember(parkedProfileDrafts, agent?.machineId) {
+            val mId = agent?.machineId.orEmpty()
+            if (mId.isNotBlank()) appController.parkedProfileDraftsForMachine(mId) else emptyMap()
+        }
+    val sendingAgents by appController.sendingAgents.collectAsState()
+    val sending = agentId in sendingAgents
     var showAgyControl by remember(agentId) { mutableStateOf(false) }
     var showModelPicker by remember(agentId) { mutableStateOf(false) }
     var showPromptSnippets by remember(agentId) { mutableStateOf(false) }
@@ -1166,22 +1122,37 @@ private fun SharedChatScreen(
     val mediaScope = rememberCoroutineScope()
     val mediaThumbnailCache = remember(agentId) { mutableStateMapOf<String, ImageBitmap>() }
     val mediaThumbnailOrder = remember(agentId) { ArrayDeque<String>() }
+    val mediaThumbnailBytes = remember(agentId) { mutableMapOf<String, Long>() }
+    var mediaThumbnailTotalBytes by remember(agentId) { mutableStateOf(0L) }
     val mediaInFlight = remember(agentId) { mutableSetOf<String>() }
     val memoryWarningTick by appController.memoryWarningTick.collectAsState()
     LaunchedEffect(memoryWarningTick) {
         if (memoryWarningTick > 0) {
             mediaThumbnailCache.clear()
             mediaThumbnailOrder.clear()
+            mediaThumbnailBytes.clear()
+            mediaThumbnailTotalBytes = 0L
         }
     }
     val putCachedMedia: (String, ImageBitmap) -> Unit =
         remember(agentId) {
             { blobId, bmp ->
+                val estBytes = bmp.width.toLong() * bmp.height.toLong() * 4L
+                val prevBytes = mediaThumbnailBytes.remove(blobId) ?: 0L
+                mediaThumbnailTotalBytes = (mediaThumbnailTotalBytes - prevBytes).coerceAtLeast(0L)
                 mediaThumbnailCache[blobId] = bmp
+                mediaThumbnailBytes[blobId] = estBytes
+                mediaThumbnailTotalBytes += estBytes
                 mediaThumbnailOrder.remove(blobId)
                 mediaThumbnailOrder.addLast(blobId)
-                while (mediaThumbnailOrder.size > 24) {
-                    mediaThumbnailCache.remove(mediaThumbnailOrder.removeFirst())
+                while (
+                    mediaThumbnailOrder.size > MAX_THUMBNAIL_CACHE_ENTRIES ||
+                    (mediaThumbnailTotalBytes > MAX_THUMBNAIL_CACHE_BYTES && mediaThumbnailOrder.size > 1)
+                ) {
+                    val evicted = mediaThumbnailOrder.removeFirst()
+                    mediaThumbnailCache.remove(evicted)
+                    val evictedBytes = mediaThumbnailBytes.remove(evicted) ?: 0L
+                    mediaThumbnailTotalBytes = (mediaThumbnailTotalBytes - evictedBytes).coerceAtLeast(0L)
                 }
             }
         }
@@ -1204,23 +1175,7 @@ private fun SharedChatScreen(
             }
         }
 
-    val hasPendingLocalMessage =
-        chatState.items.any {
-            it is dev.j3pf.rp.chat.UserMsg &&
-                (it.key.startsWith("local:") || it.key.startsWith("ack:")) &&
-                !it.failed
-        }
-    val isAgentSettled =
-        agent != null &&
-            (
-                agent.status == AgentStatus.DONE ||
-                    agent.status == AgentStatus.IDLE ||
-                    agent.status == AgentStatus.WAITING_INPUT ||
-                    agent.status == AgentStatus.ERROR ||
-                    parseHerdrTabMeta(agent.herdr?.tabId).isDone
-            ) &&
-            !hasPendingLocalMessage
-    val working = agent?.status == AgentStatus.WORKING || (!isAgentSettled && chatState.working)
+    val working = isEffectivelyWorking(agent = agent, chat = chatState, sending = sending)
     HandsFreeVoiceEffect(
         agentId = agentId,
         enabled = handsFreeVoice,
@@ -1462,8 +1417,8 @@ private fun SharedChatScreen(
                                 working = working,
                                 text = text,
                                 attachments = emptyList(),
-                                canSend = !switchingSession && text.isNotBlank(),
-                                sending = false,
+                                canSend = !switchingSession && !sending && text.isNotBlank(),
+                                sending = sending,
                                 choice = choice,
                                 workingDelivery = workingDelivery,
                                 isVoiceAvailable = false,
@@ -1631,7 +1586,13 @@ private fun SharedChatScreen(
                     }
                 val fileLinkHandler: ((ParsedFileLink) -> Unit)? =
                     if (agent != null) {
-                        { link -> openedFileLink = link }
+                        { link ->
+                            if (isPreviewableImagePath(link.path)) {
+                                viewingImageFilePath = link.path
+                            } else {
+                                openedFileLink = link
+                            }
+                        }
                     } else {
                         null
                     }
@@ -1642,7 +1603,7 @@ private fun SharedChatScreen(
                     MessageList(
                         displayItems = chatState.items,
                         tools = chatState.tools,
-                        sending = false,
+                        sending = sending,
                         isWorking = working && (chatState.streaming == null || chatState.streaming!!.blocks.isEmpty()),
                         syncingHistory = syncing || switchingSession,
                         refreshing = refreshing,
@@ -1688,16 +1649,12 @@ private fun SharedChatScreen(
             initialValue = true to mediaThumbnailCache[activeMediaBlob.blobId],
             key1 = activeMediaBlob.blobId,
         ) {
-            val cached = mediaThumbnailCache[activeMediaBlob.blobId]
-            if (cached != null) {
-                value = false to cached
-            } else {
-                value = true to null
-                val bytes = appController.downloadChatImageBytes(activeMediaBlob.blobId, activeMediaBlob.sha256)
-                val decoded = bytes?.let { withContext(Dispatchers.Default) { decodeChatImageBitmap(it, maxDim = 2048) } }
-                if (decoded != null) putCachedMedia(activeMediaBlob.blobId, decoded)
-                value = false to decoded
-            }
+            val previewThumb = mediaThumbnailCache[activeMediaBlob.blobId]
+            value = true to previewThumb
+            val bytes = appController.downloadChatImageBytes(activeMediaBlob.blobId, activeMediaBlob.sha256)
+            val decoded = bytes?.let { withContext(Dispatchers.Default) { decodeChatImageBitmap(it, maxDim = 2048) } }
+            // Keep fullscreen 2048px bitmap local to the viewer; never insert it into mediaThumbnailCache.
+            value = false to (decoded ?: previewThumb)
         }
         ImagePreviewCropDialog(
             image = loadedMedia.second,
@@ -1724,15 +1681,10 @@ private fun SharedChatScreen(
                 value = Triple(false, null, exported.exceptionOrNull()?.message ?: "No se pudo cargar la imagen")
                 return@produceState
             }
-            val cached = mediaThumbnailCache[ref.blobId]
-            if (cached != null) {
-                value = Triple(false, cached, null)
-                return@produceState
-            }
             val bytes = appController.downloadChatImageBytes(ref.blobId, ref.sha256)
             val decoded = bytes?.let { withContext(Dispatchers.Default) { decodeChatImageBitmap(it, maxDim = 2048) } }
             if (decoded != null) {
-                putCachedMedia(ref.blobId, decoded)
+                // Keep fullscreen 2048px bitmap local to the viewer; never insert it into mediaThumbnailCache.
                 value = Triple(false, decoded, null)
             } else {
                 value = Triple(false, null, "No se pudo decodificar la imagen")
@@ -1808,6 +1760,10 @@ private fun SharedChatScreen(
                 showFileBrowser = false
             },
             onDownloadFile = { path -> appController.exportFile(agent, path) },
+            onOpenImageFile = { path ->
+                showFileBrowser = false
+                viewingImageFilePath = path
+            },
             fontScale = settings.fileViewerFontScale,
             onFontScaleChange = appController::setFileViewerFontScale,
             onDismiss = { showFileBrowser = false },
@@ -1830,6 +1786,10 @@ private fun SharedChatScreen(
                     null
                 },
             onDownloadFile = { path -> appController.exportFile(agent, path) },
+            onOpenImageFile = { path ->
+                openedFileLink = null
+                viewingImageFilePath = path
+            },
             fontScale = settings.fileViewerFontScale,
             onFontScaleChange = appController::setFileViewerFontScale,
             onDismiss = { openedFileLink = null },
@@ -1866,11 +1826,19 @@ private fun SharedChatScreen(
             onClearProfile = { appController.clearGentleProfile(agent) },
             onSwitchSession = { sessId -> appController.switchGentleSession(agent, sessId) },
             onControlAction = { req -> appController.runGentleControlAction(agent, req) },
-            parkedProfileDrafts = parkedProfileDrafts,
-            onParkProfileDraft = appController::parkProfileDraft,
-            onMarkProfileDraftStale = appController::markProfileDraftStale,
-            onRebaseProfileDraft = appController::rebaseProfileDraft,
-            onDiscardProfileDraft = appController::discardProfileDraft,
+            parkedProfileDrafts = machineParkedProfileDrafts,
+            onParkProfileDraft = { name, base, baseJson, draft ->
+                appController.parkProfileDraft(name, base, baseJson, draft, machineId = agent.machineId)
+            },
+            onMarkProfileDraftStale = { name, message ->
+                appController.markProfileDraftStale(name, message, machineId = agent.machineId)
+            },
+            onRebaseProfileDraft = { name, freshBase, freshBaseJson ->
+                appController.rebaseProfileDraft(name, freshBase, freshBaseJson, machineId = agent.machineId)
+            },
+            onDiscardProfileDraft = { name ->
+                appController.discardProfileDraft(name, machineId = agent.machineId)
+            },
             onProfileChanged = { activeProfileName = it },
             initialFocusProfiles = focusGentleProfiles,
             onDismiss = {
@@ -1887,7 +1855,7 @@ private fun SharedChatScreen(
             onApplyProfileSession = { profile, confirmation ->
                 appController.applyGentleProfile(agent, profile, profileMode = "session", confirmation = confirmation)
             },
-            unsavedProfileNames = parkedProfileDrafts.keys,
+            unsavedProfileNames = machineParkedProfileDrafts.keys,
             onProfileApplied = { activeProfileName = it },
             onOpenFullEditor = {
                 showProfileQuickSwitch = false
@@ -1905,9 +1873,9 @@ private fun SharedChatScreen(
             onLoadArtifacts = { cid -> appController.agyArtifacts(agent.machineId, cid) },
             onOpenArtifactPath = { art ->
                 showAgyControl = false
-                if (art.kind == "image") {
+                if (art.kind == "image" || isPreviewableImagePath(art.path)) {
                     viewingImageFilePath = art.path
-                } else if (art.kind == "markdown") {
+                } else {
                     openedFileLink = ParsedFileLink(path = art.path)
                 }
             },
@@ -1990,3 +1958,6 @@ private fun SharedChatScreen(
         )
     }
 }
+
+private const val MAX_THUMBNAIL_CACHE_ENTRIES = 24
+private const val MAX_THUMBNAIL_CACHE_BYTES = 24L * 1024L * 1024L

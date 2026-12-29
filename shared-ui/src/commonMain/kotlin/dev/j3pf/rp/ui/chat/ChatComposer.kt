@@ -15,6 +15,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -63,11 +64,15 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -1150,27 +1155,30 @@ private fun VoiceRecordingStrip(
     val surfaces = MaterialTheme.colorScheme.rpSurfaces
     val monoFont = LocalRpMonoFontFamily.current
     val errorColor = MaterialTheme.colorScheme.error
+    val amplitudeState = rememberUpdatedState(amplitude)
     val transition = rememberInfiniteTransition(label = "voiceWaveform")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec =
-            infiniteRepeatable(
-                animation = tween(durationMillis = 1050, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-        label = "voiceWavePhase",
-    )
-    val dotPulse by transition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1f,
-        animationSpec =
-            infiniteRepeatable(
-                animation = tween(durationMillis = 650, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-        label = "voiceDotPulse",
-    )
+    val phaseState =
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
+            animationSpec =
+                infiniteRepeatable(
+                    animation = tween(durationMillis = 1050, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart,
+                ),
+            label = "voiceWavePhase",
+        )
+    val dotPulseState =
+        transition.animateFloat(
+            initialValue = 0.45f,
+            targetValue = 1f,
+            animationSpec =
+                infiniteRepeatable(
+                    animation = tween(durationMillis = 650, easing = LinearEasing),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+            label = "voiceDotPulse",
+        )
 
     Surface(
         shape = RpShapes.pill,
@@ -1186,29 +1194,29 @@ private fun VoiceRecordingStrip(
                 modifier =
                     Modifier
                         .size(7.dp)
-                        .graphicsLayer { alpha = dotPulse }
+                        .graphicsLayer { alpha = dotPulseState.value }
                         .clip(CircleShape)
                         .background(errorColor),
             )
-            Row(
-                modifier = Modifier.height(18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.5.dp),
-            ) {
+            val totalWidthDp = (VOICE_WAVE_BAR_COUNT * 2.5f + (VOICE_WAVE_BAR_COUNT - 1) * 2.5f).dp
+            Canvas(modifier = Modifier.width(totalWidthDp).height(18.dp)) {
+                val amp = amplitudeState.value
+                val phase = phaseState.value
+                val barWidthPx = 2.5.dp.toPx()
+                val spacingPx = 2.5.dp.toPx()
+                val corner = CornerRadius(barWidthPx / 2f, barWidthPx / 2f)
+                val centerIndex = VOICE_WAVE_BAR_COUNT / 2
                 for (barIndex in 0 until VOICE_WAVE_BAR_COUNT) {
-                    val fraction = computeVoiceWaveBarFraction(barIndex, VOICE_WAVE_BAR_COUNT, amplitude, phase)
-                    val isCenter = abs(barIndex - VOICE_WAVE_BAR_COUNT / 2) <= 1
-                    Box(
-                        modifier =
-                            Modifier
-                                .width(2.5.dp)
-                                .height((18f * fraction).dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(
-                                    errorColor.copy(
-                                        alpha = if (isCenter) 0.92f else 0.62f + 0.28f * amplitude,
-                                    ),
-                                ),
+                    val fraction = computeVoiceWaveBarFraction(barIndex, VOICE_WAVE_BAR_COUNT, amp, phase)
+                    val isCenter = abs(barIndex - centerIndex) <= 1
+                    val barHeightPx = size.height * fraction
+                    val left = barIndex * (barWidthPx + spacingPx)
+                    val top = (size.height - barHeightPx) * 0.5f
+                    drawRoundRect(
+                        color = errorColor.copy(alpha = if (isCenter) 0.92f else 0.62f + 0.28f * amp),
+                        topLeft = Offset(left, top),
+                        size = Size(barWidthPx, barHeightPx),
+                        cornerRadius = corner,
                     )
                 }
             }

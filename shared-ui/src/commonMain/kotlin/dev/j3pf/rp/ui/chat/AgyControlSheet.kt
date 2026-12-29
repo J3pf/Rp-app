@@ -98,14 +98,18 @@ fun AgyControlSheet(
             val res = onControlAction(AgentControlRequest(agentId = agent.agentId, action = "get_state"))
             res.fold(
                 onSuccess = { ctrl ->
-                    agyState = ctrl.agy
-                    if (renameDraft.isBlank()) {
-                        renameDraft = ctrl.agy?.conversationTitle.orEmpty()
-                    }
-                    val convId = ctrl.agy?.conversationId
-                    if (!convId.isNullOrBlank() && onLoadArtifacts != null) {
-                        onLoadArtifacts(convId).onSuccess { art ->
-                            artifacts = art.artifacts
+                    if (!ctrl.ok) {
+                        error = ctrl.error ?: "No se pudo cargar el estado de AGY"
+                    } else {
+                        agyState = ctrl.agy
+                        if (renameDraft.isBlank()) {
+                            renameDraft = ctrl.agy?.conversationTitle.orEmpty()
+                        }
+                        val convId = ctrl.agy?.conversationId
+                        if (!convId.isNullOrBlank() && onLoadArtifacts != null) {
+                            onLoadArtifacts(convId).onSuccess { art ->
+                                artifacts = art.artifacts
+                            }
                         }
                     }
                 },

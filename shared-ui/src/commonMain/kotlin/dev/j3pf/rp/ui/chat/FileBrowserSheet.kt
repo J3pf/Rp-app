@@ -82,7 +82,9 @@ import dev.j3pf.rp.ui.components.RpModalBottomSheet
 import dev.j3pf.rp.ui.components.buildHighlightedAnnotatedString
 import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -398,7 +400,10 @@ private fun FileReaderBody(
                                 value =
                                     if (highlightCode && language != null) {
                                         withContext(highlightDispatcher) {
-                                            lines.map { line -> buildHighlightedAnnotatedString(line, language, isDark) }
+                                            lines.map { line ->
+                                                currentCoroutineContext().ensureActive()
+                                                buildHighlightedAnnotatedString(line, language, isDark)
+                                            }
                                         }
                                     } else {
                                         null
@@ -655,7 +660,8 @@ fun FileViewerSheet(
                     scale = effectiveFontScale,
                     onScaleChange = updateFontScale,
                 )
-                if (fileResult != null && !fileResult!!.binary) {
+                val loadedFile = fileResult
+                if (loadedFile != null && !loadedFile.binary) {
                     val copyLabel =
                         when {
                             copied -> "Copiado"
@@ -670,7 +676,7 @@ fun FileViewerSheet(
                         onClick = {
                             val toCopy =
                                 extractCopyableContent(
-                                    content = fileResult!!.content,
+                                    content = loadedFile.content,
                                     startLine = activeLink.startLine,
                                     endLine = activeLink.endLine,
                                 )
@@ -687,10 +693,10 @@ fun FileViewerSheet(
                         Text(copyLabel)
                     }
                 }
-                if (onMentionFile != null && fileResult != null) {
+                if (onMentionFile != null && loadedFile != null) {
                     OutlinedButton(
                         onClick = {
-                            onMentionFile(fileResult!!.path.ifBlank { activeLink.path })
+                            onMentionFile(loadedFile.path.ifBlank { activeLink.path })
                             onDismiss()
                         },
                     ) {
@@ -923,14 +929,15 @@ fun FileBrowserSheet(
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 )
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    val errorText = listError
                     when {
                         loadingList && files.isEmpty() -> {
                             CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
                         }
 
-                        listError != null -> {
+                        errorText != null -> {
                             Text(
-                                text = listError!!,
+                                text = errorText,
                                 color = MaterialTheme.colorScheme.error,
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.align(Alignment.Center),

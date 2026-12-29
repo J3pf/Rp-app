@@ -348,10 +348,12 @@ fun canEditThinkingForJob(
     currentModel: String?,
 ): Boolean = !job.effortRequiresOwnModel || !currentModel.isNullOrBlank()
 
-private fun <T> resolveSharedValue(values: List<T>): SharedRoute<T> {
+private fun <T> resolveSharedValue(
+    values: List<T>,
+    emptyValue: T,
+): SharedRoute<T> {
     if (values.isEmpty()) {
-        @Suppress("UNCHECKED_CAST")
-        return SharedRoute.Same(null as T)
+        return SharedRoute.Same(emptyValue)
     }
     val counts = linkedMapOf<T, Int>()
     for (v in values) {
@@ -374,9 +376,9 @@ fun resolveSharedRoute(routes: List<AgentRoute>): SharedAgentRoute {
         )
     }
     return SharedAgentRoute(
-        model = resolveSharedValue(routes.map { it.model?.takeIf { m -> m.isNotBlank() } }),
-        thinking = resolveSharedValue(routes.map { it.thinking?.takeIf { t -> t.isNotBlank() } }),
-        fast = resolveSharedValue(routes.map { it.fast }),
+        model = resolveSharedValue(routes.map { it.model?.takeIf { m -> m.isNotBlank() } }, emptyValue = null),
+        thinking = resolveSharedValue(routes.map { it.thinking?.takeIf { t -> t.isNotBlank() } }, emptyValue = null),
+        fast = resolveSharedValue(routes.map { it.fast }, emptyValue = false),
     )
 }
 

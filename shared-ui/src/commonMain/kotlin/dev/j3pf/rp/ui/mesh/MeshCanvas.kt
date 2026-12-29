@@ -20,7 +20,6 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
@@ -53,6 +52,7 @@ import dev.j3pf.rp.ui.mesh.layout.NodeDisplayMode
 import dev.j3pf.rp.ui.mesh.layout.PositionedEdge
 import dev.j3pf.rp.ui.mesh.layout.PositionedNode
 import dev.j3pf.rp.ui.theme.LocalReducedMotion
+import dev.j3pf.rp.ui.theme.rememberIsAppForeground
 import dev.j3pf.rp.ui.util.currentTimeMillis
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
@@ -84,6 +84,7 @@ fun MeshCanvas(
     val density = LocalDensity.current
     val scheme = MaterialTheme.colorScheme
     val reducedMotion = LocalReducedMotion.current
+    val isForeground = rememberIsAppForeground()
     var zoom by remember { mutableFloatStateOf(1f) }
     var panX by remember { mutableFloatStateOf(0f) }
     var panY by remember { mutableFloatStateOf(0f) }
@@ -105,20 +106,16 @@ fun MeshCanvas(
                 .orEmpty()
         }
 
-    LaunchedEffect(layout, activeBubbles, reducedMotion) {
+    LaunchedEffect(layout, activeBubbles, reducedMotion, isForeground) {
+        if (!isForeground) return@LaunchedEffect
         var now = currentTimeMillis()
         frameTime.longValue = now
         val hasPendingAsk = !reducedMotion && layout?.edges?.any { it.edge.pendingAsk } == true
         val maxBubbleExpiresAt = if (reducedMotion) 0L else (activeBubbles.maxOfOrNull { it.expiresAtMs } ?: 0L)
         if (hasPendingAsk || maxBubbleExpiresAt > now) {
-            var lastFrameNanos = 0L
             while (isActive && (hasPendingAsk || currentTimeMillis() < maxBubbleExpiresAt)) {
-                withFrameNanos { frameNanos ->
-                    if (lastFrameNanos == 0L || frameNanos - lastFrameNanos >= MESH_ANIMATION_INTERVAL_NANOS) {
-                        lastFrameNanos = frameNanos
-                        frameTime.longValue = currentTimeMillis()
-                    }
-                }
+                delay(MESH_ANIMATION_INTERVAL_MS)
+                frameTime.longValue = currentTimeMillis()
             }
             frameTime.longValue = currentTimeMillis()
         }
@@ -666,5 +663,5 @@ private const val MIN_ZOOM = 0.4f
 private const val MAX_ZOOM = 2.5f
 private const val ACTIVE_EDGE_MS = 20_000L
 private const val BUBBLE_LIFETIME_MS = 6_000L
-private const val MESH_ANIMATION_INTERVAL_NANOS = 33_000_000L
+private const val MESH_ANIMATION_INTERVAL_MS = 33L
 private const val CARD_HEIGHTS_DEBOUNCE_MS = 32L

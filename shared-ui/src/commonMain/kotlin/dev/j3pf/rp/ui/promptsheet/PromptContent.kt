@@ -32,8 +32,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +53,7 @@ import dev.j3pf.rp.protocol.PromptKind
 import dev.j3pf.rp.protocol.PromptOption
 import dev.j3pf.rp.protocol.QuestionAnswer
 import dev.j3pf.rp.protocol.QuestionDef
+import dev.j3pf.rp.protocol.RpJson
 import dev.j3pf.rp.protocol.TextOrSealed
 import dev.j3pf.rp.ui.components.RpMarkdown
 import dev.j3pf.rp.ui.components.TagChip
@@ -59,6 +62,9 @@ import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
 import dev.j3pf.rp.ui.theme.RpShapes
 import dev.j3pf.rp.ui.theme.rpSemantic
 import dev.j3pf.rp.ui.theme.rpSurfaces
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 
 /**
  * Contenido de un prompt; lo usan la hoja de respuesta (BottomSheet) y las tarjetas en línea del chat.
@@ -122,7 +128,10 @@ fun PromptContent(
             }
             PromptRenderMode.QUESTIONNAIRE -> {
                 PromptHeader(prompt)
-                QuestionnaireBody(prompt.promptId, prompt.questions!!, busy, onAnswer)
+                val questions = prompt.questions
+                if (!questions.isNullOrEmpty()) {
+                    QuestionnaireBody(prompt.promptId, questions, busy, onAnswer)
+                }
             }
             PromptRenderMode.PERMISSION -> {
                 PromptHeader(prompt)
@@ -134,7 +143,7 @@ fun PromptContent(
             }
             PromptRenderMode.INPUT -> {
                 PromptHeader(prompt)
-                InputBody(prompt.placeholder, busy, guardedOnAnswer)
+                InputBody(prompt.placeholder, busy, guardedOnAnswer, promptId = prompt.promptId)
             }
             PromptRenderMode.SELECT -> {
                 PromptHeader(prompt)
@@ -191,25 +200,32 @@ private fun PromptHeader(p: Prompt) {
             color = MaterialTheme.colorScheme.onSurface,
         )
     }
-    if (!p.message.isNullOrBlank() &&
+    val headerMessage = p.message
+    if (!headerMessage.isNullOrBlank() &&
         p.category != PromptCategory.PERMISSION
     ) {
         Text(
-            text = p.message!!,
+            text = headerMessage,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
     p.context?.let { ctx ->
         val sections = remember(ctx) { extractPromptContextSections(ctx) }
-        if (sections.isNotEmpty()) {
+        val hasSealed = remember(ctx) { hasSealedPromptContext(ctx) }
+        if (sections.isNotEmpty() || hasSealed) {
             PromptContextCard(
                 promptId = p.promptId,
                 sections = sections,
+                hasSealedFields = hasSealed,
             )
         }
     }
 }
+
+internal const val PARTIAL_UNSEAL_CONTEXT_WARNING = "Parte del contexto no se pudo descifrar"
+
+internal fun hasSealedPromptContext(context: PromptContext?): Boolean = context?.hasSealedFields() == true
 
 internal enum class PromptContextTone {
     NEUTRAL,
@@ -253,8 +269,9 @@ internal fun PromptContextCard(
     promptId: String,
     sections: List<PromptContextSection>,
     modifier: Modifier = Modifier,
+    hasSealedFields: Boolean = false,
 ) {
-    if (sections.isEmpty()) return
+    if (sections.isEmpty() && !hasSealedFields) return
     val surfaces = MaterialTheme.colorScheme.rpSurfaces
     val semantic = MaterialTheme.colorScheme.rpSemantic
     var expanded by rememberSaveable(promptId) { mutableStateOf(true) }
@@ -263,7 +280,7 @@ internal fun PromptContextCard(
         modifier = modifier.fillMaxWidth(),
         shape = RpShapes.card,
         color = surfaces.insetBlock,
-        border = BorderStroke(1.dp, surfaces.hairline),
+        border = BorderStroke(1.dp, if (hasSealedFields) semantic.warning.copy(alpha = 0.55f) else surfaces.hairline),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
@@ -285,37 +302,49 @@ internal fun PromptContextCard(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
+                if (sections.isNotEmpty()) {
+                    Text(
+                        text = if (expanded) "Ocultar" else "Mostrar (${sections.size})",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            if (hasSealedFields) {
                 Text(
-                    text = if (expanded) "Ocultar" else "Mostrar (${sections.size})",
+                    text = PARTIAL_UNSEAL_CONTEXT_WARNING,
                     style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                    color = semantic.warning,
                 )
             }
-            AnimatedVisibility(visible = expanded) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    sections.forEachIndexed { idx, section ->
-                        if (idx > 0) {
-                            HorizontalDivider(color = surfaces.hairline.copy(alpha = 0.7f))
-                        }
-                        val labelColor =
-                            when (section.tone) {
-                                PromptContextTone.WARNING -> semantic.warning
-                                PromptContextTone.ACCENT -> MaterialTheme.colorScheme.primary
-                                PromptContextTone.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
+            if (sections.isNotEmpty()) {
+                AnimatedVisibility(visible = expanded) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        sections.forEachIndexed { idx, section ->
+                            if (idx > 0) {
+                                HorizontalDivider(color = surfaces.hairline.copy(alpha = 0.7f))
                             }
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = section.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = labelColor,
-                            )
-                            Text(
-                                text = section.body,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
+                            val labelColor =
+                                when (section.tone) {
+                                    PromptContextTone.WARNING -> semantic.warning
+                                    PromptContextTone.ACCENT -> MaterialTheme.colorScheme.primary
+                                    PromptContextTone.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = section.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = labelColor,
+                                )
+                                Text(
+                                    text = section.body,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
                         }
                     }
                 }
@@ -377,18 +406,19 @@ private fun PermissionBody(
             }
         }
     }
-    if (!p.message.isNullOrBlank() && p.tool == null && command != p.message) {
+    val permMessage = p.message
+    if (!permMessage.isNullOrBlank() && p.tool == null && command != permMessage) {
         Text(
-            text = p.message!!,
+            text = permMessage,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 
-    var reasonMode by rememberSaveable { mutableStateOf(false) }
-    var reason by rememberSaveable { mutableStateOf("") }
-    var editMode by rememberSaveable { mutableStateOf(false) }
-    var editedCommand by rememberSaveable(command) { mutableStateOf(command) }
+    var reasonMode by rememberSaveable(p.promptId) { mutableStateOf(false) }
+    var reason by rememberSaveable(p.promptId) { mutableStateOf("") }
+    var editMode by rememberSaveable(p.promptId) { mutableStateOf(false) }
+    var editedCommand by rememberSaveable(p.promptId, command) { mutableStateOf(command) }
 
     val opts = p.options
     val allow = opts.firstOrNull { isAllow(it) } ?: opts.firstOrNull()
@@ -614,9 +644,10 @@ private fun InputBody(
     placeholder: String?,
     busy: Boolean,
     onAnswer: (Answer) -> Unit,
+    promptId: String = "",
 ) {
     val surfaces = MaterialTheme.colorScheme.rpSurfaces
-    var text by rememberSaveable { mutableStateOf("") }
+    var text by rememberSaveable(promptId) { mutableStateOf("") }
     OutlinedTextField(
         value = text,
         onValueChange = { text = it },
@@ -653,7 +684,7 @@ private fun SelectBody(
     onAnswer: (Answer) -> Unit,
 ) {
     val surfaces = MaterialTheme.colorScheme.rpSurfaces
-    var text by rememberSaveable { mutableStateOf("") }
+    var text by rememberSaveable(p.promptId) { mutableStateOf("") }
     p.options.forEach { o ->
         Surface(
             onClick = { onAnswer(Answer.option(o.id)) },
@@ -673,9 +704,10 @@ private fun SelectBody(
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                if (!o.description.isNullOrBlank()) {
+                val optionDescription = o.description
+                if (!optionDescription.isNullOrBlank()) {
                     Text(
-                        text = o.description!!,
+                        text = optionDescription,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -712,6 +744,55 @@ private fun SelectBody(
 
 // ───────────────────────────── Cuestionario (ask_user_question) ─────────────────────────────
 
+private val QUESTIONNAIRE_SELECTED_SERIALIZER =
+    MapSerializer(Int.serializer(), ListSerializer(String.serializer()))
+private val QUESTIONNAIRE_TEXTS_SERIALIZER =
+    MapSerializer(Int.serializer(), String.serializer())
+
+internal fun encodeQuestionnaireSelections(selected: Map<Int, List<String>>): String =
+    RpJson.encodeToString(QUESTIONNAIRE_SELECTED_SERIALIZER, selected)
+
+internal fun decodeQuestionnaireSelections(encoded: String): Map<Int, List<String>> =
+    runCatching { RpJson.decodeFromString(QUESTIONNAIRE_SELECTED_SERIALIZER, encoded) }.getOrDefault(emptyMap())
+
+internal fun encodeQuestionnaireTexts(texts: Map<Int, String>): String = RpJson.encodeToString(QUESTIONNAIRE_TEXTS_SERIALIZER, texts)
+
+internal fun decodeQuestionnaireTexts(encoded: String): Map<Int, String> =
+    runCatching { RpJson.decodeFromString(QUESTIONNAIRE_TEXTS_SERIALIZER, encoded) }.getOrDefault(emptyMap())
+
+internal fun applyQuestionnaireFreeTextChange(
+    pageIndex: Int,
+    multiSelect: Boolean,
+    newText: String,
+    selected: MutableMap<Int, List<String>>,
+    texts: MutableMap<Int, String>,
+) {
+    texts[pageIndex] = newText
+    if (!multiSelect && newText.isNotBlank()) {
+        selected.remove(pageIndex)
+    }
+}
+
+private val QuestionnaireSelectedSaver: Saver<SnapshotStateMap<Int, List<String>>, String> =
+    Saver(
+        save = { map -> encodeQuestionnaireSelections(map.toMap()) },
+        restore = { raw ->
+            mutableStateMapOf<Int, List<String>>().apply {
+                putAll(decodeQuestionnaireSelections(raw))
+            }
+        },
+    )
+
+private val QuestionnaireTextsSaver: Saver<SnapshotStateMap<Int, String>, String> =
+    Saver(
+        save = { map -> encodeQuestionnaireTexts(map.toMap()) },
+        restore = { raw ->
+            mutableStateMapOf<Int, String>().apply {
+                putAll(decodeQuestionnaireTexts(raw))
+            }
+        },
+    )
+
 @Composable
 private fun QuestionnaireBody(
     promptId: String,
@@ -723,8 +804,14 @@ private fun QuestionnaireBody(
     val surfaces = MaterialTheme.colorScheme.rpSurfaces
     val monoFont = LocalRpMonoFontFamily.current
     var page by rememberSaveable(promptId, questions.size) { mutableIntStateOf(0) }
-    val selected = remember(promptId, questions) { mutableStateMapOf<Int, List<String>>() }
-    val texts = remember(promptId, questions) { mutableStateMapOf<Int, String>() }
+    val selected =
+        rememberSaveable(promptId, questions.size, saver = QuestionnaireSelectedSaver) {
+            mutableStateMapOf<Int, List<String>>()
+        }
+    val texts =
+        rememberSaveable(promptId, questions.size, saver = QuestionnaireTextsSaver) {
+            mutableStateMapOf<Int, String>()
+        }
     var focused by remember(promptId, questions) { mutableStateOf<PromptOption?>(null) }
 
     val safePage = page.coerceIn(0, questions.lastIndex)
@@ -788,9 +875,10 @@ private fun QuestionnaireBody(
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
-                    if (!o.description.isNullOrBlank()) {
+                    val optionDescription = o.description
+                    if (!optionDescription.isNullOrBlank()) {
                         Text(
-                            text = o.description!!,
+                            text = optionDescription,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -816,7 +904,15 @@ private fun QuestionnaireBody(
     if (q.allowFreeText) {
         OutlinedTextField(
             value = texts[safePage].orEmpty(),
-            onValueChange = { texts[safePage] = it },
+            onValueChange = { newText ->
+                applyQuestionnaireFreeTextChange(
+                    pageIndex = safePage,
+                    multiSelect = q.multiSelect,
+                    newText = newText,
+                    selected = selected,
+                    texts = texts,
+                )
+            },
             modifier = Modifier.fillMaxWidth(),
             shape = RpShapes.small,
             label = { Text("Otra respuesta") },

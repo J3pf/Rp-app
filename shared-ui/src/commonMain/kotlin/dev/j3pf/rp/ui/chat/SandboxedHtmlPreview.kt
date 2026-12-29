@@ -3,6 +3,9 @@ package dev.j3pf.rp.ui.chat
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 
+internal const val MAX_SANDBOXED_HTML_CHARS = 256 * 1024
+internal const val MAX_SANDBOXED_CSS_CHARS = 256 * 1024
+
 private val SCRIPT_BLOCK_RE = Regex("<script\\b[^>]*>[\\s\\S]*?</script\\s*>", RegexOption.IGNORE_CASE)
 private val SCRIPT_OPEN_RE = Regex("<script\\b[^>]*>", RegexOption.IGNORE_CASE)
 private val META_TAG_RE = Regex("<meta\\b[^>]*>", RegexOption.IGNORE_CASE)
@@ -18,14 +21,16 @@ fun buildSandboxedHtmlDocument(
     darkSurfaceHex: String = "#11161D",
     textHex: String = "#E6EDF3",
 ): String {
+    val boundedHtml = if (html.length > MAX_SANDBOXED_HTML_CHARS) html.substring(0, MAX_SANDBOXED_HTML_CHARS) else html
+    val rawCss = css.orEmpty()
+    val boundedCss = if (rawCss.length > MAX_SANDBOXED_CSS_CHARS) rawCss.substring(0, MAX_SANDBOXED_CSS_CHARS) else rawCss
     val cleanHtml =
-        html
+        boundedHtml
             .replace(SCRIPT_BLOCK_RE, "")
             .replace(SCRIPT_OPEN_RE, "")
             .replace(META_TAG_RE, "")
     val cleanCss =
-        css
-            .orEmpty()
+        boundedCss
             .replace(STYLE_CLOSE_RE, "/* blocked */")
             .replace(SCRIPT_BLOCK_RE, "")
             .replace(SCRIPT_OPEN_RE, "")

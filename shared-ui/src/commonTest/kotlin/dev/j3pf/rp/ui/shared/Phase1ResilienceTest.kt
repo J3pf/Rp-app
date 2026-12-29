@@ -217,6 +217,8 @@ class Phase1ResilienceTest {
         controller1.enqueueChatMessage("m1:a1", "step 1")
         controller1.enqueueChatMessage("m1:a1", "step 2")
         controller1.setDraft("m1:a1", "typing step 3")
+        // Dispose flushes debounced draft writes immediately before process teardown.
+        controller1.dispose()
 
         // Re-create controller over the same backing (simulates iOS restart or leaving ChatScreen).
         val controller2 =

@@ -71,6 +71,7 @@ import dev.j3pf.rp.protocol.formatCompactTokens
 import dev.j3pf.rp.ui.components.RpModalBottomSheet
 import dev.j3pf.rp.ui.theme.LocalRpMonoFontFamily
 import dev.j3pf.rp.ui.theme.RpShapes
+import dev.j3pf.rp.ui.theme.rememberIsAppForeground
 import dev.j3pf.rp.ui.theme.rpSemantic
 import dev.j3pf.rp.ui.theme.rpSurfaces
 import kotlinx.coroutines.delay
@@ -344,7 +345,7 @@ fun GentleControlSheet(
             busyAction = "profile_save:$profileName"
             infoMessage = null
             errorMessage = null
-            val profileBase = baseJson.takeIf { it.isNotEmpty() }
+            val profileBase = baseJson
             actionRunner(
                 AgentControlRequest(
                     agentId = "",
@@ -429,10 +430,11 @@ fun GentleControlSheet(
         refreshState()
     }
 
+    val isForeground = rememberIsAppForeground()
     val hasActiveSubagents =
         subagents?.items.orEmpty().any { it.status.lowercase() in ACTIVE_SUBAGENT_STATUSES }
-    LaunchedEffect(hasActiveSubagents, busyAction) {
-        if (!hasActiveSubagents || busyAction != null) return@LaunchedEffect
+    LaunchedEffect(hasActiveSubagents, busyAction, isForeground) {
+        if (!hasActiveSubagents || busyAction != null || !isForeground) return@LaunchedEffect
         while (true) {
             delay(3_500L)
             if (busyAction != null) continue

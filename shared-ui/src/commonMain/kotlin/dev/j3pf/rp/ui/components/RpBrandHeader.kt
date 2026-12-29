@@ -21,7 +21,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,10 +58,10 @@ fun RpBrandMark(
     size: Dp = 34.dp,
 ) {
     val reducedMotion = LocalReducedMotion.current
-    val pulse =
+    val pulseState: State<Float> =
         if (pulseActive && !reducedMotion) {
             val transition = rememberInfiniteTransition(label = "rpBrandNodePulse")
-            val value by transition.animateFloat(
+            transition.animateFloat(
                 initialValue = 0f,
                 targetValue = 1f,
                 animationSpec =
@@ -69,13 +71,13 @@ fun RpBrandMark(
                     ),
                 label = "rpBrandNodeAlpha",
             )
-            value
         } else {
-            0.35f
+            rememberUpdatedState(0.35f)
         }
 
     val surfaces = MaterialTheme.colorScheme.rpSurfaces
     val caretColor = MaterialTheme.colorScheme.onSurface
+    val caretPath = remember { Path() }
 
     Surface(
         modifier = modifier.size(size),
@@ -95,6 +97,7 @@ fun RpBrandMark(
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             if (this.size.minDimension <= 0f) return@Canvas
+            val pulse = pulseState.value
             val sx = this.size.width / 108f
             val sy = this.size.height / 108f
             val scale = minOf(sx, sy)
@@ -114,14 +117,12 @@ fun RpBrandMark(
             )
 
             // Caret ">" — M33.5,32 L59.5,54 L33.5,76
-            val caret =
-                Path().apply {
-                    moveTo(30f * sx, 31f * sy)
-                    lineTo(56f * sx, 54f * sy)
-                    lineTo(30f * sx, 77f * sy)
-                }
+            caretPath.reset()
+            caretPath.moveTo(30f * sx, 31f * sy)
+            caretPath.lineTo(56f * sx, 54f * sy)
+            caretPath.lineTo(30f * sx, 77f * sy)
             drawPath(
-                path = caret,
+                path = caretPath,
                 color = caretColor,
                 style =
                     Stroke(

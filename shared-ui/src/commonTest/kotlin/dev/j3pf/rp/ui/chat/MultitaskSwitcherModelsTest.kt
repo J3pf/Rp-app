@@ -31,19 +31,38 @@ class MultitaskSwitcherModelsTest {
     fun statusPriorityModeSortsUrgentFirstAndChunksByFour() {
         val agents =
             listOf(
-                sampleAgent("a-offline", online = false, lastSeenAt = 900L),
+                sampleAgent("a-offline", online = false, lastSeenAt = 950L),
                 sampleAgent("a-idle", status = AgentStatus.IDLE, lastSeenAt = 800L),
-                sampleAgent("a-done", status = AgentStatus.DONE, lastSeenAt = 700L),
+                sampleAgent("a-done-seen", status = AgentStatus.DONE, lastSeenAt = 750L),
+                sampleAgent("a-done-unseen", status = AgentStatus.DONE, lastSeenAt = 700L),
                 sampleAgent("a-work", status = AgentStatus.WORKING, lastSeenAt = 600L),
+                sampleAgent("a-error", status = AgentStatus.ERROR, lastSeenAt = 550L),
                 sampleAgent("a-wait", status = AgentStatus.WAITING_INPUT, openPrompts = 1, lastSeenAt = 500L),
             )
 
-        val pages = buildMultitaskPages(agents, selectedMachineId = null, mode = MultitaskGroupingMode.STATUS)
+        val pages =
+            buildMultitaskPages(
+                agents = agents,
+                selectedMachineId = null,
+                mode = MultitaskGroupingMode.STATUS,
+                doneUnseenAgentIds = setOf("a-done-unseen"),
+            )
         assertEquals(2, pages.size)
-        assertEquals(listOf("a-wait", "a-work", "a-done", "a-idle"), pages[0].agents.map { it.agentId })
-        assertEquals(listOf("a-offline"), pages[1].agents.map { it.agentId })
+        assertEquals(listOf("a-wait", "a-error", "a-work", "a-done-unseen"), pages[0].agents.map { it.agentId })
+        assertEquals(listOf("a-idle", "a-done-seen", "a-offline"), pages[1].agents.map { it.agentId })
         assertEquals("Prioridad de estado · 1/2", pages[0].title)
         assertEquals("Prioridad de estado · 2/2", pages[1].title)
+
+        // Verify exact 6-tier rank contract: NeedsYou(5) > Error(4) > Working/Compacting(3) > DoneUnseen(2) > Idle/SeenDone(1) > Offline(0)
+        assertEquals(5, multitaskUrgencyRank(sampleAgent("w", status = AgentStatus.WAITING_INPUT)))
+        assertEquals(5, multitaskUrgencyRank(sampleAgent("p", status = AgentStatus.IDLE, openPrompts = 1)))
+        assertEquals(4, multitaskUrgencyRank(sampleAgent("e", status = AgentStatus.ERROR)))
+        assertEquals(3, multitaskUrgencyRank(sampleAgent("wk", status = AgentStatus.WORKING)))
+        assertEquals(3, multitaskUrgencyRank(sampleAgent("cp", status = AgentStatus.COMPACTING)))
+        assertEquals(2, multitaskUrgencyRank(sampleAgent("du", status = AgentStatus.DONE), isDoneUnseen = true))
+        assertEquals(1, multitaskUrgencyRank(sampleAgent("ds", status = AgentStatus.DONE), isDoneUnseen = false))
+        assertEquals(1, multitaskUrgencyRank(sampleAgent("id", status = AgentStatus.IDLE), isDoneUnseen = false))
+        assertEquals(0, multitaskUrgencyRank(sampleAgent("off", online = false, status = AgentStatus.ERROR)))
     }
 
     @Test

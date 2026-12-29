@@ -21,4 +21,13 @@ class SandboxedHtmlPreviewTest {
         assertFalse(doc.contains("https://evil.example"))
         assertFalse(doc.contains("</style><script>"))
     }
+
+    @Test
+    fun sandboxedHtmlCapsOversizedHtmlAndCssBeforeSanitization() {
+        val oversizedHtml = "a".repeat(MAX_SANDBOXED_HTML_CHARS + 10_000) + "<script>alert(1)</script>"
+        val oversizedCss = "/*x*/".repeat((MAX_SANDBOXED_CSS_CHARS / 5) + 500) + "</style><script>bad()</script>"
+        val doc = buildSandboxedHtmlDocument(html = oversizedHtml, css = oversizedCss)
+        assertFalse(doc.contains("<script"))
+        assertTrue(doc.length <= MAX_SANDBOXED_HTML_CHARS + MAX_SANDBOXED_CSS_CHARS + 2_048)
+    }
 }
