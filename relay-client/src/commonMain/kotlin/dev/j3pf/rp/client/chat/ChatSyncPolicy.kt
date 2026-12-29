@@ -94,6 +94,7 @@ class ChatSyncPolicy(
 
                 else -> {
                     attempts++
+                    if (lock.withLock { subscribeGeneration != generation }) return
                     delayMs(1500L * attempts)
                 }
             }
@@ -116,8 +117,14 @@ class ChatSyncPolicy(
         setSyncing(false)
     }
 
+    /** Stops any active sync timeout and invalidates in-flight [subscribe] retries. */
+    fun stop() {
+        cancelSyncTimeout()
+    }
+
     fun cancelSyncTimeout() {
         lock.withLock {
+            subscribeGeneration += 1L
             syncTimeoutJob?.cancel()
             syncTimeoutJob = null
         }

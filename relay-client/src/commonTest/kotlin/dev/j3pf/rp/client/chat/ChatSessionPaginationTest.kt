@@ -15,11 +15,14 @@ import dev.j3pf.rp.protocol.EntryKind
 import dev.j3pf.rp.protocol.Envelope
 import dev.j3pf.rp.protocol.MsgType
 import dev.j3pf.rp.protocol.UserMessage
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -162,52 +165,56 @@ class ChatSessionPaginationTest {
                     now = { 1000L },
                 )
 
-            // Seed tail window via agent.history
-            session.onMessage(
-                Envelope.of(
-                    MsgType.AGENT_HISTORY,
-                    AgentHistory(
-                        agentId = "m:a",
-                        epoch = "ep-1",
-                        entries = listOf(entry(2), entry(3)),
-                        liveFromSeq = 0,
-                        hasMoreOlder = true,
-                        oldestSeq = null,
-                        oldestEntryIndex = 2,
+            try {
+                // Seed tail window via agent.history
+                session.onMessage(
+                    Envelope.of(
+                        MsgType.AGENT_HISTORY,
+                        AgentHistory(
+                            agentId = "m:a",
+                            epoch = "ep-1",
+                            entries = listOf(entry(2), entry(3)),
+                            liveFromSeq = 0,
+                            hasMoreOlder = true,
+                            oldestSeq = null,
+                            oldestEntryIndex = 2,
+                        ),
                     ),
-                ),
-            )
-            assertEquals(2, session.state.value.items.size)
-            assertTrue(session.state.value.hasMoreOlder)
+                )
+                assertEquals(2, session.state.value.items.size)
+                assertTrue(session.state.value.hasMoreOlder)
 
-            // Load older page
-            session.loadOlder()
-            assertFalse(session.loadingOlder.value)
-            assertEquals(1, sentRequests.size)
-            assertEquals(MsgType.AGENT_HISTORY_OLDER, sentRequests[0].t)
-            val olderReq = sentRequests[0].body<AgentHistoryOlder>()
-            assertEquals(2, olderReq.beforeEntryIndex)
-            assertEquals(4, session.state.value.items.size)
-            assertEquals("msg-0", (session.state.value.items[0] as UserMsg).text)
+                // Load older page
+                session.loadOlder()
+                assertFalse(session.loadingOlder.value)
+                assertEquals(1, sentRequests.size)
+                assertEquals(MsgType.AGENT_HISTORY_OLDER, sentRequests[0].t)
+                val olderReq = sentRequests[0].body<AgentHistoryOlder>()
+                assertEquals(2, olderReq.beforeEntryIndex)
+                assertEquals(4, session.state.value.items.size)
+                assertEquals("msg-0", (session.state.value.items[0] as UserMsg).text)
 
-            // Simulate older relay rejecting agent.history.older -> gracefully disables hasMoreOlder
-            session.onMessage(
-                Envelope.of(
-                    MsgType.AGENT_HISTORY,
-                    AgentHistory(
-                        agentId = "m:a",
-                        epoch = "ep-2",
-                        entries = listOf(entry(10)),
-                        liveFromSeq = 10,
-                        hasMoreOlder = true,
-                        oldestSeq = 10,
+                // Simulate older relay rejecting agent.history.older -> gracefully disables hasMoreOlder
+                session.onMessage(
+                    Envelope.of(
+                        MsgType.AGENT_HISTORY,
+                        AgentHistory(
+                            agentId = "m:a",
+                            epoch = "ep-2",
+                            entries = listOf(entry(10)),
+                            liveFromSeq = 10,
+                            hasMoreOlder = true,
+                            oldestSeq = 10,
+                        ),
                     ),
-                ),
-            )
-            respondWithError = true
-            session.loadOlder()
-            assertFalse(session.state.value.hasMoreOlder)
-            assertFalse(session.loadingOlder.value)
+                )
+                respondWithError = true
+                session.loadOlder()
+                assertFalse(session.state.value.hasMoreOlder)
+                assertFalse(session.loadingOlder.value)
+            } finally {
+                session.stop()
+            }
         }
 
     @Test
@@ -295,52 +302,264 @@ class ChatSessionPaginationTest {
                     now = { 1000L },
                 )
 
-            session.onMessage(
-                Envelope.of(
-                    MsgType.AGENT_HISTORY,
-                    AgentHistory(
-                        agentId = "m:a",
-                        epoch = "ep-1",
-                        entries = listOf(entry(3)),
-                        liveFromSeq = 0,
-                        hasMoreOlder = true,
-                        oldestEntryIndex = 1,
-                        hasEarlierHistory = true,
-                        historyBefore = "cursor-1",
+            try {
+                session.onMessage(
+                    Envelope.of(
+                        MsgType.AGENT_HISTORY,
+                        AgentHistory(
+                            agentId = "m:a",
+                            epoch = "ep-1",
+                            entries = listOf(entry(3)),
+                            liveFromSeq = 0,
+                            hasMoreOlder = true,
+                            oldestEntryIndex = 1,
+                            hasEarlierHistory = true,
+                            historyBefore = "cursor-1",
+                        ),
                     ),
-                ),
-            )
-            assertTrue(session.state.value.canLoadOlder)
+                )
+                assertTrue(session.state.value.canLoadOlder)
 
-            // 1. Relay SQLite page first (uses beforeEntryIndex, not beforeCursor)
-            session.loadOlder()
-            val req1 = sentRequests[0].body<AgentHistoryOlder>()
-            assertEquals(1, req1.beforeEntryIndex)
-            assertEquals(null, req1.beforeCursor)
-            assertFalse(session.state.value.hasMoreOlder)
-            assertTrue(session.state.value.hasEarlierHistory)
-            assertEquals("cursor-1", session.state.value.historyBefore)
-            assertTrue(session.state.value.canLoadOlder)
+                // 1. Relay SQLite page first (uses beforeEntryIndex, not beforeCursor)
+                session.loadOlder()
+                val req1 = sentRequests[0].body<AgentHistoryOlder>()
+                assertEquals(1, req1.beforeEntryIndex)
+                assertEquals(null, req1.beforeCursor)
+                assertFalse(session.state.value.hasMoreOlder)
+                assertTrue(session.state.value.hasEarlierHistory)
+                assertEquals("cursor-1", session.state.value.historyBefore)
+                assertTrue(session.state.value.canLoadOlder)
 
-            // 2. First pre-compaction earlier-history page (uses beforeCursor only)
-            session.loadOlder()
-            val req2 = sentRequests[1].body<AgentHistoryOlder>()
-            assertEquals(null, req2.beforeSeq)
-            assertEquals(null, req2.beforeEntryIndex)
-            assertEquals("cursor-1", req2.beforeCursor)
-            assertEquals("cursor-0", session.state.value.historyBefore)
-            assertEquals(listOf("msg-1", "msg-2", "msg-3"), session.state.value.items.map { (it as UserMsg).text })
+                // 2. First pre-compaction earlier-history page (uses beforeCursor only)
+                session.loadOlder()
+                val req2 = sentRequests[1].body<AgentHistoryOlder>()
+                assertEquals(null, req2.beforeSeq)
+                assertEquals(null, req2.beforeEntryIndex)
+                assertEquals("cursor-1", req2.beforeCursor)
+                assertEquals("cursor-0", session.state.value.historyBefore)
+                assertEquals(listOf("msg-1", "msg-2", "msg-3"), session.state.value.items.map { (it as UserMsg).text })
 
-            // 3. Final earlier-history page reaches beginning
-            session.loadOlder()
-            val req3 = sentRequests[2].body<AgentHistoryOlder>()
-            assertEquals("cursor-0", req3.beforeCursor)
-            assertFalse(session.state.value.hasEarlierHistory)
-            assertFalse(session.state.value.canLoadOlder)
-            assertEquals(listOf("msg-0", "msg-1", "msg-2", "msg-3"), session.state.value.items.map { (it as UserMsg).text })
+                // 3. Final earlier-history page reaches beginning
+                session.loadOlder()
+                val req3 = sentRequests[2].body<AgentHistoryOlder>()
+                assertEquals("cursor-0", req3.beforeCursor)
+                assertFalse(session.state.value.hasEarlierHistory)
+                assertFalse(session.state.value.canLoadOlder)
+                assertEquals(listOf("msg-0", "msg-1", "msg-2", "msg-3"), session.state.value.items.map { (it as UserMsg).text })
 
-            // 4. Subsequent loadOlder is a no-op
-            session.loadOlder()
-            assertEquals(3, sentRequests.size)
+                // 4. Subsequent loadOlder is a no-op
+                session.loadOlder()
+                assertEquals(3, sentRequests.size)
+            } finally {
+                session.stop()
+            }
+        }
+
+    @Test
+    fun loadOlderIgnoresStaleOkAndErrorRepliesAfterMidFetchEpochChange() =
+        runTest {
+            var pendingReply = CompletableDeferred<WsReply>()
+            val conn =
+                object : ChatSocketConnection {
+                    override val state: StateFlow<ConnState> = MutableStateFlow(ConnState.Connected)
+                    override val messages: Flow<Envelope> = MutableSharedFlow()
+                    override val isConnected: Boolean = true
+
+                    override fun send(env: Envelope): Boolean = true
+
+                    override suspend fun request(
+                        env: Envelope,
+                        timeoutMs: Long,
+                    ): WsReply = pendingReply.await()
+                }
+            val delivery =
+                ChatDeliveryPolicy(
+                    scope = this,
+                    platform = noopPlatform(),
+                    isWsConnected = { true },
+                    requestWs = { WsReply.Timeout },
+                    httpSendMessage = { ApiResult.Network(RuntimeException("noop")) },
+                    newId = { "del-1" },
+                    now = { 1000L },
+                    sealText = { _, text, _ -> dev.j3pf.rp.protocol.TextOrSealed.Clear(text) },
+                )
+            val session =
+                ChatSession(
+                    agentId = "m:a",
+                    scope = this,
+                    platform = noopPlatform(),
+                    connection = conn,
+                    deliveryPolicy = delivery,
+                    newId = { "req-1" },
+                    now = { 1000L },
+                )
+
+            try {
+                // 1. Stale WsReply.Ok after epoch moves ep-1 -> ep-2 must not prepend ep-1 or clear ep-2 pagination.
+                session.onMessage(
+                    Envelope.of(
+                        MsgType.AGENT_HISTORY,
+                        AgentHistory(
+                            agentId = "m:a",
+                            epoch = "ep-1",
+                            entries = listOf(entry(2)),
+                            liveFromSeq = 0,
+                            hasMoreOlder = true,
+                            oldestEntryIndex = 2,
+                        ),
+                    ),
+                )
+                val firstLoad = launch { session.loadOlder() }
+                runCurrent()
+                assertTrue(session.loadingOlder.value)
+
+                session.onMessage(
+                    Envelope.of(
+                        MsgType.AGENT_HISTORY,
+                        AgentHistory(
+                            agentId = "m:a",
+                            epoch = "ep-2",
+                            entries = listOf(entry(20)),
+                            liveFromSeq = 0,
+                            hasMoreOlder = true,
+                            oldestEntryIndex = 5,
+                            hasEarlierHistory = true,
+                            historyBefore = "ep2-cursor",
+                        ),
+                    ),
+                )
+                pendingReply.complete(
+                    WsReply.Ok(
+                        Envelope.of(
+                            MsgType.AGENT_HISTORY_PAGE,
+                            AgentHistoryPage(
+                                agentId = "m:a",
+                                epoch = "ep-1",
+                                entries = listOf(entry(0), entry(1)),
+                                hasMoreOlder = false,
+                            ),
+                            re = "req-1",
+                        ),
+                    ),
+                )
+                firstLoad.join()
+
+                assertEquals("ep-2", session.state.value.epoch)
+                assertEquals(listOf("msg-20"), session.state.value.items.map { (it as UserMsg).text })
+                assertTrue(session.state.value.hasMoreOlder)
+                assertTrue(session.state.value.hasEarlierHistory)
+                assertEquals("ep2-cursor", session.state.value.historyBefore)
+
+                // 2. Stale WsReply.Error after epoch moves ep-2 -> ep-3 must not wipe ep-3 pagination.
+                pendingReply = CompletableDeferred()
+                val secondLoad = launch { session.loadOlder() }
+                runCurrent()
+                session.onMessage(
+                    Envelope.of(
+                        MsgType.AGENT_HISTORY,
+                        AgentHistory(
+                            agentId = "m:a",
+                            epoch = "ep-3",
+                            entries = listOf(entry(30)),
+                            liveFromSeq = 0,
+                            hasMoreOlder = true,
+                            oldestEntryIndex = 8,
+                            hasEarlierHistory = true,
+                            historyBefore = "ep3-cursor",
+                        ),
+                    ),
+                )
+                pendingReply.complete(WsReply.Error("bad_request", "stale epoch"))
+                secondLoad.join()
+
+                assertEquals("ep-3", session.state.value.epoch)
+                assertTrue(session.state.value.hasMoreOlder)
+                assertTrue(session.state.value.hasEarlierHistory)
+                assertEquals("ep3-cursor", session.state.value.historyBefore)
+            } finally {
+                session.stop()
+            }
+        }
+
+    @Test
+    fun loadOlderIgnoresStaleEarlierHistoryRepliesWhenCursorChangesInSameEpoch() =
+        runTest {
+            var pendingReply = CompletableDeferred<WsReply>()
+            val conn =
+                object : ChatSocketConnection {
+                    override val state: StateFlow<ConnState> = MutableStateFlow(ConnState.Connected)
+                    override val messages: Flow<Envelope> = MutableSharedFlow()
+                    override val isConnected: Boolean = true
+
+                    override fun send(env: Envelope): Boolean = true
+
+                    override suspend fun request(
+                        env: Envelope,
+                        timeoutMs: Long,
+                    ): WsReply = pendingReply.await()
+                }
+            val delivery =
+                ChatDeliveryPolicy(
+                    scope = this,
+                    platform = noopPlatform(),
+                    isWsConnected = { true },
+                    requestWs = { WsReply.Timeout },
+                    httpSendMessage = { ApiResult.Network(RuntimeException("noop")) },
+                    newId = { "del-1" },
+                    now = { 1000L },
+                    sealText = { _, text, _ -> dev.j3pf.rp.protocol.TextOrSealed.Clear(text) },
+                )
+            val session =
+                ChatSession(
+                    agentId = "m:a",
+                    scope = this,
+                    platform = noopPlatform(),
+                    connection = conn,
+                    deliveryPolicy = delivery,
+                    newId = { "req-1" },
+                    now = { 1000L },
+                )
+
+            try {
+                session.onMessage(
+                    Envelope.of(
+                        MsgType.AGENT_HISTORY,
+                        AgentHistory(
+                            agentId = "m:a",
+                            epoch = "ep-1",
+                            entries = listOf(entry(5)),
+                            liveFromSeq = 0,
+                            hasMoreOlder = false,
+                            hasEarlierHistory = true,
+                            historyBefore = "cursor-old",
+                        ),
+                    ),
+                )
+                val load = launch { session.loadOlder() }
+                runCurrent()
+
+                // Same epoch, refreshed cursor from full history resync
+                session.onMessage(
+                    Envelope.of(
+                        MsgType.AGENT_HISTORY,
+                        AgentHistory(
+                            agentId = "m:a",
+                            epoch = "ep-1",
+                            entries = listOf(entry(5), entry(6)),
+                            liveFromSeq = 0,
+                            hasMoreOlder = false,
+                            hasEarlierHistory = true,
+                            historyBefore = "cursor-new",
+                        ),
+                    ),
+                )
+                pendingReply.complete(WsReply.Error("not_found", "old cursor expired"))
+                load.join()
+
+                assertTrue(session.state.value.hasEarlierHistory)
+                assertEquals("cursor-new", session.state.value.historyBefore)
+            } finally {
+                session.stop()
+            }
         }
 }

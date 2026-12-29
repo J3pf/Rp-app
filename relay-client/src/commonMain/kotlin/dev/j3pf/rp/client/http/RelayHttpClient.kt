@@ -89,7 +89,7 @@ class RelayHttpClient(
             .map { it.devices.filterNot { d -> d.revoked } }
 
     suspend fun revokeDevice(id: String): ApiResult<OkResponse> =
-        authed("DELETE", "/v1/devices/${encodePathSegment(id)}", null, OkResponse.serializer())
+        authed("DELETE", "/v1/devices/${encodePathSegment(id)}", null, OkResponse.serializer(), RelayHttpTimeout.QUICK)
 
     // ───────────────────────────── Máquinas ─────────────────────────────
 
@@ -119,10 +119,18 @@ class RelayHttpClient(
         b: String,
         before: Long? = null,
         limit: Int = 50,
+        beforeCommId: String? = null,
     ): ApiResult<MeshConversationResponse> =
         authed(
             "GET",
-            queryPath("/v1/mesh/conversation", "a" to a, "b" to b, "before" to before?.toString(), "limit" to limit.toString()),
+            queryPath(
+                "/v1/mesh/conversation",
+                "a" to a,
+                "b" to b,
+                "before" to before?.toString(),
+                "limit" to limit.toString(),
+                "beforeCommId" to beforeCommId?.trim()?.takeIf { it.isNotEmpty() },
+            ),
             null,
             MeshConversationResponse.serializer(),
         )

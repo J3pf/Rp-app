@@ -170,8 +170,20 @@ class RelayHttpClientTest {
                 ),
                 requests.map { it.body },
             )
-            assertTrue(requests.take(7).all { it.timeout == RelayHttpTimeout.DEFAULT })
-            assertTrue(requests.takeLast(2).all { it.timeout == RelayHttpTimeout.QUICK })
+            assertEquals(
+                listOf(
+                    RelayHttpTimeout.DEFAULT,
+                    RelayHttpTimeout.DEFAULT,
+                    RelayHttpTimeout.DEFAULT,
+                    RelayHttpTimeout.QUICK,
+                    RelayHttpTimeout.DEFAULT,
+                    RelayHttpTimeout.DEFAULT,
+                    RelayHttpTimeout.DEFAULT,
+                    RelayHttpTimeout.QUICK,
+                    RelayHttpTimeout.QUICK,
+                ),
+                requests.map { it.timeout },
+            )
         }
 
     @Test
@@ -238,6 +250,8 @@ class RelayHttpClientTest {
                 ).value.nextBefore,
             )
             client.getMeshConversation("a", "b")
+            client.getMeshConversation("a", "b", before = 55L, limit = 25, beforeCommId = "comm 1/2")
+            client.getMeshConversation("a", "b", before = 55L, limit = 25, beforeCommId = "   ")
             client.getMeshAgentComms("agent a/b", 7)
             assertEquals(
                 listOf(
@@ -248,6 +262,8 @@ class RelayHttpClientTest {
                     "/v1/mesh",
                     "/v1/mesh/conversation?a=agent+a&b=agent%2Fb&before=100&limit=12",
                     "/v1/mesh/conversation?a=a&b=b&limit=50",
+                    "/v1/mesh/conversation?a=a&b=b&before=55&limit=25&beforeCommId=comm+1%2F2",
+                    "/v1/mesh/conversation?a=a&b=b&before=55&limit=25",
                     "/v1/mesh/agents/agent%20a%2Fb/comms?limit=7",
                 ),
                 requests.map { it.url.removePrefix("https://first") },

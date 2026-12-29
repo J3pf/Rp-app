@@ -6,11 +6,14 @@ import dev.j3pf.rp.data.net.WsReply
 import dev.j3pf.rp.protocol.AgentSubscribe
 import dev.j3pf.rp.protocol.Envelope
 import dev.j3pf.rp.protocol.MsgType
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -306,5 +309,44 @@ class ChatSyncPolicyTest {
                 policy.onHistoryReceived()
                 assertFalse(isSyncing.value)
             }
+        }
+
+    @Test
+    fun stopInvalidatesInFlightSubscribeRetryBeforeNextAttempt() =
+        runTest {
+            var attempts = 0
+            val delayStarted = CompletableDeferred<Unit>()
+            val resumeDelay = CompletableDeferred<Unit>()
+            val isSyncing = MutableStateFlow(false)
+
+            val policy =
+                ChatSyncPolicy(
+                    agentId = "agent-1",
+                    scope = this,
+                    requestWs = {
+                        attempts++
+                        WsReply.Timeout
+                    },
+                    newId = { "id-$attempts" },
+                    getState = { ChatState() },
+                    isSyncing = { isSyncing.value },
+                    setSyncing = { isSyncing.value = it },
+                    delayMs = {
+                        delayStarted.complete(Unit)
+                        resumeDelay.await()
+                    },
+                )
+
+            val subJob = launch { policy.subscribe() }
+            delayStarted.await()
+            assertEquals(1, attempts)
+
+            // Stop while subscribe() is suspended in retry delay
+            policy.stop()
+            resumeDelay.complete(Unit)
+            runCurrent()
+            subJob.join()
+
+            assertEquals(1, attempts, "stop() must bump subscribeGeneration so waking retry never re-subscribes")
         }
 }

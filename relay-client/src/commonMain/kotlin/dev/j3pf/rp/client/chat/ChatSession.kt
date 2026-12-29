@@ -18,6 +18,8 @@ import dev.j3pf.rp.protocol.Prompt
 import dev.j3pf.rp.protocol.UserMessageAck
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,13 +54,14 @@ class ChatSession(
     private val _rejectedAcks = MutableSharedFlow<UserMessageAck>(extraBufferCapacity = 16)
     val rejectedAcks: SharedFlow<UserMessageAck> = _rejectedAcks.asSharedFlow()
     private val olderLock = RelayLock()
+    private val sessionScope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
 
     private var job: Job? = null
 
     val syncPolicy =
         ChatSyncPolicy(
             agentId = agentId,
-            scope = scope,
+            scope = sessionScope,
             requestWs = { connection.request(it) },
             newId = newId,
             getState = { _state.value },
@@ -73,7 +76,7 @@ class ChatSession(
             updateState = { transform -> _state.update(transform) },
             onHistory = { h, epochChanged -> platform.persistHistory(agentId, h, epochChanged) },
             onPersistEvent = { ev -> platform.persistEvent(agentId, ev) },
-            onResyncNeeded = { scope.launch { subscribe() } },
+            onResyncNeeded = { sessionScope.launch { subscribe() } },
             onHistoryApplied = {
                 syncPolicy.onHistoryReceived()
                 _historySnapshots.tryEmit(_state.value)
@@ -81,12 +84,13 @@ class ChatSession(
             onSyncingResolved = { _syncing.value = false },
             onRejectedAck = { ack -> _rejectedAcks.tryEmit(ack) },
             now = now,
-            scope = scope,
+            scope = sessionScope,
         )
 
     fun start() {
+        job?.cancel()
         job =
-            scope.launch {
+            sessionScope.launch {
                 loadPersisted()
                 launch { connection.messages.collect { onMessage(it) } }
                 launch { promptFlow(agentId).collect { list -> list.forEach(::onPromptOpened) } }
@@ -100,9 +104,10 @@ class ChatSession(
 
     fun stop() {
         dispatcher.flushPending()
+        syncPolicy.stop()
         job?.cancel()
         job = null
-        syncPolicy.cancelSyncTimeout()
+        sessionScope.cancel()
         if (connection.isConnected) {
             connection.send(Envelope.of(MsgType.AGENT_UNSUBSCRIBE, AgentRef(agentId)))
         }
@@ -119,11 +124,11 @@ class ChatSession(
     }
 
     fun refresh() {
-        scope.launch { subscribe() }
+        sessionScope.launch { subscribe() }
     }
 
     fun requestLoadOlder() {
-        scope.launch { loadOlder() }
+        sessionScope.launch { loadOlder() }
     }
 
     suspend fun loadOlder() {
@@ -182,18 +187,24 @@ class ChatSession(
                                 } else {
                                     page
                                 }
-                            _state.update { current -> ChatReducer.prependOlderHistory(current, effectivePage, ts) }
+                            _state.update { current ->
+                                if (current.epoch != st.epoch) return@update current
+                                if (canPageEarlier && current.historyBefore != st.historyBefore) return@update current
+                                ChatReducer.prependOlderHistory(current, effectivePage, ts)
+                            }
                         }
                     }
                 }
 
                 is WsReply.Error -> {
                     if (reply.code == "bad_request" || reply.code == "not_found") {
-                        _state.update {
+                        _state.update { current ->
+                            if (current.epoch != st.epoch) return@update current
                             if (canPageEarlier) {
-                                it.copy(hasEarlierHistory = false, historyBefore = null)
+                                if (current.historyBefore != st.historyBefore) return@update current
+                                current.copy(hasEarlierHistory = false, historyBefore = null)
                             } else {
-                                it.copy(hasMoreOlder = false)
+                                current.copy(hasMoreOlder = false)
                             }
                         }
                     }

@@ -6,6 +6,8 @@ import dev.j3pf.rp.data.secure.Session
 import dev.j3pf.rp.protocol.HealthResponse
 import dev.j3pf.rp.protocol.OkResponse
 import dev.j3pf.rp.protocol.PairDeviceResponse
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class PushRegistrationResult {
     OK,
@@ -33,11 +35,8 @@ class SessionPolicy(
         endpointKind: String = Session.ENDPOINT_RELAY,
         fingerprint: String? = null,
     ): PairResult {
-        val rawFingerprint = fingerprint?.trim()
-        val pinned = rawFingerprint?.takeIf { it.isNotEmpty() }
-        if (endpointKind == Session.ENDPOINT_DIRECT &&
-            ((rawFingerprint != null && pinned == null) || (pinned != null && pinned.length != 22))
-        ) {
+        val pinned = fingerprint?.trim()?.takeIf { it.isNotEmpty() }
+        if (endpointKind == Session.ENDPOINT_DIRECT && (pinned == null || pinned.length != DIRECT_FINGERPRINT_LENGTH)) {
             return PairResult.Failure("La huella del endpoint no es válida: vuelve a escanear el QR desde /rp serve")
         }
         val url = normalizeUrl(rawUrl) ?: return PairResult.Failure("URL del relay no válida (debe ser https://…)")
@@ -76,7 +75,7 @@ class SessionPolicy(
 
         val previous = platform.currentSession()
         if (previous != null) {
-            runCatching { revokeDevice(previous.deviceId) }
+            revokeBestEffort(previous.deviceId)
             platform.clearLocalSession()
         }
         val nextSession =
@@ -175,11 +174,30 @@ class SessionPolicy(
 
     suspend fun logout() {
         val s = platform.currentSession()
-        if (s != null) runCatching { revokeDevice(s.deviceId) }
+        if (s != null) {
+            revokeBestEffort(s.deviceId)
+        }
         platform.stopDirectPush()
         platform.clearLocalSession()
         platform.clearCredentialsAndSettings()
         platform.onSessionCleared()
+    }
+
+    private suspend fun revokeBestEffort(deviceId: String) {
+        try {
+            withTimeoutOrNull(REVOKE_TIMEOUT_MS) {
+                revokeDevice(deviceId)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Best-effort revocation: continue cleanup if the previous endpoint is unreachable.
+        }
+    }
+
+    companion object {
+        const val DIRECT_FINGERPRINT_LENGTH = 22
+        const val REVOKE_TIMEOUT_MS = 3_000L
     }
 }
 

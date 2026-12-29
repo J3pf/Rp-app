@@ -175,7 +175,7 @@ class UrlSessionRelayTransport : RelayHttpTransport {
                     }
                     else -> {
                         val response = task.response as NSHTTPURLResponse
-                        val contentType = response.allHeaderFields["Content-Type"] as? String
+                        val contentType = response.valueForHTTPHeaderField(CONTENT_TYPE_HEADER)
                         ApiResult.Ok(
                             RelayHttpBinaryResponse(
                                 code = response.statusCode.toInt(),

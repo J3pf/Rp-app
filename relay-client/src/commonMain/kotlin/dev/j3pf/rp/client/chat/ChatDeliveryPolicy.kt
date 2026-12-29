@@ -21,6 +21,9 @@ import dev.j3pf.rp.protocol.UserMessageAck
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 
@@ -58,9 +61,13 @@ class ChatDeliveryPolicy(
      * sending before writing to the outbox or touching the network.
      */
     private val sealTextResult: ((agentId: String, text: String, clientMsgId: String) -> TextSealResult)? = null,
+    /** Optional hook invoked when [flushOutbox] receives a rejected HTTP [UserMessageAck]. */
+    private val onOutboxRejected: (suspend (UserMessage, UserMessageAck) -> Unit)? = null,
 ) {
     private val attemptLock = RelayLock()
     private val outboxAttempts = mutableMapOf<String, Int>()
+    private val _rejectedOutboxAcks = MutableSharedFlow<UserMessageAck>(extraBufferCapacity = 16)
+    val rejectedOutboxAcks: SharedFlow<UserMessageAck> = _rejectedOutboxAcks.asSharedFlow()
 
     suspend fun send(
         agentId: String,
@@ -330,8 +337,20 @@ class ChatDeliveryPolicy(
             }
             when (val r = httpSendMessage(msg)) {
                 is ApiResult.Ok -> {
-                    platform.deleteOutbox(item.clientMsgId)
-                    clearOutboxAttempt(item.clientMsgId)
+                    val ack = decodeHttpAck(r.value)
+                    if (ack != null && ack.isFailure) {
+                        _rejectedOutboxAcks.tryEmit(ack)
+                        if (onOutboxRejected != null) {
+                            onOutboxRejected.invoke(msg, ack)
+                            platform.deleteOutbox(item.clientMsgId)
+                            clearOutboxAttempt(item.clientMsgId)
+                        } else if (!recordRetryableFailure(item.clientMsgId)) {
+                            allDone = false
+                        }
+                    } else {
+                        platform.deleteOutbox(item.clientMsgId)
+                        clearOutboxAttempt(item.clientMsgId)
+                    }
                 }
 
                 is ApiResult.Http -> {

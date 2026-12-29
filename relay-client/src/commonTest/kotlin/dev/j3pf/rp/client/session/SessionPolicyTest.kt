@@ -8,6 +8,9 @@ import dev.j3pf.rp.protocol.HealthResponse
 import dev.j3pf.rp.protocol.OkResponse
 import dev.j3pf.rp.protocol.PairDeviceResponse
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -40,6 +43,7 @@ class SessionPolicyTest {
         var pairError: Throwable? = null
         var pushError: Throwable? = null
         var revokeError: Throwable? = null
+        var revokeDelayMs: Long = 0L
         val policy =
             SessionPolicy(
                 normalizeUrl = { raw ->
@@ -64,6 +68,7 @@ class SessionPolicyTest {
                 },
                 revokeDevice = { id ->
                     events += "revoke:$id"
+                    if (revokeDelayMs > 0L) delay(revokeDelayMs)
                     revokeError?.let { throw it }
                     ApiResult.Http(503, "ignored")
                 },
@@ -415,7 +420,7 @@ class SessionPolicyTest {
     @Test
     fun logoutRevocationIsBestEffortThenStopsClearsAndWipesInOriginalOrder() =
         runTest {
-            for (error in listOf(null, IllegalStateException("offline"), CancellationException("cancel"))) {
+            for (error in listOf(null, IllegalStateException("offline"))) {
                 val f = Fixture().apply { revokeError = error }
                 f.policy.logout()
                 assertEquals(
@@ -434,6 +439,37 @@ class SessionPolicyTest {
                 assertNull(f.session)
                 println("T3_POLICY logout:${f.events};session=${f.session}")
             }
+        }
+
+    @Test
+    fun revocationCancellationPropagatesInLogoutAndPairWithoutWipingOldSession() =
+        runTest {
+            val logoutFixture = Fixture().apply { revokeError = CancellationException("cancel") }
+            assertFailsWith<CancellationException> { logoutFixture.policy.logout() }
+            logoutFixture.assertUntouched()
+
+            val pairFixture = Fixture().apply { revokeError = CancellationException("cancel") }
+            assertFailsWith<CancellationException> { pairFixture.policy.pair("https://new", "ABCDEF") }
+            pairFixture.assertUntouched()
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun stalledRevocationTimesOutQuicklyDuringRepairAndLogout() =
+        runTest {
+            val repairFixture = Fixture().apply { revokeDelayMs = 60_000L }
+            val startRepair = currentTime
+            assertEquals(PairResult.Success, repairFixture.policy.pair("https://new", "ABCDEF"))
+            val repairElapsed = currentTime - startRepair
+            assertEquals(SessionPolicy.REVOKE_TIMEOUT_MS, repairElapsed)
+            assertEquals("new", assertNotNull(repairFixture.session).relayId)
+
+            val logoutFixture = Fixture().apply { revokeDelayMs = 60_000L }
+            val startLogout = currentTime
+            logoutFixture.policy.logout()
+            val logoutElapsed = currentTime - startLogout
+            assertEquals(SessionPolicy.REVOKE_TIMEOUT_MS, logoutElapsed)
+            assertNull(logoutFixture.session)
         }
 
     @Test
@@ -493,24 +529,14 @@ class SessionPolicyTest {
         }
 
     @Test
-    fun pairingWithADirectEndpointSupportsUnpinnedClearModeAndRejectsMalformedFingerprints() = runTest {
-        val unpinned = Fixture()
-        assertEquals(PairResult.Success, unpinned.policy.pair("https://direct.example", "ABCD2345", Session.ENDPOINT_DIRECT, null))
-        assertEquals(Session.ENDPOINT_DIRECT, unpinned.session?.endpointKind)
-        assertEquals(null, unpinned.session?.fingerprint)
-        assertTrue(unpinned.session?.isDirect == true)
-
-        val rejectedEmpty = Fixture()
-        val emptyFailure = rejectedEmpty.policy.pair("https://direct.example", "ABCD2345", Session.ENDPOINT_DIRECT, "")
-        assertTrue(emptyFailure is PairResult.Failure)
-        assertTrue((emptyFailure as PairResult.Failure).message.contains("huella"))
-        assertTrue(rejectedEmpty.events.none { it.startsWith("pair:") })
-
-        val rejectedShort = Fixture()
-        val shortFailure = rejectedShort.policy.pair("https://direct.example", "ABCD2345", Session.ENDPOINT_DIRECT, "short")
-        assertTrue(shortFailure is PairResult.Failure)
-        assertTrue((shortFailure as PairResult.Failure).message.contains("huella"))
-        assertTrue(rejectedShort.events.none { it.startsWith("pair:") })
+    fun pairingWithADirectEndpointRequiresValid22CharFingerprint() = runTest {
+        for (invalid in listOf(null, "", "   ", "short", "a".repeat(21), "a".repeat(23))) {
+            val rejected = Fixture()
+            val failure = rejected.policy.pair("https://direct.example", "ABCD2345", Session.ENDPOINT_DIRECT, invalid)
+            assertTrue(failure is PairResult.Failure, "Direct pairing must reject fingerprint=$invalid")
+            assertTrue(failure.message.contains("huella"))
+            assertTrue(rejected.events.none { it.startsWith("pair:") })
+        }
 
         val accepted = Fixture()
         assertEquals(PairResult.Success, accepted.policy.pair("https://direct.example", "ABCD2345", Session.ENDPOINT_DIRECT, "qLNV4haRjb3tLsm-JOmlOP"))

@@ -1045,4 +1045,112 @@ class ChatDeliveryPolicyTest {
             assertEquals(0, httpCalls, "Refused send must never transmit over HTTP")
             assertTrue(state.items.isEmpty(), "Refused send must not insert an optimistic local message")
         }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun flushOutboxRetainsRejectedAckWithoutHandlerEmitsRejectionAndPrunesAtMaxAttempts() =
+        runTest {
+            val platform = TestChatPlatform()
+            val msg = UserMessage(agentId = "agent-1", clientMsgId = "rej-1", text = TextOrSealed.Clear("hello"))
+            platform.putOutbox("relay-1", msg, 1_000L)
+            val observedRejections = mutableListOf<UserMessageAck>()
+
+            val policy =
+                ChatDeliveryPolicy(
+                    scope = this,
+                    platform = platform,
+                    isWsConnected = { false },
+                    requestWs = { WsReply.NotConnected },
+                    httpSendMessage = { m ->
+                        ApiResult.Ok(
+                            JsonObject(
+                                mapOf(
+                                    "clientMsgId" to JsonPrimitive(m.clientMsgId),
+                                    "disposition" to JsonPrimitive("rejected"),
+                                    "error" to JsonPrimitive("agent_busy"),
+                                ),
+                            ),
+                        )
+                    },
+                    newId = { "id" },
+                    now = { 1_000L },
+                    maxOutboxAttempts = 3,
+                )
+
+            val collector = launch { policy.rejectedOutboxAcks.collect { observedRejections += it } }
+            runCurrent()
+            try {
+                // Attempts 1 & 2: must NOT silently delete outbox entry or report allDone=true
+                assertFalse(policy.flushOutbox("relay-1"))
+                assertTrue(platform.outbox.containsKey("rej-1"))
+                assertFalse(policy.flushOutbox("relay-1"))
+                assertTrue(platform.outbox.containsKey("rej-1"))
+
+                // Attempt 3 reaches maxOutboxAttempts and prunes the entry
+                assertTrue(policy.flushOutbox("relay-1"))
+                assertFalse(platform.outbox.containsKey("rej-1"))
+
+                runCurrent()
+                assertEquals(3, observedRejections.size)
+                assertTrue(observedRejections.all { it.clientMsgId == "rej-1" && it.isFailure && it.error == "agent_busy" })
+            } finally {
+                collector.cancelAndJoin()
+            }
+        }
+
+    @Test
+    fun flushOutboxNotifiesOnOutboxRejectedBeforeRemovingAndDeletesAcceptedAcksNormally() =
+        runTest {
+            val platform = TestChatPlatform()
+            val rejectedMsg = UserMessage(agentId = "agent-1", clientMsgId = "rej-2", text = TextOrSealed.Clear("bad"))
+            val acceptedMsg = UserMessage(agentId = "agent-1", clientMsgId = "ok-2", text = TextOrSealed.Clear("good"))
+            platform.putOutbox("relay-1", rejectedMsg, 1_000L)
+            platform.putOutbox("relay-1", acceptedMsg, 2_000L)
+
+            val callbacks = mutableListOf<Pair<UserMessage, UserMessageAck>>()
+            var stillInOutboxDuringCallback = false
+
+            val policy =
+                ChatDeliveryPolicy(
+                    scope = this,
+                    platform = platform,
+                    isWsConnected = { false },
+                    requestWs = { WsReply.NotConnected },
+                    httpSendMessage = { m ->
+                        if (m.clientMsgId == "rej-2") {
+                            ApiResult.Ok(
+                                JsonObject(
+                                    mapOf(
+                                        "clientMsgId" to JsonPrimitive(m.clientMsgId),
+                                        "disposition" to JsonPrimitive("rejected"),
+                                        "error" to JsonPrimitive("interactive_unavailable"),
+                                    ),
+                                ),
+                            )
+                        } else {
+                            ApiResult.Ok(
+                                JsonObject(
+                                    mapOf(
+                                        "clientMsgId" to JsonPrimitive(m.clientMsgId),
+                                        "disposition" to JsonPrimitive("accepted"),
+                                    ),
+                                ),
+                            )
+                        }
+                    },
+                    newId = { "id" },
+                    now = { 1_000L },
+                    onOutboxRejected = { msg, ack ->
+                        stillInOutboxDuringCallback = platform.outbox.containsKey(msg.clientMsgId)
+                        callbacks += msg to ack
+                    },
+                )
+
+            assertTrue(policy.flushOutbox("relay-1"))
+            assertTrue(stillInOutboxDuringCallback, "Outbox entry must be deleted only after onOutboxRejected completes")
+            assertEquals(1, callbacks.size)
+            assertEquals("rej-2", callbacks.single().first.clientMsgId)
+            assertEquals("interactive_unavailable", callbacks.single().second.error)
+            assertTrue(platform.outbox.isEmpty())
+        }
 }

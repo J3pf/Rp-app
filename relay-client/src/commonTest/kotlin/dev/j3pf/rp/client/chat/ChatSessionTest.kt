@@ -13,12 +13,15 @@ import dev.j3pf.rp.protocol.Envelope
 import dev.j3pf.rp.protocol.MsgType
 import dev.j3pf.rp.protocol.UserMessage
 import dev.j3pf.rp.protocol.UserMessageAck
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
@@ -298,6 +301,64 @@ class ChatSessionTest {
                 assertTrue(conn.sent.any { it.t == MsgType.AGENT_ABORT })
             } finally {
                 session.stop()
+                coroutineContext.cancelChildren()
+            }
+        }
+
+    @Test
+    fun stopCancelsInFlightRefreshSubscribesAndPreventsResubscribingClosedAgent() =
+        runTest {
+            val platform = TestChatPlatform()
+            val conn = TestChatSocketConnection()
+            val firstAttemptStarted = CompletableDeferred<Unit>()
+            var subscribeAttempts = 0
+            conn.replyHandler = { env ->
+                if (env.t == MsgType.AGENT_SUBSCRIBE) {
+                    subscribeAttempts++
+                    firstAttemptStarted.complete(Unit)
+                    WsReply.Timeout
+                } else {
+                    WsReply.Ok(Envelope(t = "ok", re = env.id))
+                }
+            }
+            val delivery =
+                ChatDeliveryPolicy(
+                    scope = this,
+                    platform = platform,
+                    isWsConnected = { conn.isConnected },
+                    requestWs = { conn.request(it) },
+                    httpSendMessage = { ApiResult.Ok(JsonObject(emptyMap())) },
+                    newId = { "sub-id-$subscribeAttempts" },
+                    now = { 1000L },
+                    sealText = { _, text, _ -> dev.j3pf.rp.protocol.TextOrSealed.Clear(text) },
+                )
+
+            val session =
+                ChatSession(
+                    agentId = "agent-closed",
+                    scope = this,
+                    platform = platform,
+                    connection = conn,
+                    deliveryPolicy = delivery,
+                    newId = { "sub-id-$subscribeAttempts" },
+                    now = { 1000L },
+                )
+
+            try {
+                // Launch refresh() on ChatSession's child scope; it times out and enters retry backoff.
+                session.refresh()
+                firstAttemptStarted.await()
+                runCurrent()
+                assertEquals(1, subscribeAttempts)
+
+                // Stop the session while retry delay is pending.
+                session.stop()
+                advanceTimeBy(20_000L)
+                advanceUntilIdle()
+
+                assertEquals(1, subscribeAttempts, "Stopped session must never retry AGENT_SUBSCRIBE for closed agent")
+                assertTrue(conn.sent.any { it.t == MsgType.AGENT_UNSUBSCRIBE })
+            } finally {
                 coroutineContext.cancelChildren()
             }
         }
