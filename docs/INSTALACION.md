@@ -27,7 +27,7 @@ This guide explains how to install the **RP** mobile app on **Android** and **iO
    👉 **[RP App Releases — GitHub](https://github.com/J3pf/Rp-app/releases)**
 2. Download the `direct` APK (Google-free WebSocket push channel) and install it on your phone or via ADB:
    ```bash
-   adb install -r rp-v0.15.1-direct.apk
+   adb install -r rp-v0.16.0-direct.apk
    ```
 
 #### Option B: Build Android APK locally from source

@@ -226,7 +226,7 @@ fun SettingsContent(
     onSelectMessageSpacing: (String) -> Unit = {},
     onSelectMultitaskGrouping: (String) -> Unit = {},
     onToggleShowThinkingByDefault: (Boolean) -> Unit = {},
-    versionName: String = "0.15.1",
+    versionName: String = "0.16.0",
     onRepair: (() -> Unit)? = null,
     showBatterySettings: Boolean = true,
 ) {

@@ -3,6 +3,19 @@
 All notable changes to **Rp-app** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.16.0] - 2026-12-29
+
+### Added
+- **Antigravity (`agy` v1.6.4+) Integration**: Adds `AgyControlSheet` (effort, thinking, execution mode, rename, conversation compact, Brain artifacts `.md`/image viewer), `AgySpawnOptionsCard` (including opt-in `acp` backend, resume, and `--add-dir`), editable `bash`/`run_command` approval (`"Editar y permitir"`), `swarmRole`/`workflowPhase` subagent badges, updated AGY slash catalog, and persisted error notes.
+- **Gentle Shell v0.1.39+ & Profiles v2**: Adds `GentleServerSheet` (`undo`, wake-free expandable `details` + `hold`, per-machine `close_asleep`, `restart_if_idle`), `ProfileQuickSwitchSheet` and `GentleProfileEditorPanel` (Job tabs, `thinkingLevelMap` clamping, parked unsaved drafts, `stale` rebase), session-switch loading banner, and sandboxed iOS `WKWebView` HTML preview alongside Android `WebView`.
+- **Home Triage, Room v5 Resilience & Pre-Compaction Earlier History**: Adds pinned Home Triage ("Te necesitan" + "Con error") with `HomeQuickSendBar`, `FreshInteractionGuard` anti-misclick shield, Room v5 persisted drafts / `HeldDraft` reconnect reconciliation / KMP follow-up queue + Safe Stop / `AgentSeenStore` (`DoneUnseen` with emerald breathing glow), 2-up subagent mini-chips, momentum-safe pre-compaction `agent.history.earlier`, `PromptContext` E2E sealing, `unlimited` `piquota` windows, and live-thinking auto-fold.
+
+### Improved
+- **Android 16/17 (One UI 8/9) Notifications**: Gates `ProgressStyle` with task milestone points strictly on determinate progress (preventing frozen 0% dot bars), adds chronometer title spacing on API 35+, introduces circular project monogram badges on active notifications and an activity-dot counter badge for multi-agent cards with bold per-project lines, compacts `MessagingStyle` sender labels and avatar margins, adds `InboxStyle` stacked settled summaries, and strips flattened inline Markdown headings and truncated links in both `NotificationFactory` and `SpeechTextFormatter`.
+
+### Security & Hardening (4R Audit)
+- Syncs 254 relay protocol fixtures, enforces TOFU pins and fail-closed key reads, hardens iOS storage/biometrics/NSE `enc1`, adds atomic queued-send claims and biometric gates on queued/notification approvals, enforces direct fingerprints and cancel-safe quick revoke, and pins CI workflow SHAs + SHA-256 Android SDK verification.
+
 ## [0.15.1] - 2026-12-23
 
 ### Improved
