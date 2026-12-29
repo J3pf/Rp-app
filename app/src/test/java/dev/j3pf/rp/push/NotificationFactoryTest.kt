@@ -201,7 +201,7 @@ class NotificationFactoryTest {
     }
 
     @Test
-    fun `showWorking publica notificacion ongoing con abrir y cancelWorking la retira`() {
+    fun `showWorking publica notificacion ongoing compacta con proyecto arriba y cancelWorking la retira`() {
         runBlocking {
             val agent =
                 dev.j3pf.rp.protocol.AgentSummary(
@@ -219,26 +219,51 @@ class NotificationFactoryTest {
             val n = shadowOf(nm).getNotification(NotificationFactory.WORKING_TAG, id)
             assertNotNull(n)
             assertTrue((n.flags and Notification.FLAG_ONGOING_EVENT) != 0)
-            assertEquals(listOf("Abrir"), titles(n))
-            assertEquals("Corriendo tests", n.extras.getString(Notification.EXTRA_TITLE))
-            assertEquals("Trazzik · ⎇ feature/live · PC Empresa", n.extras.getString(Notification.EXTRA_SUB_TEXT))
-            assertEquals("Tú: Antigravity request", n.extras.getString(Notification.EXTRA_TEXT))
+            assertTrue(titles(n).isEmpty())
+            assertEquals("Trazzik", n.extras.getString(Notification.EXTRA_TITLE))
+            assertEquals("⎇ feature/live · PC Empresa", n.extras.getString(Notification.EXTRA_SUB_TEXT))
+            assertEquals("Corriendo tests", n.extras.getString(Notification.EXTRA_TEXT))
+            assertEquals("Corriendo tests", n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString())
+            assertNotNull(n.getLargeIcon())
+            assertTrue(n.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+            assertEquals("android.app.Notification\$BigTextStyle", n.extras.getString(Notification.EXTRA_TEMPLATE))
 
             // Repeated call with identical visible fields should be deduplicated (same Notification instance).
             factory.showWorking(agent.copy(lastMessagePreview = "otro preview"))
             val nSame = shadowOf(nm).getNotification(NotificationFactory.WORKING_TAG, id)
             assertTrue(n === nSame)
 
+            // Inline markdown headings, links, and separators in flattened previews are cleaned cleanly.
+            clockMs += NotificationFactory.WORKING_THROTTLE_MS
+            factory.showWorking(
+                agent.copy(
+                    activeTask = "Monitoreo (16:51 UTC) ### 1. [Alerta](https://ex.io) --- detalle",
+                ),
+            )
+            val nCleaned = shadowOf(nm).getNotification(NotificationFactory.WORKING_TAG, id)
+            assertNotNull(nCleaned)
+            assertEquals("Monitoreo (16:51 UTC) · 1. Alerta detalle", nCleaned.extras.getString(Notification.EXTRA_TEXT))
+
             // Cosmetic activeTask changes within 3s throttle window are suppressed, then flush once >=3s elapses.
             clockMs += 500L
             factory.showWorking(agent.copy(activeTask = "Paso intermedio"))
-            assertTrue(n === shadowOf(nm).getNotification(NotificationFactory.WORKING_TAG, id))
+            assertTrue(nCleaned === shadowOf(nm).getNotification(NotificationFactory.WORKING_TAG, id))
 
             clockMs += NotificationFactory.WORKING_THROTTLE_MS
             factory.showWorking(agent.copy(activeTask = "Compilando APK"))
             val nUpdated = shadowOf(nm).getNotification(NotificationFactory.WORKING_TAG, id)
             assertNotNull(nUpdated)
-            assertEquals("Compilando APK", nUpdated.extras.getString(Notification.EXTRA_TITLE))
+            assertEquals("Trazzik", nUpdated.extras.getString(Notification.EXTRA_TITLE))
+            assertEquals("Compilando APK", nUpdated.extras.getString(Notification.EXTRA_TEXT))
+
+            // Determinate progress (todos) shows progress count in title and sets progress bar.
+            clockMs += NotificationFactory.WORKING_THROTTLE_MS
+            factory.showWorking(agent.copy(activeTask = "Compilando APK", todoCompleted = 2, todoTotal = 5))
+            val nTodos = shadowOf(nm).getNotification(NotificationFactory.WORKING_TAG, id)
+            assertNotNull(nTodos)
+            assertEquals("Trazzik · 2/5", nTodos.extras.getString(Notification.EXTRA_TITLE))
+            assertEquals(2, nTodos.extras.getInt(Notification.EXTRA_PROGRESS))
+            assertEquals(5, nTodos.extras.getInt(Notification.EXTRA_PROGRESS_MAX))
 
             factory.cancelWorking("m:s1")
             assertNull(shadowOf(nm).getNotification(NotificationFactory.WORKING_TAG, id))
@@ -275,10 +300,11 @@ class NotificationFactoryTest {
             val id2 = stableId("working:m:s2")
             val unified = shadowOf(nm).getNotification(NotificationFactory.WORKING_TAG, id2)
             assertNotNull(unified)
-            assertTrue(unified.extras.getString(Notification.EXTRA_TITLE)!!.contains("2 agentes activos"))
-            assertTrue(unified.extras.getString(Notification.EXTRA_SUB_TEXT)!!.contains("Trazzik"))
-            assertTrue(unified.extras.getString(Notification.EXTRA_TEXT)!!.contains("RemotePi: Compilando APK"))
-            assertTrue(unified.extras.getString(Notification.EXTRA_TEXT)!!.contains("Trazzik: Analizando escena"))
+            assertEquals("⚡ 2 agentes activos", unified.extras.getString(Notification.EXTRA_TITLE))
+            assertEquals("LUCHO TORRE", unified.extras.getString(Notification.EXTRA_SUB_TEXT))
+            val unifiedBody = unified.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+            assertEquals("RemotePi · Compilando APK\nTrazzik · Analizando escena", unifiedBody)
+            assertNotNull(unified.getLargeIcon())
 
             // When agent2 settles, working notification re-renders for agent1 alone and agent2's working state is cleared.
             factory.showSettled(
@@ -293,7 +319,8 @@ class NotificationFactoryTest {
             val id1 = stableId("working:m:s1")
             val singleRemaining = shadowOf(nm).getNotification(NotificationFactory.WORKING_TAG, id1)
             assertNotNull(singleRemaining)
-            assertEquals("Analizando escena", singleRemaining.extras.getString(Notification.EXTRA_TITLE))
+            assertEquals("Trazzik", singleRemaining.extras.getString(Notification.EXTRA_TITLE))
+            assertEquals("Analizando escena", singleRemaining.extras.getString(Notification.EXTRA_TEXT))
             assertNotNull(shadowOf(nm).getNotification(NotificationFactory.SETTLED_TAG, stableId("settled:m:s2")))
 
             // If agent2 starts working again, its settled notification is removed.
@@ -322,12 +349,12 @@ class NotificationFactoryTest {
             assertNotNull(n)
             // No debe contener JSON crudo {"findings":...}
             val title = n.extras.getString(Notification.EXTRA_TITLE).orEmpty()
+            val text = n.extras.getString(Notification.EXTRA_TEXT).orEmpty()
             assertFalse(title.contains("{\"findings\""))
-            assertFalse(title.contains("{"))
-            // Debe hacer fallback al topic o proyecto
-            assertEquals("Antigravity request", title)
-            assertEquals("Trazzik · ⎇ main · LUCHO TORRE", n.extras.getString(Notification.EXTRA_SUB_TEXT))
-            assertEquals("Tú: Antigravity request", n.extras.getString(Notification.EXTRA_TEXT))
+            assertFalse(text.contains("{"))
+            assertEquals("Trazzik", title)
+            assertEquals("⎇ main · LUCHO TORRE", n.extras.getString(Notification.EXTRA_SUB_TEXT))
+            assertEquals("Antigravity request", text)
 
             factory.cancelWorking("m:trazzik")
         }
@@ -415,8 +442,9 @@ class NotificationFactoryTest {
             assertFalse(title.contains("Secret"))
             assertFalse(subText.contains("secret-branch"))
             assertFalse(text.contains("Secret"))
-            assertEquals("Trabajando en ProjectAlpha…", title)
-            assertEquals("ProjectAlpha · PC Empresa", subText)
+            assertEquals("ProjectAlpha", title)
+            assertEquals("PC Empresa", subText)
+            assertEquals(ctx.getString(R.string.agent_working_desc), text)
 
             factory.cancelWorking("m:redacted-1")
         }
@@ -451,7 +479,8 @@ class NotificationFactoryTest {
             assertNull(shadowOf(nm).getNotification(NotificationFactory.WORKING_TAG, stableId("working:m:rec-1")))
             val remaining = shadowOf(nm).getNotification(NotificationFactory.WORKING_TAG, stableId("working:m:rec-2"))
             assertNotNull(remaining)
-            assertEquals("Task Two", remaining.extras.getString(Notification.EXTRA_TITLE))
+            assertEquals("Beta", remaining.extras.getString(Notification.EXTRA_TITLE))
+            assertEquals("Task Two", remaining.extras.getString(Notification.EXTRA_TEXT))
 
             factory.reconcileWorkingAgents(emptyList())
             assertFalse(factory.hasWorkingAgents())
@@ -538,7 +567,8 @@ class NotificationFactoryTest {
             assertEquals("rp:agent:m:s", msg.person?.key)
             assertEquals("api", msg.person?.name?.toString())
             assertNotNull(msg.person?.icon)
-            assertEquals("PC", n.extras.getCharSequence(android.app.Notification.EXTRA_SUB_TEXT)?.toString())
+            assertEquals("Listo · PC", n.extras.getCharSequence(android.app.Notification.EXTRA_SUB_TEXT)?.toString())
+            assertEquals(0xFF10B981.toInt(), n.color)
             assertTrue(msg.text.toString().contains("Listo."))
             assertFalse(msg.text.toString().contains("```"))
             assertFalse(msg.text.toString().contains("https://"))
@@ -613,6 +643,48 @@ class NotificationFactoryTest {
     }
 
     @Test
+    fun `compactAgentDisplayLabel acorta titulos largos en limite de palabra y omite sufijos sin titulo`() {
+        assertEquals(
+            "Taskflow · Quiero en este…",
+            NotificationFactory.compactAgentDisplayLabel("Taskflow · Quiero en este sistema de optimización de BD"),
+        )
+        assertEquals("Taskflow", NotificationFactory.compactAgentDisplayLabel("Taskflow · Sin título"))
+        assertEquals("Clases Boost CCB 2026", NotificationFactory.compactAgentDisplayLabel("Clases Boost CCB 2026 · Review scripts"))
+        assertEquals("api · Deploy", NotificationFactory.compactAgentDisplayLabel("api · Deploy"))
+    }
+
+    @Test
+    fun `resumen de settled usa InboxStyle listando proyectos terminados`() {
+        runBlocking {
+            factory.showSettled(
+                PushSettledBody(
+                    agentId = "m:a1",
+                    agentLabel = "Taskflow · Quiero en este sistema de optimización",
+                    preview = "Quedaron aplicados los 3 bloques",
+                    machineId = "01MACH",
+                    machineName = "LUCHO TORRE",
+                ),
+            )
+            factory.showSettled(
+                PushSettledBody(
+                    agentId = "m:a2",
+                    agentLabel = "hacknicho · Informe de diagnóstico",
+                    preview = "33/33 PASS verificados",
+                    machineId = "01MACH",
+                    machineName = "LUCHO TORRE",
+                ),
+            )
+            val summary = shadowOf(nm).getNotification(NotificationFactory.SUMMARY_TAG, stableId("summary:settled"))
+            assertNotNull(summary)
+            assertEquals(0xFF10B981.toInt(), summary.color)
+            val lines = summary.extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.map { it.toString() }.orEmpty()
+            assertEquals(2, lines.size)
+            assertTrue(lines.any { it.startsWith("Taskflow: Quedaron aplicados") })
+            assertTrue(lines.any { it.startsWith("hacknicho: 33/33 PASS") })
+        }
+    }
+
+    @Test
     fun `showPrompt with redacted suppresses option buttons confirm actions and RemoteInput reply`() {
         runBlocking {
             // SELECT with options + allowFreeText + redacted=true -> only "Abrir", no option buttons, no RemoteInput.
@@ -653,6 +725,36 @@ class NotificationFactoryTest {
                 shadowOf(nm).getNotification(NotificationFactory.PROMPT_TAG, NotificationFactory.notificationId("01RED-CONFIRM"))
             assertNotNull(confirmRedacted)
             assertEquals(listOf("Abrir"), titles(confirmRedacted))
+        }
+    }
+
+    @Test
+    @Config(sdk = [35])
+    fun `showWorking en API 35 agrega espacio antes del cronometro y reserva ProgressStyle para progreso real`() {
+        runBlocking {
+            val agent =
+                AgentSummary(
+                    agentId = "m:s35",
+                    machineId = "01MACH",
+                    machineName = "LUCHO TORRE",
+                    sessionName = "hacknicho · Monitoreo",
+                    gitBranch = "main",
+                    status = AgentStatus.WORKING,
+                    activeTask = "Revisando alertas",
+                )
+            factory.showWorking(agent)
+            val id = stableId("working:m:s35")
+            val indeterminate = assertNotNull(shadowOf(nm).getNotification(NotificationFactory.WORKING_TAG, id))
+            assertEquals("hacknicho\u00A0\u00A0", indeterminate.extras.getString(Notification.EXTRA_TITLE))
+            assertTrue(indeterminate.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+            assertEquals("android.app.Notification\$BigTextStyle", indeterminate.extras.getString(Notification.EXTRA_TEMPLATE))
+
+            clockMs += NotificationFactory.WORKING_THROTTLE_MS
+            factory.showWorking(agent.copy(todoCompleted = 1, todoTotal = 4))
+            val determinate = assertNotNull(shadowOf(nm).getNotification(NotificationFactory.WORKING_TAG, id))
+            assertEquals("hacknicho · 1/4", determinate.extras.getString(Notification.EXTRA_TITLE))
+            assertFalse(determinate.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+            assertEquals("android.app.Notification\$ProgressStyle", determinate.extras.getString(Notification.EXTRA_TEMPLATE))
         }
     }
 }

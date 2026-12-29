@@ -43,6 +43,20 @@ class SpeechTextFormatterTest {
     }
 
     @Test
+    fun stripsFlattenedInlineHeadingsAndTruncatedLinks() {
+        val flattened =
+            "¡Listo! Ya quedó instalada en tu S25 Ultra (One UI 9). ### Qué se pulió --- En [Notific..."
+        val spoken = sanitizeForSpeech(flattened)
+        assertEquals(
+            "¡Listo! Ya quedó instalada en tu S25 Ultra (One UI 9). Qué se pulió En Notific...",
+            spoken,
+        )
+
+        val truncatedUrl = "Revisá [NotificationFactory.kt](file:///mnt/datos/Notif..."
+        assertEquals("Revisá NotificationFactory.kt", sanitizeForSpeech(truncatedUrl))
+    }
+
+    @Test
     fun truncatesLongReplyCleanlyWithinBudget() {
         val longText = "Primera oración clara y completa. " + "Palabra ".repeat(100)
         val spoken = sanitizeForSpeech(longText, maxChars = 120)

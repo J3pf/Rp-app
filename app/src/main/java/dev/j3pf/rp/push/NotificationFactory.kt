@@ -14,6 +14,9 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.StyleSpan
 import android.util.LruCache
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -86,11 +89,13 @@ class NotificationFactory internal constructor(
     )
 
     private val nm get() = NotificationManagerCompat.from(context)
+    private val avatarBitmapCache = LruCache<String, Bitmap>(32)
     private val avatarIconCache = LruCache<String, IconCompat>(32)
     private val workingLock = Any()
     private val settledLock = Any()
     private val activeWorkingAgents = ConcurrentHashMap<String, AgentSummary>()
     private val activeSettledAgents = ConcurrentHashMap.newKeySet<String>()
+    private val settledSummaryLines = ConcurrentHashMap<String, String>()
     private val activeWorkingNotifIds = ConcurrentHashMap.newKeySet<Int>()
     private val workingOrder = CopyOnWriteArrayList<String>()
     private val workingStartTimes = ConcurrentHashMap<String, Long>()
@@ -178,6 +183,7 @@ class NotificationFactory internal constructor(
         // Si el agente está preguntando no está "terminado": el aviso anterior es basura en la bandeja.
         nm.cancel(SETTLED_TAG, stableId("settled:${p.agentId}"))
         activeSettledAgents.remove(p.agentId)
+        settledSummaryLines.remove(p.agentId)
         pruneOrphanSummaries()
         val s = settings.settings.first()
         val machineName = p.machineName.ifEmpty { "RP" }
@@ -223,7 +229,7 @@ class NotificationFactory internal constructor(
                     }
                 buildAgentMessagingStyle(
                     agentId = p.agentId,
-                    senderLabel = p.agentLabel.ifBlank { contentTitle },
+                    senderLabel = compactAgentDisplayLabel(p.agentLabel, fallback = contentTitle),
                     messageText = spokenText,
                     timestampMs = now,
                 )
@@ -251,9 +257,7 @@ class NotificationFactory internal constructor(
             val remaining = exp - now
             if (remaining > 0) builder.setTimeoutAfter(remaining)
         }
-        if (p.danger == Danger.HIGH) {
-            builder.setColor(DANGER_COLOR_ARGB)
-        }
+        builder.setColor(if (p.danger == Danger.HIGH) DANGER_COLOR_ARGB else ACCENT_COLOR_ARGB)
         val publicTextRes =
             if (p.danger == Danger.HIGH || isPermission) R.string.channel_approvals else R.string.channel_questions
         val publicNotif =
@@ -433,6 +437,155 @@ class NotificationFactory internal constructor(
             .addMessage(messageText, timestampMs, sender)
     }
 
+    private fun buildAgentAvatarBitmap(
+        label: String,
+        agentId: String,
+        badgeSafeOffset: Boolean = true,
+    ): Bitmap {
+        val project = primaryProjectSegment(label)
+        val monogram = agentMonogram(label)
+        val bgColor = AVATAR_PALETTE[stableId(project.ifBlank { agentId }.lowercase()) % AVATAR_PALETTE.size]
+        val cacheKey = "$monogram:$bgColor:$badgeSafeOffset"
+        synchronized(avatarBitmapCache) {
+            avatarBitmapCache.get(cacheKey)?.let { return it }
+        }
+        val sizePx = 128
+        val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val radius = sizePx / 2f
+        val bgPaint =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = bgColor
+                style = Paint.Style.FILL
+            }
+        canvas.drawCircle(radius, radius, radius, bgPaint)
+
+        val ringStroke = sizePx * 0.025f
+        val ringPaint =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(42, 255, 255, 255)
+                style = Paint.Style.STROKE
+                strokeWidth = ringStroke
+            }
+        canvas.drawCircle(radius, radius, radius - ringStroke / 2f, ringPaint)
+
+        val textPaint =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textAlign = Paint.Align.CENTER
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                // Slightly smaller and shifted up-left for MessagingStyle so Android's bottom-right app badge never touches the 2nd letter.
+                textSize =
+                    if (badgeSafeOffset) {
+                        if (monogram.length <= 1) sizePx * 0.40f else sizePx * 0.33f
+                    } else {
+                        if (monogram.length <= 1) sizePx * 0.44f else sizePx * 0.36f
+                    }
+            }
+        val fm = textPaint.fontMetrics
+        val cx = if (badgeSafeOffset) radius - sizePx * 0.07f else radius
+        val cy = if (badgeSafeOffset) radius - sizePx * 0.06f else radius
+        val baseline = cy - (fm.ascent + fm.descent) / 2f
+        canvas.drawText(monogram, cx, baseline, textPaint)
+        synchronized(avatarBitmapCache) {
+            avatarBitmapCache.put(cacheKey, bmp)
+        }
+        return bmp
+    }
+
+    private fun buildMultiWorkingAvatarBitmap(count: Int): Bitmap {
+        val label = count.coerceAtMost(99).toString()
+        val cacheKey = "multi:$label"
+        synchronized(avatarBitmapCache) {
+            avatarBitmapCache.get(cacheKey)?.let { return it }
+        }
+        val sizePx = 128
+        val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val radius = sizePx / 2f
+
+        val bgPaint =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = ACCENT_COLOR_ARGB
+                style = Paint.Style.FILL
+            }
+        canvas.drawCircle(radius, radius, radius, bgPaint)
+
+        val ringStroke = sizePx * 0.025f
+        val ringPaint =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(46, 255, 255, 255)
+                style = Paint.Style.STROKE
+                strokeWidth = ringStroke
+            }
+        canvas.drawCircle(radius, radius, radius - ringStroke / 2f, ringPaint)
+
+        val textPaint =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textAlign = Paint.Align.CENTER
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                textSize = if (label.length <= 1) sizePx * 0.46f else sizePx * 0.38f
+            }
+        val fm = textPaint.fontMetrics
+        val baseline = radius - (fm.ascent + fm.descent) / 2f
+        canvas.drawText(label, radius, baseline, textPaint)
+
+        // Subtle emerald live-activity dot in top-right so it reads as active agents, not charging.
+        val dotX = sizePx * 0.77f
+        val dotY = sizePx * 0.23f
+        val dotRadius = sizePx * 0.11f
+        val dotBorderPaint =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = ACCENT_COLOR_ARGB
+                style = Paint.Style.FILL
+            }
+        canvas.drawCircle(dotX, dotY, dotRadius + sizePx * 0.035f, dotBorderPaint)
+        val dotPaint =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = DONE_COLOR_ARGB
+                style = Paint.Style.FILL
+            }
+        canvas.drawCircle(dotX, dotY, dotRadius, dotPaint)
+
+        synchronized(avatarBitmapCache) {
+            avatarBitmapCache.put(cacheKey, bmp)
+        }
+        return bmp
+    }
+
+    private fun buildMultiWorkingBody(
+        agents: List<AgentSummary>,
+        maxLines: Int,
+        taskMaxLen: Int,
+    ): CharSequence {
+        val sb = SpannableStringBuilder()
+        val shown = agents.take(maxLines)
+        shown.forEachIndexed { idx, a ->
+            if (idx > 0) sb.append('\n')
+            val p = parseAgentParts(a)
+            val start = sb.length
+            sb.append(p.project)
+            sb.setSpan(StyleSpan(Typeface.BOLD), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            val t =
+                if (a.redacted) {
+                    "trabajando"
+                } else {
+                    cleanPreview(a.activeTask, taskMaxLen)
+                        ?: cleanPreview(a.lastMessagePreview, taskMaxLen)
+                        ?: p.topic?.let { truncate(it, taskMaxLen) }
+                        ?: "trabajando"
+                }
+            sb.append(" · ")
+            sb.append(truncate(t, taskMaxLen))
+        }
+        val remaining = agents.size - shown.size
+        if (remaining > 0) {
+            sb.append("\n+$remaining más")
+        }
+        return sb
+    }
+
     private fun buildAgentAvatarIcon(
         label: String,
         agentId: String,
@@ -444,28 +597,7 @@ class NotificationFactory internal constructor(
         synchronized(avatarIconCache) {
             avatarIconCache.get(cacheKey)?.let { return it }
         }
-        val sizePx = 96
-        val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val radius = sizePx / 2f
-        val bgPaint =
-            Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = bgColor
-                style = Paint.Style.FILL
-            }
-        canvas.drawCircle(radius, radius, radius, bgPaint)
-
-        val textPaint =
-            Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.WHITE
-                textAlign = Paint.Align.CENTER
-                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-                textSize = if (monogram.length <= 1) sizePx * 0.48f else sizePx * 0.40f
-            }
-        val fm = textPaint.fontMetrics
-        val baseline = radius - (fm.ascent + fm.descent) / 2f
-        canvas.drawText(monogram, radius, baseline, textPaint)
-        return IconCompat.createWithBitmap(bmp).also { icon ->
+        return IconCompat.createWithBitmap(buildAgentAvatarBitmap(label, agentId, badgeSafeOffset = true)).also { icon ->
             synchronized(avatarIconCache) {
                 avatarIconCache.put(cacheKey, icon)
             }
@@ -518,6 +650,11 @@ class NotificationFactory internal constructor(
             }
         val contentTitle =
             "${s.machineName.ifEmpty { "RP" }} · ${s.agentLabel.ifEmpty { "agente" }}".trim()
+        val displaySender = compactAgentDisplayLabel(s.agentLabel, fallback = s.machineName.ifBlank { "RP" })
+        val settledSubText =
+            if (s.machineName.isNotBlank()) "Listo · ${s.machineName}" else "Listo"
+        val inboxProject = primaryProjectSegment(s.agentLabel).ifBlank { displaySender }
+        settledSummaryLines[s.agentId] = "$inboxProject: ${truncate(bodyText, 72)}"
         val publicVersion =
             NotificationCompat
                 .Builder(context, channel)
@@ -546,13 +683,14 @@ class NotificationFactory internal constructor(
                 NotificationCompat
                     .Builder(context, channel)
                     .setSmallIcon(R.drawable.ic_stat_rp)
+                    .setColor(DONE_COLOR_ARGB)
                     .setContentTitle(contentTitle)
                     .setContentText(bodyText)
-                    .also { b -> if (s.machineName.isNotBlank()) b.setSubText(s.machineName) }
+                    .setSubText(settledSubText)
                     .setStyle(
                         buildAgentMessagingStyle(
                             agentId = s.agentId,
-                            senderLabel = s.agentLabel.ifBlank { contentTitle },
+                            senderLabel = displaySender,
                             messageText = spokenBody,
                             timestampMs = now,
                         ),
@@ -624,6 +762,7 @@ class NotificationFactory internal constructor(
             NotificationCompat
                 .Builder(context, channelId)
                 .setSmallIcon(R.drawable.ic_stat_rp)
+                .setColor(if (kind == PushKind.TERMINAL_WAIT) WARN_COLOR_ARGB else DANGER_COLOR_ARGB)
                 .setContentTitle(contentTitle)
                 .setContentText(truncate(text, 140))
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))
@@ -821,6 +960,7 @@ class NotificationFactory internal constructor(
             var removedAny = false
             for (agentId in agentIds) {
                 nm.cancel(SETTLED_TAG, stableId("settled:$agentId"))
+                settledSummaryLines.remove(agentId)
                 if (activeSettledAgents.remove(agentId)) {
                     removedAny = true
                 }
@@ -872,7 +1012,7 @@ class NotificationFactory internal constructor(
                 primary.activeTask?.takeIf { it.isNotBlank() }
                     ?: primary.lastMessagePreview?.takeIf { it.isNotBlank() }
             }
-        val cleanTask = cleanPreview(rawTask, maxLen = 100)
+        val cleanTask = cleanPreview(rawTask, maxLen = 140)
 
         val oscProgress = primary.progress?.takeIf { it in 0..100 }
         val hasDeterminateProgress = hasTodos || oscProgress != null
@@ -881,38 +1021,29 @@ class NotificationFactory internal constructor(
 
         val title: String
         val subText: String
-        val text: String
-        val expandedText: String
+        val text: CharSequence
+        val expandedText: CharSequence
         val shortCritical: String
 
         if (allWorking.size == 1) {
-            title = cleanTask ?: parts.topic ?: "Trabajando en ${parts.project}…"
+            title =
+                when {
+                    hasTodos -> "${parts.project} · $doneTodos/$totalTodos"
+                    oscProgress != null -> "${parts.project} · $oscProgress%"
+                    else -> parts.project
+                }
             subText =
                 buildString {
-                    append(parts.project)
-                    if (branch.isNotEmpty()) append(" · ⎇ $branch")
-                    append(" · $machineName")
-                }
-            val todoPrefix = if (hasTodos) "Tareas: $doneTodos/$totalTodos · " else ""
-            text =
-                when {
-                    parts.topic != null -> "${todoPrefix}Tú: ${parts.topic}"
-                    cleanTask != null ->
-                        if (hasTodos) {
-                            "Tareas: $doneTodos/$totalTodos · $cleanTask"
-                        } else {
-                            cleanTask
-                        }
-                    else -> "${todoPrefix}${context.getString(R.string.agent_working_desc)}"
-                }
-            expandedText =
-                buildString {
-                    append(text)
-                    if (parts.topic != null && cleanTask != null && cleanTask != title) {
-                        append("\n")
-                        append(cleanTask)
+                    if (branch.isNotEmpty()) {
+                        append("⎇ $branch · ")
                     }
+                    append(machineName)
                 }
+            text =
+                cleanTask
+                    ?: parts.topic
+                    ?: context.getString(R.string.agent_working_desc)
+            expandedText = text
             shortCritical =
                 when {
                     hasTodos -> "${truncate(parts.project, 10)} $doneTodos/$totalTodos"
@@ -920,49 +1051,17 @@ class NotificationFactory internal constructor(
                     else -> truncate(parts.project, 12)
                 }
         } else {
-            val otherProjects = allWorking.drop(1).map { parseAgentParts(it).project }.distinct()
-            val primaryActivity = cleanTask ?: parts.topic ?: "Trabajando…"
-            title = "⚡ ${allWorking.size} agentes activos · ${parts.project}: $primaryActivity"
-            subText =
-                buildString {
-                    append(parts.project)
-                    if (branch.isNotEmpty()) append(" (⎇ $branch)")
-                    if (otherProjects.isNotEmpty()) {
-                        append(" · +${allWorking.size - 1} en curso: ")
-                        append(otherProjects.joinToString(", "))
-                    }
+            val distinctMachines = allWorking.map { it.machineName.ifEmpty { "RP" } }.distinct()
+            title =
+                if (hasTodos) {
+                    "⚡ ${allWorking.size} agentes · $doneTodos/$totalTodos"
+                } else {
+                    "⚡ ${allWorking.size} agentes activos"
                 }
-            text =
-                allWorking.joinToString(" · ") { a ->
-                    val p = parseAgentParts(a)
-                    val t =
-                        if (a.redacted) {
-                            "trabajando"
-                        } else {
-                            cleanPreview(a.activeTask, 36)
-                                ?: cleanPreview(a.lastMessagePreview, 36)
-                                ?: p.topic
-                                ?: "trabajando"
-                        }
-                    "${p.project}: ${truncate(t, 36)}"
-                }
-            expandedText =
-                allWorking.joinToString("\n") { a ->
-                    val p = parseAgentParts(a)
-                    val branchName = if (a.redacted) null else a.gitBranch?.takeIf { it.isNotBlank() }
-                    val b = if (branchName != null) " (⎇ $branchName)" else ""
-                    val t =
-                        if (a.redacted) {
-                            "Trabajando…"
-                        } else {
-                            cleanPreview(a.activeTask, 70)
-                                ?: cleanPreview(a.lastMessagePreview, 70)
-                                ?: p.topic
-                                ?: "Trabajando…"
-                        }
-                    "• ${p.project}$b: $t"
-                }
-            shortCritical = "${allWorking.size} agentes"
+            subText = distinctMachines.joinToString(" · ")
+            text = buildMultiWorkingBody(allWorking, maxLines = 3, taskMaxLen = 44)
+            expandedText = buildMultiWorkingBody(allWorking, maxLines = 5, taskMaxLen = 68)
+            shortCritical = "⚡ ${allWorking.size}"
         }
 
         val structuralKey =
@@ -1011,22 +1110,33 @@ class NotificationFactory internal constructor(
         val open = openIntent(null, primary.agentId, id)
         val startTime = workingStartTimes[primary.agentId] ?: now
         val isPromotedCapable = Build.VERSION.SDK_INT >= 35
+        // Only apply Android 16+ ProgressStyle when we have real determinate progress; otherwise
+        // One UI 8/9 draws a frozen 0% dot on a grey bar. Indeterminate working keeps a live chronometer.
+        val usePromotedProgress = isPromotedCapable && hasDeterminateProgress
+        val usesChronometer = !usePromotedProgress
+        // One UI 8/9 promoted ongoing header renders the chronometer flush against contentTitle with 0dp gap.
+        val displayTitle =
+            if (isPromotedCapable && usesChronometer) {
+                "$title\u00A0\u00A0"
+            } else {
+                title
+            }
 
         val builder =
             NotificationCompat
                 .Builder(context, channel)
                 .setSmallIcon(R.drawable.ic_stat_rp)
-                .setContentTitle(title)
+                .setColor(ACCENT_COLOR_ARGB)
+                .setContentTitle(displayTitle)
                 .setSubText(subText)
                 .setContentText(text)
                 .setContentIntent(open)
                 .setOngoing(true)
                 .setSilent(true)
                 .setOnlyAlertOnce(true)
-                .setProgress(progressMax, progressCurrent, !hasDeterminateProgress)
                 .setWhen(startTime)
                 .setShowWhen(true)
-                .setUsesChronometer(!isPromotedCapable)
+                .setUsesChronometer(usesChronometer)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setCategory(
                     if (isPromotedCapable) {
@@ -1043,15 +1153,18 @@ class NotificationFactory internal constructor(
                         .setContentText(context.getString(R.string.agent_working_desc))
                         .setCategory(NotificationCompat.CATEGORY_PROGRESS)
                         .build(),
-                ).addAction(
-                    NotificationCompat.Action
-                        .Builder(
-                            0,
-                            context.getString(R.string.action_open),
-                            open,
-                        ).build(),
                 )
-        if (!isPromotedCapable) {
+        val largeIcon =
+            if (allWorking.size == 1) {
+                buildAgentAvatarBitmap(parts.project, primary.agentId, badgeSafeOffset = false)
+            } else {
+                buildMultiWorkingAvatarBitmap(allWorking.size)
+            }
+        builder.setLargeIcon(largeIcon)
+        if (hasDeterminateProgress) {
+            builder.setProgress(progressMax, progressCurrent, false)
+        }
+        if (!usePromotedProgress) {
             builder.setStyle(NotificationCompat.BigTextStyle().bigText(expandedText))
         }
 
@@ -1059,23 +1172,37 @@ class NotificationFactory internal constructor(
         if (isPromotedCapable) {
             notif.flags = notif.flags or FLAG_PROMOTED_ONGOING
             notif.extras.apply {
-                remove("androidx.core.app.extra.COMPAT_TEMPLATE")
-                putString(Notification.EXTRA_TEMPLATE, "android.app.Notification\$ProgressStyle")
-                putBoolean("android.styledByProgress", true)
                 putBoolean("android.requestPromotedOngoing", true)
                 putString("android.shortCriticalText", shortCritical)
-                putInt(Notification.EXTRA_PROGRESS, progressCurrent)
-                putInt(Notification.EXTRA_PROGRESS_MAX, progressMax)
-                putBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, !hasDeterminateProgress)
-                putParcelableArrayList("android.progressPoints", ArrayList<Bundle>())
-                val segment =
-                    Bundle().apply {
-                        putInt("length", progressMax)
-                        putInt("colorInt", ACCENT_COLOR_ARGB)
-                        putInt("id", 0)
-                        putInt("semanticStyle", 0)
+                if (usePromotedProgress) {
+                    remove("androidx.core.app.extra.COMPAT_TEMPLATE")
+                    putString(Notification.EXTRA_TEMPLATE, "android.app.Notification\$ProgressStyle")
+                    putBoolean("android.styledByProgress", true)
+                    putInt(Notification.EXTRA_PROGRESS, progressCurrent)
+                    putInt(Notification.EXTRA_PROGRESS_MAX, progressMax)
+                    putBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)
+                    val points = ArrayList<Bundle>()
+                    if (hasTodos && totalTodos in 2..8) {
+                        for (i in 1 until totalTodos) {
+                            points.add(
+                                Bundle().apply {
+                                    putInt("position", i)
+                                    putInt("colorInt", ACCENT_COLOR_ARGB)
+                                    putInt("id", i)
+                                },
+                            )
+                        }
                     }
-                putParcelableArrayList("android.progressSegments", arrayListOf(segment))
+                    putParcelableArrayList("android.progressPoints", points)
+                    val segment =
+                        Bundle().apply {
+                            putInt("length", progressMax)
+                            putInt("colorInt", ACCENT_COLOR_ARGB)
+                            putInt("id", 0)
+                            putInt("semanticStyle", 0)
+                        }
+                    putParcelableArrayList("android.progressSegments", arrayListOf(segment))
+                }
             }
         }
 
@@ -1318,6 +1445,13 @@ class NotificationFactory internal constructor(
         }
         nm.cancel(tag, id)
         if (tag == PROMPT_TAG || tag == SETTLED_TAG) {
+            if (tag == SETTLED_TAG) {
+                val matchingAgent = activeSettledAgents.firstOrNull { stableId("settled:$it") == id }
+                if (matchingAgent != null) {
+                    activeSettledAgents.remove(matchingAgent)
+                    settledSummaryLines.remove(matchingAgent)
+                }
+            }
             pruneOrphanSummaries()
         }
     }
@@ -1360,12 +1494,23 @@ class NotificationFactory internal constructor(
         val signature = "$channel|$activeSettledCount"
         val summaryAlreadyVisible = active.any { it.tag == SUMMARY_TAG && it.id == summaryId }
         if (summaryAlreadyVisible && lastSettledSummarySignature == signature) return
+        val inbox =
+            NotificationCompat
+                .InboxStyle()
+                .setBigContentTitle("$activeSettledCount agentes terminaron")
+                .setSummaryText("$activeSettledCount finalizados")
+        activeSettledAgents
+            .mapNotNull { settledSummaryLines[it] }
+            .take(5)
+            .forEach { line -> inbox.addLine(line) }
         val summary =
             NotificationCompat
                 .Builder(context, channel)
                 .setSmallIcon(R.drawable.ic_stat_rp)
+                .setColor(DONE_COLOR_ARGB)
                 .setContentTitle("$activeSettledCount agentes terminaron")
                 .setSubText("$activeSettledCount finalizados")
+                .setStyle(inbox)
                 .setGroup(SETTLED_GROUP_KEY)
                 .setGroupSummary(true)
                 .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
@@ -1433,11 +1578,17 @@ class NotificationFactory internal constructor(
                 }.filter { line ->
                     line.isNotBlank() && !isRawJsonOrCode(line)
                 }.joinToString(" ")
+                .replace(MD_LINK_REGEX, "$1")
+                .replace(MD_TRUNCATED_LINK_URL_REGEX, "$1")
+                .replace(MD_TRUNCATED_LINK_OPEN_REGEX, "$1")
+                .replace(MD_INLINE_HEADER_REGEX, " · ")
+                .replace(MD_HR_REGEX, " ")
+                .replace(MD_TABLE_PIPE_REGEX, " · ")
                 .replace("**", "")
                 .replace("__", "")
                 .replace("`", "")
                 .replace(WHITESPACE_REGEX, " ")
-                .trim()
+                .trim(' ', '·')
         if (cleaned.isEmpty() || isRawJsonOrCode(cleaned)) return null
         return truncate(cleaned, maxLen)
     }
@@ -1479,6 +1630,8 @@ class NotificationFactory internal constructor(
         const val SERVICE_GROUP_KEY = "rp.group.service"
 
         private const val ACCENT_COLOR_ARGB = 0xFF5B8CFF.toInt()
+        private const val DONE_COLOR_ARGB = 0xFF10B981.toInt()
+        private const val WARN_COLOR_ARGB = 0xFFF59E0B.toInt()
         private const val DANGER_COLOR_ARGB = 0xFFB3261E.toInt()
         private const val FLAG_PROMOTED_ONGOING = 0x00040000
         private val AVATAR_PALETTE =
@@ -1494,7 +1647,13 @@ class NotificationFactory internal constructor(
             )
         private val WORD_SPLIT_REGEX = Regex("[\\s_\\-/]+")
         private val MD_HEADER_REGEX = Regex("^#{1,6}\\s+")
+        private val MD_INLINE_HEADER_REGEX = Regex("\\s+#{1,6}\\s+")
         private val MD_BULLET_REGEX = Regex("^[-*]\\s+")
+        private val MD_LINK_REGEX = Regex("\\[([^\\]]+)]\\([^)]+\\)")
+        private val MD_TRUNCATED_LINK_URL_REGEX = Regex("\\[([^\\]]+)]\\([^)]*$")
+        private val MD_TRUNCATED_LINK_OPEN_REGEX = Regex("\\[([^\\[\\]\\n]+)$")
+        private val MD_HR_REGEX = Regex("(?:^|\\s)[-*_]{3,}(?=\\s|$)")
+        private val MD_TABLE_PIPE_REGEX = Regex("\\s+\\|\\s+")
         private val WHITESPACE_REGEX = Regex("\\s+")
 
         /** Minimum interval between cosmetic working notification redraws for the same active agent(s). */
@@ -1518,6 +1677,43 @@ class NotificationFactory internal constructor(
                 .map { it.trim() }
                 .firstOrNull { it.isNotEmpty() }
                 .orEmpty()
+
+        /**
+         * Builds a compact display label for MessagingStyle senders so One UI / Android doesn't clip
+         * long session titles mid-sentence before the timestamp.
+         */
+        internal fun compactAgentDisplayLabel(
+            rawLabel: String,
+            fallback: String = "RP",
+        ): String {
+            val trimmed = rawLabel.trim()
+            if (trimmed.isEmpty()) return fallback
+            if (!trimmed.contains("·")) return truncate(trimmed, 28)
+            val project = trimmed.substringBefore("·").trim().ifEmpty { fallback }
+            val topic =
+                trimmed
+                    .substringAfter("·")
+                    .trim()
+                    .takeIf {
+                        it.isNotBlank() &&
+                            !it.equals("sin título", ignoreCase = true) &&
+                            !it.equals("sin titulo", ignoreCase = true) &&
+                            !it.equals("untitled", ignoreCase = true) &&
+                            !it.equals(project, ignoreCase = true)
+                    }
+                    ?: return truncate(project, 28)
+            if (project.length >= 18) return truncate(project, 28)
+            val shortTopic =
+                if (topic.length <= 22) {
+                    topic
+                } else {
+                    val slice = topic.take(21)
+                    val lastSpace = slice.lastIndexOf(' ')
+                    val wordTrimmed = if (lastSpace >= 10) slice.substring(0, lastSpace) else slice
+                    "${wordTrimmed.trimEnd(' ', ',', '.', ';', ':')}…"
+                }
+            return "$project · $shortTopic"
+        }
 
         /** Generates a clean 2-letter uppercase monogram for MessagingStyle agent avatars. */
         internal fun agentMonogram(label: String): String {

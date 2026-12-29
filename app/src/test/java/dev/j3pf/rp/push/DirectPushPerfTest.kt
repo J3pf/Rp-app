@@ -129,7 +129,8 @@ class DirectPushPerfTest {
             // First render posts immediately.
             factory.showWorking(agent)
             val first = assertNotNull(shadowOf(notificationManager).getNotification(NotificationFactory.WORKING_TAG, notifId))
-            assertEquals("Step 1", first.extras.getString(Notification.EXTRA_TITLE))
+            assertEquals("RemotePi", first.extras.getString(Notification.EXTRA_TITLE))
+            assertEquals("Step 1", first.extras.getString(Notification.EXTRA_TEXT))
 
             // Rapid cosmetic updates within 3,000 ms are throttled (same Notification instance).
             nowMs += 500L
@@ -143,14 +144,14 @@ class DirectPushPerfTest {
             factory.showWorking(agent.copy(activeTask = "Step 4"))
             val flushed = assertNotNull(shadowOf(notificationManager).getNotification(NotificationFactory.WORKING_TAG, notifId))
             assertNotSame(first, flushed)
-            assertEquals("Step 4", flushed.extras.getString(Notification.EXTRA_TITLE))
+            assertEquals("Step 4", flushed.extras.getString(Notification.EXTRA_TEXT))
 
             // Status change (WORKING -> COMPACTING) flushes immediately even at +10 ms.
             nowMs += 10L
             factory.showWorking(agent.copy(status = AgentStatus.COMPACTING, activeTask = "Compacting context"))
             val compacted = assertNotNull(shadowOf(notificationManager).getNotification(NotificationFactory.WORKING_TAG, notifId))
             assertNotSame(flushed, compacted)
-            assertEquals("Compacting context", compacted.extras.getString(Notification.EXTRA_TITLE))
+            assertEquals("Compacting context", compacted.extras.getString(Notification.EXTRA_TEXT))
 
             // Adding a second working agent flushes immediately even at +10 ms.
             nowMs += 10L
@@ -165,7 +166,7 @@ class DirectPushPerfTest {
             nowMs += 10L
             factory.cancelWorking(secondAgent.agentId)
             val restored = assertNotNull(shadowOf(notificationManager).getNotification(NotificationFactory.WORKING_TAG, notifId))
-            assertEquals("Compacting context", restored.extras.getString(Notification.EXTRA_TITLE))
+            assertEquals("Compacting context", restored.extras.getString(Notification.EXTRA_TEXT))
             assertNull(shadowOf(notificationManager).getNotification(NotificationFactory.WORKING_TAG, unifiedId))
 
             factory.cancelWorking(agent.agentId)
