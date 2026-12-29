@@ -959,9 +959,15 @@ fun AgentsContent(
                             }
                         }
                         val hasDoneCardAnim =
-                            remember(filteredGroups, doneFreshnessNowMs) {
+                            remember(filteredGroups, state.doneUnseenAgentIds, doneFreshnessNowMs) {
                                 filteredGroups.any { g ->
-                                    g.agents.any { a -> isRecentlyDoneAgent(a, doneFreshnessNowMs) }
+                                    g.agents.any { a ->
+                                        isRecentlyDoneAgent(
+                                            a = a,
+                                            nowMs = doneFreshnessNowMs,
+                                            isDoneUnseen = a.agentId in state.doneUnseenAgentIds,
+                                        )
+                                    }
                                 }
                             }
                         LaunchedEffect(hasDoneCardAnim, isForeground) {

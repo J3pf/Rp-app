@@ -114,12 +114,17 @@ internal val LocalCardAnimationClockMs = staticCompositionLocalOf<State<Long>> {
 /** Shared wall-clock timestamp (ms) refreshed lazily to retire stale `DONE` card orbits and save battery. */
 internal val LocalDoneFreshnessNowMs = staticCompositionLocalOf { 0L }
 
-/** Returns true when an online `DONE` agent finished recently enough to animate its subtle emerald orbit. */
+/** Returns true when an online `DONE` or unread `DoneUnseen` agent finished recently enough to animate its emerald breath. */
 internal fun isRecentlyDoneAgent(
     a: AgentSummary,
     nowMs: Long,
+    isDoneUnseen: Boolean = false,
 ): Boolean {
-    if (!a.online || a.status != AgentStatus.DONE) return false
+    if (!a.online) return false
+    val qualifies =
+        a.status == AgentStatus.DONE ||
+            (isDoneUnseen && resolveAgentVisualPriority(a, isDoneUnseen = true) == AgentVisualPriority.DONE_UNSEEN)
+    if (!qualifies) return false
     val seenAt = a.lastSeenAt ?: return true
     return (nowMs - seenAt).coerceAtLeast(0L) <= RECENT_DONE_ORBIT_WINDOW_MS
 }
@@ -361,10 +366,11 @@ fun AgentCard(
     val monoFont = LocalRpMonoFontFamily.current
     val haptics = LocalHapticFeedback.current
     val isRecentlyDone =
-        isDone &&
+        (isDone || isDoneUnseenPriority) &&
             isRecentlyDoneAgent(
                 a = a,
                 nowMs = if (doneFreshnessNowMs > 0L) doneFreshnessNowMs else currentTimeMillis(),
+                isDoneUnseen = isDoneUnseenPriority,
             )
     val isActiveState = isWorking || isWaiting || isRecentlyDone
     val needsAnim = isActiveState && !reducedMotion
@@ -464,7 +470,7 @@ fun AgentCard(
                     }
             }
 
-            isDone ->
+            isDone || isDoneUnseenPriority ->
                 Modifier
                     .preferredFrameRate(DONE_CARD_PREFERRED_FPS)
                     .drawWithCache {
@@ -531,7 +537,7 @@ fun AgentCard(
                     )
                 }
 
-            isDone ->
+            isDone || isDoneUnseenPriority ->
                 Modifier.drawBehind {
                     if (size.minDimension <= 0f) return@drawBehind
                     drawRect(

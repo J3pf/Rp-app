@@ -111,5 +111,12 @@ class AgentCardTest {
         assertFalse(isRecentlyDoneAgent(base.copy(online = false), now))
         assertFalse(isRecentlyDoneAgent(base.copy(status = AgentStatus.IDLE), now))
         assertTrue(isRecentlyDoneAgent(base.copy(lastSeenAt = null), now))
+
+        // Unread DoneUnseen agents settled to IDLE (e.g. AGY "Listo") breathe within the 5h window.
+        val idleAgent = base.copy(status = AgentStatus.IDLE)
+        assertTrue(isRecentlyDoneAgent(idleAgent, now, isDoneUnseen = true))
+        assertFalse(isRecentlyDoneAgent(idleAgent.copy(lastSeenAt = now - RECENT_DONE_ORBIT_WINDOW_MS - 1L), now, isDoneUnseen = true))
+        assertFalse(isRecentlyDoneAgent(idleAgent.copy(online = false), now, isDoneUnseen = true))
+        assertFalse(isRecentlyDoneAgent(idleAgent.copy(status = AgentStatus.ERROR), now, isDoneUnseen = true))
     }
 }
