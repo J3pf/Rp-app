@@ -18,6 +18,7 @@ data class PairDeviceResponse(
     val deviceToken: String,
     val pushKey: String,
     val relayName: String = "",
+    val relayId: String? = null,
 )
 
 @Serializable
@@ -221,6 +222,14 @@ data class HostWorktreeSpec(
     val baseRef: String? = null,
 )
 
+object AgyEffortLevels {
+    val VALID: Set<String> = setOf("none", "low", "medium", "high", "xhigh", "max")
+}
+
+object AgyExecutionModes {
+    val VALID: Set<String> = setOf("default", "accept-edits", "auto", "plan")
+}
+
 @Serializable
 data class HostSpawn(
     val machineId: String,
@@ -240,7 +249,16 @@ data class HostSpawn(
     val agent: String? = null,
     val addDirs: List<String>? = null,
     val resumeConversationId: String? = null,
-)
+) {
+    init {
+        if (effort != null) {
+            require(effort in AgyEffortLevels.VALID) { "Invalid AGY effort: $effort" }
+        }
+        if (mode != null) {
+            require(mode in AgyExecutionModes.VALID) { "Invalid AGY mode: $mode" }
+        }
+    }
+}
 
 @Serializable
 data class HostSpawned(
@@ -608,7 +626,16 @@ data class AgentControlRequest(
     val agyMode: String? = null,
     val name: String? = null,
     val conversationIds: List<String>? = null,
-)
+) {
+    init {
+        if (effort != null) {
+            require(effort in AgyEffortLevels.VALID) { "Invalid AGY effort: $effort" }
+        }
+        if (agyMode != null) {
+            require(agyMode in AgyExecutionModes.VALID) { "Invalid AGY mode: $agyMode" }
+        }
+    }
+}
 
 @Serializable
 data class GentlePermissionsState(
@@ -891,7 +918,16 @@ data class AgyControlState(
     val conversationTitle: String? = null,
     val acpBacked: Boolean? = null,
     val serverAvailable: Boolean? = null,
-)
+) {
+    init {
+        if (effort != null) {
+            require(effort in AgyEffortLevels.VALID) { "Invalid AGY effort: $effort" }
+        }
+        if (mode != null) {
+            require(mode in AgyExecutionModes.VALID) { "Invalid AGY mode: $mode" }
+        }
+    }
+}
 
 @Serializable
 data class HostAgyConversation(

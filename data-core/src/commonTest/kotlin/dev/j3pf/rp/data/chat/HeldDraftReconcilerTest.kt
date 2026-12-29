@@ -1,6 +1,7 @@
 package dev.j3pf.rp.data.chat
 
 import dev.j3pf.rp.chat.UserMsg
+import dev.j3pf.rp.data.db.InMemoryAgentSeenStore
 import dev.j3pf.rp.data.db.InMemoryHeldDraftStore
 import dev.j3pf.rp.data.db.KeyValueAgentSeenStore
 import dev.j3pf.rp.data.db.KeyValueChatQueueStore
@@ -210,5 +211,71 @@ class HeldDraftReconcilerTest {
             assertTrue(KeyValueHeldDraftStore(backing).list("r1", "a1").isEmpty())
             assertNull(KeyValueAgentSeenStore(backing).get("r1", "a1"))
             assertTrue(KeyValueChatQueueStore(backing).list("r1", "a1").isEmpty())
+        }
+
+    @Test
+    fun coldStartupMarkAllLostForRelayMarksOrphanedInFlightDraftsWithoutTouchingOtherRelays() =
+        runTest {
+            val memStore = InMemoryHeldDraftStore()
+            val kvBacking = InMemorySecretKeyValueBacking()
+            val kvStore = KeyValueHeldDraftStore(kvBacking)
+
+            for (store in listOf(memStore, kvStore)) {
+                val reconciler = HeldDraftReconciler(store)
+                reconciler.holdBeforeSend("r1", "m1:a1", "cm-r1-a1", "orphaned 1", emptyList(), 10L)
+                reconciler.holdBeforeSend("r1", "m1:a2", "cm-r1-a2", "orphaned 2", emptyList(), 20L)
+                reconciler.holdBeforeSend("r2", "m2:a1", "cm-r2-a1", "other relay", emptyList(), 30L)
+
+                assertFalse(store.get("cm-r1-a1")!!.lost)
+                assertFalse(store.get("cm-r1-a2")!!.lost)
+                assertFalse(store.get("cm-r2-a1")!!.lost)
+
+                reconciler.markAllLostForRelay("r1")
+                assertTrue(store.get("cm-r1-a1")!!.lost)
+                assertTrue(store.get("cm-r1-a2")!!.lost)
+                assertFalse(store.get("cm-r2-a1")!!.lost)
+
+                // Next history snapshot now reconciles the crash-orphaned draft.
+                val res = reconciler.reconcileOnHistorySnapshot("r1", "m1:a1", emptyList())
+                assertEquals(listOf("orphaned 1"), res.restoredTexts)
+                assertEquals(HeldDraftNotices.UNCONFIRMED_RESTORED, res.notice)
+
+                // Global markAllLost() marks remaining relays as well.
+                reconciler.markAllLost()
+                assertTrue(store.get("cm-r2-a1")!!.lost)
+            }
+
+            // KeyValueHeldDraftStore persisted the lost=true transition across restart.
+            assertTrue(KeyValueHeldDraftStore(kvBacking).get("cm-r2-a1")!!.lost)
+        }
+
+    @Test
+    fun agentSeenStoresNeverRegressWatermarksMonotonically() =
+        runTest {
+            val mem = InMemoryAgentSeenStore()
+            val kvBacking = InMemorySecretKeyValueBacking()
+            val kv = KeyValueAgentSeenStore(kvBacking)
+
+            for (store in listOf(mem, kv)) {
+                store.markSeen("r1", "a1", lastSeenSeq = 100L, lastSeenDoneSeq = 90L, lastSeenAt = 5000L)
+                // Out-of-order / stale update with lower values must NOT regress any column.
+                store.markSeen("r1", "a1", lastSeenSeq = 40L, lastSeenDoneSeq = 10L, lastSeenAt = 2000L)
+                val afterStale = store.get("r1", "a1")!!
+                assertEquals(100L, afterStale.lastSeenSeq)
+                assertEquals(90L, afterStale.lastSeenDoneSeq)
+                assertEquals(5000L, afterStale.lastSeenAt)
+
+                // Mixed update advances only the columns that increased.
+                store.markSeen("r1", "a1", lastSeenSeq = 80L, lastSeenDoneSeq = 95L, lastSeenAt = 4000L)
+                val afterMixed = store.get("r1", "a1")!!
+                assertEquals(100L, afterMixed.lastSeenSeq)
+                assertEquals(95L, afterMixed.lastSeenDoneSeq)
+                assertEquals(5000L, afterMixed.lastSeenAt)
+            }
+
+            val reloaded = KeyValueAgentSeenStore(kvBacking).get("r1", "a1")!!
+            assertEquals(100L, reloaded.lastSeenSeq)
+            assertEquals(95L, reloaded.lastSeenDoneSeq)
+            assertEquals(5000L, reloaded.lastSeenAt)
         }
 }

@@ -69,6 +69,10 @@ interface HeldDraftStore {
         agentId: String,
     )
 
+    suspend fun markAllLostForRelay(relayId: String)
+
+    suspend fun markAllLost()
+
     suspend fun delete(clientMsgId: String)
 
     suspend fun clearAgent(

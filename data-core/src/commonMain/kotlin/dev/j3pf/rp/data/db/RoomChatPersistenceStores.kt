@@ -101,6 +101,14 @@ class RoomHeldDraftStore(
         dao.markAllLost(relayId, agentId)
     }
 
+    override suspend fun markAllLostForRelay(relayId: String) {
+        dao.markAllLostForRelay(relayId)
+    }
+
+    override suspend fun markAllLost() {
+        dao.markAllLostGlobal()
+    }
+
     override suspend fun delete(clientMsgId: String) {
         dao.delete(clientMsgId)
     }
@@ -155,7 +163,7 @@ class RoomAgentSeenStore(
         lastSeenDoneSeq: Long,
         lastSeenAt: Long,
     ) {
-        dao.upsert(AgentSeenEntity(relayId, agentId, lastSeenSeq, lastSeenDoneSeq, lastSeenAt))
+        dao.upsertMax(relayId, agentId, lastSeenSeq, lastSeenDoneSeq, lastSeenAt)
     }
 
     override suspend fun delete(
@@ -292,6 +300,26 @@ class InMemoryHeldDraftStore : HeldDraftStore {
         }
     }
 
+    override suspend fun markAllLostForRelay(relayId: String) {
+        lock.withLock {
+            entries.entries.forEach { (k, v) ->
+                if (v.relayId == relayId && !v.lost) {
+                    entries[k] = v.copy(lost = true)
+                }
+            }
+        }
+    }
+
+    override suspend fun markAllLost() {
+        lock.withLock {
+            entries.entries.forEach { (k, v) ->
+                if (!v.lost) {
+                    entries[k] = v.copy(lost = true)
+                }
+            }
+        }
+    }
+
     override suspend fun delete(clientMsgId: String) {
         lock.withLock { entries.remove(clientMsgId) }
     }
@@ -332,9 +360,23 @@ class InMemoryAgentSeenStore : AgentSeenStore {
         lastSeenAt: Long,
     ) {
         lock.withLock {
-            state.value =
-                state.value +
-                ((relayId to agentId) to AgentSeenRecord(relayId, agentId, lastSeenSeq, lastSeenDoneSeq, lastSeenAt))
+            val key = relayId to agentId
+            val existing = state.value[key]
+            val merged =
+                if (existing == null) {
+                    AgentSeenRecord(relayId, agentId, lastSeenSeq, lastSeenDoneSeq, lastSeenAt)
+                } else {
+                    AgentSeenRecord(
+                        relayId = relayId,
+                        agentId = agentId,
+                        lastSeenSeq = maxOf(existing.lastSeenSeq, lastSeenSeq),
+                        lastSeenDoneSeq = maxOf(existing.lastSeenDoneSeq, lastSeenDoneSeq),
+                        lastSeenAt = maxOf(existing.lastSeenAt, lastSeenAt),
+                    )
+                }
+            if (merged != existing) {
+                state.value = state.value + (key to merged)
+            }
         }
     }
 
@@ -551,6 +593,32 @@ class KeyValueHeldDraftStore(
         }
     }
 
+    override suspend fun markAllLostForRelay(relayId: String) {
+        lock.withLock {
+            var changed = false
+            cache.entries.forEach { (k, v) ->
+                if (v.relayId == relayId && !v.lost) {
+                    cache[k] = v.copy(lost = true)
+                    changed = true
+                }
+            }
+            if (changed) saveLocked()
+        }
+    }
+
+    override suspend fun markAllLost() {
+        lock.withLock {
+            var changed = false
+            cache.entries.forEach { (k, v) ->
+                if (!v.lost) {
+                    cache[k] = v.copy(lost = true)
+                    changed = true
+                }
+            }
+            if (changed) saveLocked()
+        }
+    }
+
     override suspend fun delete(clientMsgId: String) {
         lock.withLock {
             if (cache.remove(clientMsgId) != null) saveLocked()
@@ -651,11 +719,25 @@ class KeyValueAgentSeenStore(
         lastSeenAt: Long,
     ) {
         lock.withLock {
-            val next =
-                state.value +
-                    ((relayId to agentId) to AgentSeenRecord(relayId, agentId, lastSeenSeq, lastSeenDoneSeq, lastSeenAt))
-            state.value = next
-            saveLocked(next)
+            val key = relayId to agentId
+            val existing = state.value[key]
+            val merged =
+                if (existing == null) {
+                    AgentSeenRecord(relayId, agentId, lastSeenSeq, lastSeenDoneSeq, lastSeenAt)
+                } else {
+                    AgentSeenRecord(
+                        relayId = relayId,
+                        agentId = agentId,
+                        lastSeenSeq = maxOf(existing.lastSeenSeq, lastSeenSeq),
+                        lastSeenDoneSeq = maxOf(existing.lastSeenDoneSeq, lastSeenDoneSeq),
+                        lastSeenAt = maxOf(existing.lastSeenAt, lastSeenAt),
+                    )
+                }
+            if (merged != existing) {
+                val next = state.value + (key to merged)
+                state.value = next
+                saveLocked(next)
+            }
         }
     }
 

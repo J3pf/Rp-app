@@ -225,6 +225,10 @@ data class MeshSubagent(
     val error: String? = null,
     val result: JsonElement? = null,
     val tools: List<String>? = null,
+    @Serializable(with = StrictStringSerializer::class)
+    val swarmRole: String? = null,
+    @Serializable(with = StrictStringSerializer::class)
+    val workflowPhase: String? = null,
 )
 
 object TolerantMeshSubagentListSerializer : TolerantListSerializer<MeshSubagent>({ MeshSubagent.serializer() })
@@ -320,6 +324,7 @@ data class MeshConversationResponse(
     val items: List<MeshComm> = emptyList(),
     @Serializable(with = LenientLongSerializer::class)
     val nextBefore: Long? = null,
+    val nextBeforeCommId: String? = null,
 )
 
 @Serializable

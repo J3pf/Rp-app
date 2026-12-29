@@ -45,10 +45,9 @@ object PairingQrParser {
                 Session.ENDPOINT_DIRECT -> Session.ENDPOINT_DIRECT
                 else -> return null
             }
-        val hasFingerprintParam = params.containsKey("f")
         val fingerprint = params["f"]?.trim()?.takeIf { it.isNotEmpty() }
         if (kind == Session.ENDPOINT_DIRECT &&
-            ((hasFingerprintParam && fingerprint == null) || (fingerprint != null && fingerprint.length != EndpointIdentity.KEY_ID_LENGTH))
+            (fingerprint == null || fingerprint.length != EndpointIdentity.KEY_ID_LENGTH)
         ) {
             return null
         }

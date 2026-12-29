@@ -347,12 +347,28 @@ class ChatReducerTest {
             """.trimIndent()
         val s = ChatReducer.reduce(ChatState(), ev(1, json))
         assertEquals(3, s.todos.size)
-        assertEquals(1, s.todos[0].id)
+        assertEquals("1", s.todos[0].id)
         assertEquals("done", s.todos[0].status)
         assertEquals("Implementar UI", s.todos[1].title)
         assertEquals("in_progress", s.todos[1].status)
         assertEquals("Escribir tests", s.todos[2].title)
         assertEquals("pending", s.todos[2].status)
+    }
+
+    @Test
+    fun `todo_update accepts both numeric and string task ids`() {
+        val json =
+            """
+            {
+                "type": "todo_update",
+                "tasks": [
+                    { "id": 1, "title": "Numeric task", "status": "done" },
+                    { "id": "task-2", "title": "String task", "status": "in_progress" }
+                ]
+            }
+            """.trimIndent()
+        val s = ChatReducer.reduce(ChatState(), ev(1, json))
+        assertEquals(listOf("1", "task-2"), s.todos.map { it.id })
     }
 
     @Test
@@ -1016,5 +1032,45 @@ class ChatReducerTest {
 
         val keys = s.display.map { it.key }
         assertEquals(keys.size, keys.distinct().size, "Duplicate ChatItem keys would crash LazyColumn: $keys")
+    }
+
+    @Test
+    fun `prependOlderHistory ignores stale page from previous epoch without wiping current pagination`() {
+        val currentState =
+            ChatState(
+                epoch = "E2",
+                items = listOf(UserMsg(key = "entry:10", text = "current epoch msg", at = 2000L)),
+                hasMoreOlder = true,
+                oldestSeq = 50L,
+                oldestEntryIndex = 10,
+                hasEarlierHistory = true,
+                historyBefore = "off:1024:e10",
+            )
+        val stalePage =
+            AgentHistoryPage(
+                agentId = "a",
+                epoch = "E1",
+                entries =
+                    listOf(
+                        Entry(
+                            eid = "old-1",
+                            kind = EntryKind.USER,
+                            at = 1000L,
+                            msg = RpJson.parseToJsonElement("""{"role":"user","timestamp":1000,"content":"stale"}""") as JsonObject,
+                        ),
+                    ),
+                hasMoreOlder = false,
+                hasEarlierHistory = false,
+                historyBefore = null,
+            )
+
+        val result = ChatReducer.prependOlderHistory(currentState, stalePage, now = 3000L)
+        assertEquals(currentState, result)
+        assertTrue(result.hasMoreOlder)
+        assertTrue(result.hasEarlierHistory)
+        assertEquals("off:1024:e10", result.historyBefore)
+        assertEquals(50L, result.oldestSeq)
+        assertEquals(10, result.oldestEntryIndex)
+        assertEquals(1, result.items.size)
     }
 }

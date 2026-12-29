@@ -4,6 +4,22 @@ plugins {
     alias(libs.plugins.ktlint)
 }
 
+ktlint {
+    filter {
+        exclude { element ->
+            val path = element.file.path
+            path.contains("/build/") || path.contains("\\build\\") || path.contains("generated")
+        }
+    }
+}
+
+tasks.withType<org.jlleitschuh.gradle.ktlint.tasks.BaseKtLintCheckTask>().configureEach {
+    exclude {
+        val path = it.file.path
+        path.contains("/build/") || path.contains("\\build\\") || path.contains("generated")
+    }
+}
+
 kotlin {
     jvm {
         compilerOptions {

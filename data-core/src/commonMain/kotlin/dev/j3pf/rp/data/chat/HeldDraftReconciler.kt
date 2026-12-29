@@ -116,6 +116,14 @@ class HeldDraftReconciler(
         store.markAllLost(relayId, agentId)
     }
 
+    suspend fun markAllLostForRelay(relayId: String) {
+        store.markAllLostForRelay(relayId)
+    }
+
+    suspend fun markAllLost() {
+        store.markAllLost()
+    }
+
     suspend fun reconcileOnHistorySnapshot(
         relayId: String,
         agentId: String,

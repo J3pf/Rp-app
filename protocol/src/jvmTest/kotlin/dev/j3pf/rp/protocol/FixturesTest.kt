@@ -1,12 +1,15 @@
 package dev.j3pf.rp.protocol
 
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -545,5 +548,104 @@ class FixturesTest {
             )
         assertTrue(omittedUsed.unlimited)
         assertEquals(0.0, omittedUsed.usedPercent)
+    }
+
+    @Test
+    fun `negative invalid fixtures reject bad AGY effort, mode, progress bounds, and swarm subagent`() {
+        val badProgressEnv = Envelope.parse(fixture("relay/appDown__agents.update__progress-invalido.invalid.json"))
+        val badProgressAgentJson = (badProgressEnv.d as JsonObject)["upsert"]!!.jsonArray.single()
+        assertFailsWith<IllegalArgumentException> {
+            RpJson.decodeFromJsonElement(AgentSummary.serializer(), badProgressAgentJson)
+        }
+        assertTrue(badProgressEnv.body<AgentsUpdate>().upsert.isEmpty())
+
+        val badSwarmEnv = Envelope.parse(fixture("relay/appDown__mesh.snapshot__subagent-swarm-invalido.invalid.json"))
+        val badSubagentJson =
+            (badSwarmEnv.d as JsonObject)["nodes"]!!
+                .jsonArray
+                .single()
+                .jsonObject["subagents"]!!
+                .jsonArray
+                .single()
+        assertFailsWith<SerializationException> {
+            RpJson.decodeFromJsonElement(MeshSubagent.serializer(), badSubagentJson)
+        }
+        assertTrue(badSwarmEnv.body<MeshSnapshot>().nodes.single().subagents.isEmpty())
+
+        assertFailsWith<IllegalArgumentException> {
+            Envelope.parse(fixture("relay/appUp__agent.control__agy-bad-effort.invalid.json")).body<AgentControlRequest>()
+        }
+        assertFailsWith<IllegalArgumentException> {
+            Envelope.parse(fixture("relay/appUp__agent.control__agy-bad-mode.invalid.json")).body<AgentControlRequest>()
+        }
+        assertFailsWith<IllegalArgumentException> {
+            Envelope.parse(fixture("relay/appUp__host.spawn__agy-effort-invalido.invalid.json")).body<HostSpawn>()
+        }
+        assertFailsWith<IllegalArgumentException> {
+            Envelope.parse(fixture("relay/appUp__host.spawn__agy-mode-invalido.invalid.json")).body<HostSpawn>()
+        }
+        assertFailsWith<IllegalArgumentException> {
+            Envelope.parse(fixture("relay/up__agent.control.result__agy-bad-mode.invalid.json")).body<AgentControlResult>()
+        }
+    }
+
+    @Test
+    fun `new canonical wire fields, lenient TodoItem id, and error or close codes decode cleanly`() {
+        val welcome =
+            RpJson.decodeFromString(
+                AppWelcome.serializer(),
+                """
+                {
+                    "relayId": "rel-1",
+                    "relayName": "Home Relay",
+                    "serverTime": 1760342400000.0,
+                    "caps": ["enc1"],
+                    "machines": [{"machineId": "m1", "name": "Dev", "relayId": "rel-1"}],
+                    "agents": [{"agentId": "m1:a1", "machineId": "m1", "kind": "agy"}]
+                }
+                """.trimIndent(),
+            )
+        assertEquals("rel-1", welcome.relayId)
+        assertEquals("Home Relay", welcome.relayName)
+        assertEquals(1760342400000L, welcome.serverTime)
+        assertEquals(listOf("enc1"), welcome.caps)
+        assertEquals("rel-1", welcome.machines.single().relayId)
+        assertEquals("agy", welcome.agents.single().kind)
+
+        val pair =
+            RpJson.decodeFromString(
+                PairDeviceResponse.serializer(),
+                """{"deviceId":"d1","deviceToken":"t1","pushKey":"k1","relayName":"R","relayId":"rel-1"}""",
+            )
+        assertEquals("rel-1", pair.relayId)
+
+        val subagent =
+            RpJson.decodeFromString(
+                MeshSubagent.serializer(),
+                """{"taskId":"t1","agent":"worker","status":"running","swarmRole":"executor","workflowPhase":"implement"}""",
+            )
+        assertEquals("executor", subagent.swarmRole)
+        assertEquals("implement", subagent.workflowPhase)
+
+        val conv =
+            RpJson.decodeFromString(
+                MeshConversationResponse.serializer(),
+                """{"items":[],"nextBefore":1234,"nextBeforeCommId":"comm-99"}""",
+            )
+        assertEquals("comm-99", conv.nextBeforeCommId)
+
+        val numericTodo = RpJson.decodeFromString(TodoItem.serializer(), """{"id":1,"title":"A"}""")
+        val stringTodo = RpJson.decodeFromString(TodoItem.serializer(), """{"id":"task-2","title":"B"}""")
+        assertEquals("1", numericTodo.id)
+        assertEquals("task-2", stringTodo.id)
+        assertEquals("7", TodoItem(id = 7, title = "Compat").id)
+
+        assertEquals("agent_timeout", ErrorCodes.AGENT_TIMEOUT)
+        assertEquals("host_offline", ErrorCodes.HOST_OFFLINE)
+        assertEquals("timeout", ErrorCodes.TIMEOUT)
+        assertEquals(1000, CloseCodes.NORMAL)
+        assertEquals(1013, CloseCodes.TRY_AGAIN_LATER)
+        assertFalse(CloseCodes.isFatal(CloseCodes.NORMAL))
+        assertFalse(CloseCodes.isFatal(CloseCodes.TRY_AGAIN_LATER))
     }
 }

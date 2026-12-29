@@ -3,6 +3,7 @@ package dev.j3pf.rp.data.secure
 import dev.j3pf.rp.data.crypto.Aes256Gcm
 import dev.j3pf.rp.data.crypto.AesGcmSecureCrypto
 import dev.j3pf.rp.data.crypto.DeviceKeyStore
+import dev.j3pf.rp.data.crypto.MachinePinStore
 import dev.j3pf.rp.data.crypto.platformSecureRandom
 import dev.j3pf.rp.data.ports.SecretStore
 import dev.j3pf.rp.data.ports.SecureCrypto
@@ -119,9 +120,9 @@ class EncryptedKeyValueSecretStore(
     private val cryptoFactory: (masterKey: ByteArray) -> SecureCrypto = { masterKey ->
         AesGcmSecureCrypto(masterKey, random)
     },
-) :
-    SecretStore,
-    DeviceKeyStore {
+) : SecretStore,
+    DeviceKeyStore,
+    MachinePinStore {
     @Volatile
     private var cachedCrypto: SecureCrypto? = null
 
@@ -211,9 +212,21 @@ class EncryptedKeyValueSecretStore(
                 when (val masterResult = loadExistingCrypto()) {
                     MasterKeyRead.TransientError ->
                         throw TransientSecretStoreException("Transient error reading master key for device key")
-                    MasterKeyRead.CorruptedOrMissing -> null
-                    is MasterKeyRead.Ready ->
-                        runCatching { decryptValue(masterResult.crypto, tag, res.value) }.getOrNull()
+                    MasterKeyRead.CorruptedOrMissing ->
+                        throw TransientSecretStoreException(
+                            "Master key missing or corrupted while persisted device key ciphertext exists",
+                        )
+                    is MasterKeyRead.Ready -> {
+                        val decrypted =
+                            try {
+                                decryptValue(masterResult.crypto, tag, res.value)
+                            } catch (err: TransientSecretStoreException) {
+                                throw err
+                            } catch (err: Throwable) {
+                                throw TransientSecretStoreException("Failed to decrypt persisted device key", err)
+                            }
+                        decrypted ?: throw TransientSecretStoreException("Failed to decrypt persisted device key")
+                    }
                 }
         }
 
@@ -223,6 +236,58 @@ class EncryptedKeyValueSecretStore(
     ) {
         val crypto = getOrCreateCrypto()
         backing.putString(tag, crypto.encrypt(tag, value))
+    }
+
+    override fun loadMachinePins(): Map<String, String> =
+        when (val res = backing.read(K_MACHINE_PINS)) {
+            SecretReadResult.NotFound -> emptyMap()
+            is SecretReadResult.TransientError ->
+                throw TransientSecretStoreException("Transient error reading machine pins", res.cause)
+            is SecretReadResult.Found -> {
+                val crypto =
+                    when (val masterResult = loadExistingCrypto()) {
+                        is MasterKeyRead.Ready -> masterResult.crypto
+                        MasterKeyRead.TransientError ->
+                            throw TransientSecretStoreException("Transient error reading master key for machine pins")
+                        MasterKeyRead.CorruptedOrMissing -> return emptyMap()
+                    }
+                val plain = runCatching { decryptValue(crypto, K_MACHINE_PINS, res.value) }.getOrNull() ?: return emptyMap()
+                val obj = runCatching { RpJson.parseToJsonElement(plain).obj() }.getOrNull() ?: return emptyMap()
+                buildMap {
+                    obj.forEach { (machineId, elem) ->
+                        val keyId =
+                            (elem as? JsonPrimitive)
+                                ?.takeIf { it.isString }
+                                ?.content
+                                ?.trim()
+                                .orEmpty()
+                        if (machineId.isNotBlank() && keyId.isNotEmpty()) {
+                            put(machineId, keyId)
+                        }
+                    }
+                }
+            }
+        }
+
+    override fun saveMachinePins(pins: Map<String, String>) {
+        if (pins.isEmpty()) {
+            backing.remove(K_MACHINE_PINS)
+            return
+        }
+        val crypto = getOrCreateCrypto()
+        val json =
+            buildJsonObject {
+                pins.forEach { (machineId, keyId) ->
+                    if (machineId.isNotBlank() && keyId.isNotBlank()) {
+                        put(machineId, keyId)
+                    }
+                }
+            }.toString()
+        backing.putString(K_MACHINE_PINS, crypto.encrypt(K_MACHINE_PINS, json))
+    }
+
+    override fun clearMachinePins() {
+        backing.remove(K_MACHINE_PINS)
     }
 
     override fun clear() {
@@ -455,6 +520,7 @@ class EncryptedKeyValueSecretStore(
         const val K_ENDPOINT_KIND = "endpointKind"
         const val K_FINGERPRINT = "fingerprint"
         const val K_NSE_PUSH_KEY = "rp_nse_push_key"
+        const val K_MACHINE_PINS = "rp_machine_pins"
         const val TRANSIENT_READ_ERROR_SENTINEL = "__RP_TRANSIENT_KEYCHAIN_ERROR__"
         private val SESSION_KEYS =
             listOf(

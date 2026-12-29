@@ -86,6 +86,7 @@ data class MachineSummary(
     val pubkey: String? = null,
     /** Capacidades que anuncia este extremo; `enc1` habilita el contenido sellado. */
     val caps: List<String>? = null,
+    val relayId: String? = null,
 )
 
 @Serializable
@@ -208,6 +209,7 @@ data class AgentSummary(
     val lastDoneSeq: Long? = null,
     val subagentSummaries: List<AgentSubagentSummary> = emptyList(),
     val caps: List<String>? = null,
+    val kind: String? = null,
 ) {
     init {
         if (progress != null) {
@@ -662,6 +664,11 @@ data class AppWelcome(
     val agents: List<AgentSummary> = emptyList(),
     @Serializable(with = TolerantPromptListSerializer::class)
     val openPrompts: List<Prompt> = emptyList(),
+    val relayId: String? = null,
+    val relayName: String? = null,
+    @Serializable(with = LenientLongSerializer::class)
+    val serverTime: Long? = null,
+    val caps: List<String>? = null,
 )
 
 @Serializable
@@ -962,11 +969,19 @@ data class PushErrorBody(
 
 @Serializable
 data class TodoItem(
-    val id: Int,
+    @Serializable(with = LenientStringSerializer::class)
+    val id: String,
     val title: String,
     val status: String = "pending", // pending, in_progress, blocked, done, dropped
     val note: String? = null,
-)
+) {
+    constructor(
+        id: Int,
+        title: String,
+        status: String = "pending",
+        note: String? = null,
+    ) : this(id.toString(), title, status, note)
+}
 
 @Serializable
 data class TodoState(

@@ -1009,15 +1009,17 @@ class E2eOutboundTest {
     }
 
     @Test
-    fun `JD-S1 drops machineId mapping from persisted cache for online non-enc1 machine while preserving keyId decryption`() {
+    fun `TOFU pins enc1 machine against cap stripping and key substitution until explicitly reset`() {
+        val pinStore = InMemoryMachinePinStore()
         var latestSnapshot: Map<String, String> = emptyMap()
         val live =
             E2eContent(
                 identity(),
                 onMachinePubkeysChanged = { latestSnapshot = it },
+                machinePinStore = pinStore,
             )
 
-        // 1. Machine initially online with enc1 -> machineId -> pubkey is persisted.
+        // 1. Machine initially online with enc1 -> TOFU pin (machineId -> keyId) and pubkey are persisted.
         live.observe(
             MsgType.APP_WELCOME,
             buildJsonObject {
@@ -1038,15 +1040,107 @@ class E2eOutboundTest {
             },
         )
         assertEquals(machinePubkey, latestSnapshot["m"])
+        assertEquals(mapOf("m" to machineKeyId), pinStore.loadMachinePins())
+        assertTrue(live.isMachinePinned("m"))
 
-        val coldEnc1 = E2eContent(identity())
-        coldEnc1.preloadMachinePubkeys(latestSnapshot)
+        // 2. Compromised relay strips "enc1" from online machine update -> pin holds, never downgrades to Clear.
+        live.observe(
+            MsgType.MACHINES_UPDATE,
+            buildJsonObject {
+                put(
+                    "upsert",
+                    buildJsonArray {
+                        add(
+                            buildJsonObject {
+                                put("machineId", JsonPrimitive("m"))
+                                put("pubkey", JsonPrimitive(machinePubkey))
+                                put("online", JsonPrimitive(true))
+                            },
+                        )
+                    },
+                )
+            },
+        )
+        assertEquals(machinePubkey, latestSnapshot["m"])
         assertTrue(
-            coldEnc1.sealForAgentChecked("m:s", "reply enc1", MsgType.PROMPT_ANSWER, "p1", machineId = "m") is SealResult.Sealed,
+            live.sealForAgentChecked("m:s", "must stay sealed", MsgType.USER_MESSAGE, "c-strip", machineId = "m") is SealResult.Sealed,
         )
 
-        // 2. Machine switches to e2e: false (online: true, pubkey still in DB, caps omitted) ->
-        // machineId mapping is dropped from persisted snapshot while keyId -> pubkey remains cached.
+        // Agent update with caps: [] on a TOFU-pinned machine also cannot downgrade to Clear.
+        live.observe(
+            MsgType.AGENTS_UPDATE,
+            buildJsonObject {
+                put(
+                    "upsert",
+                    buildJsonArray {
+                        add(
+                            buildJsonObject {
+                                put("agentId", JsonPrimitive("m:s"))
+                                put("machineId", JsonPrimitive("m"))
+                                put("caps", buildJsonArray {})
+                            },
+                        )
+                    },
+                )
+            },
+        )
+        assertTrue(
+            live.sealForAgentChecked("m:s", "still sealed", MsgType.USER_MESSAGE, "c-agent-strip") is SealResult.Sealed,
+        )
+
+        // Incoming plaintext prompt for a TOFU-pinned machine is rejected/redacted fail-closed.
+        val downgradedPrompt =
+            buildJsonObject {
+                put("promptId", JsonPrimitive("P-DOWN"))
+                put("agentId", JsonPrimitive("m:s"))
+                put("title", JsonPrimitive("injected plaintext"))
+            }
+        val openedDowngraded = live.unsealEnvelope(MsgType.PROMPT_OPENED, downgradedPrompt)
+        assertEquals("true", openedDowngraded["redacted"]?.jsonPrimitive?.content)
+        assertEquals("Contenido protegido (sin cifrar)", openedDowngraded["title"]?.jsonPrimitive?.content)
+
+        // 3. Cold start with persisted TOFU pin but NO cached pubkey fails closed with MISSING_KEY (not Clear).
+        val coldPinnedNoPubkey = E2eContent(identity(), machinePinStore = pinStore)
+        assertEquals(
+            SealResult.Refused(SealRefusalReason.MISSING_KEY),
+            coldPinnedNoPubkey.sealForAgentChecked("m:s", "cold secret", MsgType.USER_MESSAGE, "c-cold", machineId = "m"),
+        )
+
+        // 4. Compromised relay substitutes a different pubkey (roguePubkey != machinePubkey) for pinned machine "m" ->
+        // key swap is rejected, mismatch recorded, and outbound sealing fails closed with FINGERPRINT_MISMATCH.
+        val roguePubkey =
+            "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEdSiuop9zlQ75KkgLJGa9BxJg-1cQZNWzDgGBS-cgW5qOkAXT6SYq0aQliM9YN-NobvqUEkzQE_Kfj0fKWxRMxw"
+        val rogueKeyId = assertNotNull(EndpointIdentity.keyIdOfPubkey(roguePubkey))
+        live.observe(
+            MsgType.MACHINES_UPDATE,
+            buildJsonObject {
+                put(
+                    "upsert",
+                    buildJsonArray {
+                        add(
+                            buildJsonObject {
+                                put("machineId", JsonPrimitive("m"))
+                                put("pubkey", JsonPrimitive(roguePubkey))
+                                put("online", JsonPrimitive(true))
+                                put("caps", buildJsonArray { add(JsonPrimitive(E2eContentHub.CAP_ENC)) })
+                            },
+                        )
+                    },
+                )
+            },
+        )
+        assertTrue("m" in live.mismatchedMachineIds())
+        assertTrue(rogueKeyId !in live.knownKeyIds(), "Swapped rogue pubkey must not be admitted into key directory")
+        assertEquals(
+            SealResult.Refused(SealRefusalReason.FINGERPRINT_MISMATCH),
+            live.sealForAgentChecked("m:s", "blocked on swap", MsgType.USER_MESSAGE, "c-swap", machineId = "m"),
+        )
+
+        // 5. Explicit resetMachinePin("m") clears pin + mismatch so legitimate opt-out to v1 or key rotation works.
+        assertTrue(live.resetMachinePin("m"))
+        assertTrue(live.mismatchedMachineIds().isEmpty())
+        assertTrue(pinStore.loadMachinePins().isEmpty())
+
         live.observe(
             MsgType.MACHINES_UPDATE,
             buildJsonObject {
@@ -1067,9 +1161,7 @@ class E2eOutboundTest {
         assertNull(latestSnapshot["m"])
         assertEquals(machinePubkey, latestSnapshot[machineKeyId])
 
-        // 3. Cold-start quick-reply preloads snapshot: sends Clear (not sealed with stale historical key),
-        // yet can still decrypt historical sealed pushes keyed by keyId.
-        val coldClear = E2eContent(identity())
+        val coldClear = E2eContent(identity(), machinePinStore = pinStore)
         coldClear.preloadMachinePubkeys(latestSnapshot)
         assertEquals(
             SealResult.Clear(TextOrSealed.Clear("reply clear")),

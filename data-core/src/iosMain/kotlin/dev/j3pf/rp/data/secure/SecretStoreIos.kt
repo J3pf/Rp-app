@@ -3,6 +3,7 @@ package dev.j3pf.rp.data.secure
 import dev.j3pf.rp.data.crypto.AesGcmSecureCrypto
 import dev.j3pf.rp.data.crypto.DeviceKeyStore
 import dev.j3pf.rp.data.crypto.MachineKeyCache
+import dev.j3pf.rp.data.crypto.MachinePinStore
 import dev.j3pf.rp.data.ports.SecretStore
 import dev.j3pf.rp.data.ports.SecureCrypto
 import dev.j3pf.rp.protocol.RpJson
@@ -67,7 +68,8 @@ class SecretStoreIos(
     private val defaults: NSUserDefaults = NSUserDefaults.standardUserDefaults,
 ) : SecretStore,
     DeviceKeyStore,
-    MachineKeyCache {
+    MachineKeyCache,
+    MachinePinStore {
     private val delegate =
         EncryptedKeyValueSecretStore(
             backing = backing,
@@ -99,6 +101,12 @@ class SecretStoreIos(
         tag: String,
         value: String,
     ) = delegate.writeDeviceKey(tag, value)
+
+    override fun loadMachinePins(): Map<String, String> = delegate.loadMachinePins()
+
+    override fun saveMachinePins(pins: Map<String, String>) = delegate.saveMachinePins(pins)
+
+    override fun clearMachinePins() = delegate.clearMachinePins()
 
     override fun loadMachinePubkeys(): Map<String, String> {
         val raw = defaults.stringForKey(K_MACHINE_PUBKEYS) ?: return emptyMap()

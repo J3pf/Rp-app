@@ -486,6 +486,12 @@ interface HeldDraftDao {
         agentId: String,
     )
 
+    @Query("UPDATE held_drafts SET lost = 1 WHERE relayId = :relayId AND lost = 0")
+    suspend fun markAllLostForRelay(relayId: String)
+
+    @Query("UPDATE held_drafts SET lost = 1 WHERE lost = 0")
+    suspend fun markAllLostGlobal()
+
     @Query("DELETE FROM held_drafts WHERE clientMsgId = :clientMsgId")
     suspend fun delete(clientMsgId: String)
 
@@ -513,8 +519,21 @@ interface AgentSeenDao {
         agentId: String,
     ): AgentSeenEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(item: AgentSeenEntity)
+    @Query(
+        "INSERT INTO agent_seen_state (relayId, agentId, lastSeenSeq, lastSeenDoneSeq, lastSeenAt) " +
+            "VALUES (:relayId, :agentId, :lastSeenSeq, :lastSeenDoneSeq, :lastSeenAt) " +
+            "ON CONFLICT(relayId, agentId) DO UPDATE SET " +
+            "lastSeenSeq = MAX(lastSeenSeq, excluded.lastSeenSeq), " +
+            "lastSeenDoneSeq = MAX(lastSeenDoneSeq, excluded.lastSeenDoneSeq), " +
+            "lastSeenAt = MAX(lastSeenAt, excluded.lastSeenAt)",
+    )
+    suspend fun upsertMax(
+        relayId: String,
+        agentId: String,
+        lastSeenSeq: Long,
+        lastSeenDoneSeq: Long,
+        lastSeenAt: Long,
+    )
 
     @Query("DELETE FROM agent_seen_state WHERE relayId = :relayId AND agentId = :agentId")
     suspend fun delete(

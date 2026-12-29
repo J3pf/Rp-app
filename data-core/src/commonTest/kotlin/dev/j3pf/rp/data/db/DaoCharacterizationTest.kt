@@ -371,4 +371,61 @@ class DaoCharacterizationTest {
         assertTrue(dao.seenSince("k", windowMs = 1_000, now = now + 1_000))
         assertFalse(dao.seenSince("k", windowMs = 1_000, now = now + 1_001))
     }
+
+    @Test
+    fun heldDraftDaoMarkAllLostForRelayAndGlobalMarksOnlyUnmarkedRows() = runTest {
+        val store = RoomHeldDraftStore(db.heldDrafts())
+        store.put(
+            dev.j3pf.rp.data.ports.HeldDraftRecord(
+                relayId = "r1",
+                agentId = "a1",
+                clientMsgId = "cm-1",
+                text = "one",
+                baselineUserMsgCount = 0,
+                createdAt = 10L,
+                lost = false,
+            ),
+        )
+        store.put(
+            dev.j3pf.rp.data.ports.HeldDraftRecord(
+                relayId = "r1",
+                agentId = "a2",
+                clientMsgId = "cm-2",
+                text = "two",
+                baselineUserMsgCount = 0,
+                createdAt = 20L,
+                lost = false,
+            ),
+        )
+        store.put(
+            dev.j3pf.rp.data.ports.HeldDraftRecord(
+                relayId = "r2",
+                agentId = "a1",
+                clientMsgId = "cm-3",
+                text = "three",
+                baselineUserMsgCount = 0,
+                createdAt = 30L,
+                lost = false,
+            ),
+        )
+
+        store.markAllLostForRelay("r1")
+        assertTrue(store.get("cm-1")!!.lost)
+        assertTrue(store.get("cm-2")!!.lost)
+        assertFalse(store.get("cm-3")!!.lost)
+
+        store.markAllLost()
+        assertTrue(store.get("cm-3")!!.lost)
+    }
+
+    @Test
+    fun agentSeenDaoUpsertMaxNeverRegressesColumnsAtomically() = runTest {
+        val store = RoomAgentSeenStore(db.agentSeen())
+        store.markSeen("r1", "a1", lastSeenSeq = 50L, lastSeenDoneSeq = 40L, lastSeenAt = 1000L)
+        store.markSeen("r1", "a1", lastSeenSeq = 20L, lastSeenDoneSeq = 45L, lastSeenAt = 500L)
+        val after = store.get("r1", "a1")!!
+        assertEquals(50L, after.lastSeenSeq)
+        assertEquals(45L, after.lastSeenDoneSeq)
+        assertEquals(1000L, after.lastSeenAt)
+    }
 }

@@ -191,7 +191,7 @@ class ChatReducerPaginationTest {
         assertTrue(merged.hasMoreOlder)
         assertEquals(16, merged.oldestEntryIndex)
 
-        // Mismatched epoch disables hasMoreOlder without polluting items
+        // Mismatched epoch is ignored completely without polluting items or wiping current pagination
         val stalePage =
             AgentHistoryPage(
                 agentId = "m:a",
@@ -201,7 +201,8 @@ class ChatReducerPaginationTest {
                 oldestEntryIndex = 0,
             )
         val afterStale = ChatReducer.prependOlderHistory(merged, stalePage)
+        assertEquals(merged, afterStale)
         assertEquals(5, afterStale.items.size)
-        assertFalse(afterStale.hasMoreOlder)
+        assertTrue(afterStale.hasMoreOlder)
     }
 }

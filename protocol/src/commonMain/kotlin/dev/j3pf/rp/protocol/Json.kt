@@ -104,6 +104,68 @@ object LenientLongSerializer : KSerializer<Long> {
 }
 
 /**
+ * Lenient string serializer accepting JSON string or finite numeric primitives (e.g. `1` or `"task-1"`),
+ * rejecting nulls, booleans, objects, and arrays.
+ */
+object LenientStringSerializer : KSerializer<String> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("dev.j3pf.rp.protocol.LenientString", PrimitiveKind.STRING)
+
+    override fun serialize(
+        encoder: Encoder,
+        value: String,
+    ) {
+        encoder.encodeString(value)
+    }
+
+    override fun deserialize(decoder: Decoder): String =
+        if (decoder is JsonDecoder) {
+            val element = decoder.decodeJsonElement()
+            if (element !is JsonPrimitive || element is JsonNull) {
+                throw SerializationException("Expected string or number primitive but found $element")
+            }
+            if (element.isString) {
+                element.content
+            } else {
+                val num = element.doubleOrNull
+                if (num != null && num.isFinite()) {
+                    element.content
+                } else {
+                    throw SerializationException("Expected string or finite number primitive but found $element")
+                }
+            }
+        } else {
+            decoder.decodeString()
+        }
+}
+
+/**
+ * Strict string serializer rejecting unquoted JSON primitives (numbers/booleans) even when `Json { isLenient = true }`.
+ */
+object StrictStringSerializer : KSerializer<String> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("dev.j3pf.rp.protocol.StrictString", PrimitiveKind.STRING)
+
+    override fun serialize(
+        encoder: Encoder,
+        value: String,
+    ) {
+        encoder.encodeString(value)
+    }
+
+    override fun deserialize(decoder: Decoder): String =
+        if (decoder is JsonDecoder) {
+            val element = decoder.decodeJsonElement()
+            if (element !is JsonPrimitive || !element.isString) {
+                throw SerializationException("Expected JSON string primitive but found $element")
+            }
+            element.content
+        } else {
+            decoder.decodeString()
+        }
+}
+
+/**
  * Serializador tolerante de listas: si un elemento individual falla al deserializarse,
  * se registra una advertencia y se descarta dicho elemento sin romper la lista completa ni el objeto padre.
  */

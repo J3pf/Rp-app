@@ -34,12 +34,8 @@ class PairingQrParserTest {
     }
 
     @Test
-    fun `a direct QR without f param is accepted as unpinned direct mode, while empty or malformed f is rejected`() {
-        val clearDirect = PairingQrParser.parse("rp://pair?u=https://x&c=ABCD2345&k=direct")
-        assertEquals(Session.ENDPOINT_DIRECT, clearDirect?.endpointKind)
-        assertNull(clearDirect?.fingerprint)
-        assertTrue(clearDirect?.isDirect == true)
-
+    fun `a direct QR without f param or with empty or malformed f is rejected`() {
+        assertNull(PairingQrParser.parse("rp://pair?u=https://x&c=ABCD2345&k=direct"))
         assertNull(PairingQrParser.parse("rp://pair?u=https://x&c=ABCD2345&k=direct&f=short"))
         assertNull(PairingQrParser.parse("rp://pair?u=https://x&c=ABCD2345&k=direct&f="))
     }

@@ -11,7 +11,9 @@ const val PROTOCOL_VERSION = 1
 
 /** Códigos de cierre propios del WebSocket (PROTOCOLO §1). */
 object CloseCodes {
+    const val NORMAL = 1000
     const val SERVICE_RESTART = 1012
+    const val TRY_AGAIN_LATER = 1013
     const val INVALID_TOKEN = 4001
     const val INCOMPATIBLE_VERSION = 4002
     const val REPLACED = 4003
@@ -74,6 +76,9 @@ object ErrorCodes {
     const val NOT_FOUND = "not_found"
     const val CONFLICT = "conflict"
     const val AGENT_OFFLINE = "agent_offline"
+    const val AGENT_TIMEOUT = "agent_timeout"
+    const val HOST_OFFLINE = "host_offline"
+    const val TIMEOUT = "timeout"
     const val TOO_LARGE = "too_large"
     const val RATE_LIMITED = "rate_limited"
     const val INTERNAL = "internal"

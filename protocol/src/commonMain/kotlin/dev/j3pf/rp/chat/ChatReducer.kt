@@ -336,7 +336,7 @@ object ChatReducer {
         now: Long = 0L,
     ): ChatState {
         if (page.epoch != null && state.epoch != null && page.epoch != state.epoch) {
-            return state.copy(hasMoreOlder = false, hasEarlierHistory = false, historyBefore = null)
+            return state
         }
         var older = ChatState(epoch = state.epoch ?: page.epoch, hasMoreOlder = page.hasMoreOlder)
         if (page.entries.isNotEmpty()) {
@@ -1076,7 +1076,7 @@ object ChatReducer {
             tasksElem?.mapNotNull { el ->
                 val o = el.obj() ?: return@mapNotNull null
                 TodoItem(
-                    id = o.int("id") ?: 0,
+                    id = o.str("id") ?: "0",
                     title = o.str("title") ?: "",
                     status = o.str("status") ?: "pending",
                     note = o.str("note"),

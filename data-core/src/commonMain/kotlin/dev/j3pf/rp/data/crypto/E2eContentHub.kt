@@ -3,6 +3,8 @@ package dev.j3pf.rp.data.crypto
 import dev.j3pf.rp.client.ws.RelayLock
 import dev.j3pf.rp.data.ports.SecureCrypto
 import dev.j3pf.rp.data.secure.SecretKeyValueBacking
+import dev.j3pf.rp.data.secure.SecretReadResult
+import dev.j3pf.rp.data.secure.TransientSecretStoreException
 import dev.j3pf.rp.protocol.Answer
 import dev.j3pf.rp.protocol.MsgType
 import dev.j3pf.rp.protocol.TextOrSealed
@@ -21,10 +23,23 @@ class EncryptedDeviceKeyStore(
     private val backing: SecretKeyValueBacking,
     private val crypto: SecureCrypto,
 ) : DeviceKeyStore {
-    override fun readDeviceKey(tag: String): String? {
-        val raw = backing.getString(tag) ?: return null
-        return runCatching { crypto.decrypt(tag, raw) }.getOrNull()
-    }
+    override fun readDeviceKey(tag: String): String? =
+        when (val res = backing.read(tag)) {
+            SecretReadResult.NotFound -> null
+            is SecretReadResult.TransientError ->
+                throw TransientSecretStoreException("Transient error reading device key", res.cause)
+            is SecretReadResult.Found -> {
+                val decrypted =
+                    try {
+                        crypto.decrypt(tag, res.value)
+                    } catch (err: TransientSecretStoreException) {
+                        throw err
+                    } catch (err: Throwable) {
+                        throw TransientSecretStoreException("Failed to decrypt persisted device key", err)
+                    }
+                decrypted ?: throw TransientSecretStoreException("Failed to decrypt persisted device key")
+            }
+        }
 
     override fun writeDeviceKey(
         tag: String,
@@ -112,6 +127,7 @@ object E2eContentHub {
     fun install(
         store: DeviceKeyStore,
         machineKeyCache: MachineKeyCache? = store as? MachineKeyCache,
+        machinePinStore: MachinePinStore? = store as? MachinePinStore,
         pinnedFingerprint: () -> String? = { null },
     ): E2eContent? {
         val identity = loadOrCreateDeviceIdentity(store) ?: return null
@@ -123,6 +139,7 @@ object E2eContentHub {
                     machineKeyCache?.let { cache ->
                         { pubkeys -> runCatching { cache.saveMachinePubkeys(pubkeys) } }
                     },
+                machinePinStore = machinePinStore ?: InMemoryMachinePinStore(),
             )
         machineKeyCache?.let { cache ->
             runCatching { cache.loadMachinePubkeys() }.getOrNull()?.let { cached ->
@@ -135,6 +152,20 @@ object E2eContentHub {
             mutableUnsealFailures.value = 0
         }
         return installed
+    }
+
+    /** Current TOFU machine pins (`machineId -> keyId`). */
+    fun pinnedMachineKeys(): Map<String, String> = current()?.pinnedMachineKeys().orEmpty()
+
+    /** Machines currently blocked due to a detected TOFU key swap attempt. */
+    fun mismatchedMachineIds(): Set<String> = current()?.mismatchedMachineIds().orEmpty()
+
+    /** Explicitly clears the TOFU pin and mismatch state for [machineId]. */
+    fun resetMachinePin(machineId: String): Boolean = current()?.resetMachinePin(machineId) ?: false
+
+    /** Clears all persisted TOFU machine pins (e.g. on logout). */
+    fun clearMachinePins() {
+        current()?.clearMachinePins()
     }
 
     /**

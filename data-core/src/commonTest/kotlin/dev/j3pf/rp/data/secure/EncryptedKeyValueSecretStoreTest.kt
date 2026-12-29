@@ -1,6 +1,9 @@
 package dev.j3pf.rp.data.secure
 
 import dev.j3pf.rp.data.crypto.Aes256Gcm
+import dev.j3pf.rp.data.crypto.DEVICE_KEY_TAG
+import dev.j3pf.rp.data.crypto.EncryptedDeviceKeyStore
+import dev.j3pf.rp.data.crypto.loadOrCreateDeviceIdentity
 import dev.j3pf.rp.data.ports.SecureCrypto
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -312,6 +315,100 @@ class EncryptedKeyValueSecretStoreTest {
         assertEquals(sampleSession, lockedStore.reloadIfNeeded())
         assertEquals(sampleSession, lockedStore.current())
         assertEquals("device-key-payload", lockedStore.readDeviceKey("rp_device_e2e"))
+    }
+
+    @Test
+    fun readDeviceKeyThrowsTransientExceptionWhenCiphertextExistsAndDecryptFailsInsteadOfOverwritingKeypair() {
+        val backing = InMemorySecretKeyValueBacking()
+        val store = EncryptedKeyValueSecretStore(backing = backing)
+
+        // Absent key genuinely returns null.
+        assertNull(store.readDeviceKey(DEVICE_KEY_TAG))
+
+        // Persist ciphertext, then tamper with it so AEAD decrypt returns null.
+        store.writeDeviceKey(DEVICE_KEY_TAG, "persisted-key-material")
+        val originalCiphertext = backing.getString(DEVICE_KEY_TAG)!!
+        backing.putString(DEVICE_KEY_TAG, "###tampered-device-key###")
+        val tamperedCiphertext = backing.getString(DEVICE_KEY_TAG)!!
+
+        assertFailsWith<TransientSecretStoreException> {
+            store.readDeviceKey(DEVICE_KEY_TAG)
+        }
+        // loadOrCreateDeviceIdentity must abort cleanly without overwriting persisted ciphertext.
+        assertNull(loadOrCreateDeviceIdentity(store))
+        assertEquals(tamperedCiphertext, backing.getString(DEVICE_KEY_TAG))
+
+        // Missing/corrupted master key while device key ciphertext exists must also throw (never return null).
+        backing.putString(DEVICE_KEY_TAG, originalCiphertext)
+        backing.remove(EncryptedKeyValueSecretStore.K_MASTER_KEY)
+        val reopenedNoMaster = EncryptedKeyValueSecretStore(backing = backing)
+        assertFailsWith<TransientSecretStoreException> {
+            reopenedNoMaster.readDeviceKey(DEVICE_KEY_TAG)
+        }
+        assertNull(loadOrCreateDeviceIdentity(reopenedNoMaster))
+        assertEquals(originalCiphertext, backing.getString(DEVICE_KEY_TAG))
+    }
+
+    @Test
+    fun encryptedDeviceKeyStoreThrowsOnDecryptFailureAndNeverAllowsKeypairOverwrite() {
+        val backing = InMemorySecretKeyValueBacking()
+        var mode = "ok"
+        val flakyCrypto =
+            object : SecureCrypto {
+                override fun encrypt(
+                    field: String,
+                    value: String,
+                ): String = "enc:$value"
+
+                override fun decrypt(
+                    field: String,
+                    value: String,
+                ): String? =
+                    when (mode) {
+                        "throw" -> throw IllegalStateException("Keystore unavailable")
+                        "null" -> null
+                        else -> value.removePrefix("enc:")
+                    }
+            }
+        val keyStore = EncryptedDeviceKeyStore(backing, flakyCrypto)
+
+        assertNull(keyStore.readDeviceKey(DEVICE_KEY_TAG))
+
+        keyStore.writeDeviceKey(DEVICE_KEY_TAG, "existing-secret-blob")
+        val persistedRaw = backing.getString(DEVICE_KEY_TAG)!!
+
+        mode = "throw"
+        assertFailsWith<TransientSecretStoreException> {
+            keyStore.readDeviceKey(DEVICE_KEY_TAG)
+        }
+        assertNull(loadOrCreateDeviceIdentity(keyStore))
+        assertEquals(persistedRaw, backing.getString(DEVICE_KEY_TAG))
+
+        mode = "null"
+        assertFailsWith<TransientSecretStoreException> {
+            keyStore.readDeviceKey(DEVICE_KEY_TAG)
+        }
+        assertNull(loadOrCreateDeviceIdentity(keyStore))
+        assertEquals(persistedRaw, backing.getString(DEVICE_KEY_TAG))
+    }
+
+    @Test
+    fun machinePinsPersistEncryptedAndWipeOnLogoutClear() {
+        val backing = InMemorySecretKeyValueBacking()
+        val store = EncryptedKeyValueSecretStore(backing = backing)
+        assertTrue(store.loadMachinePins().isEmpty())
+
+        val pins = mapOf("m1" to "qLNV4haRjb3tLsm-JOmlOP", "m2" to "2nFPGhCFHJBUbpKjPh-31K")
+        store.saveMachinePins(pins)
+        val raw = backing.getString(EncryptedKeyValueSecretStore.K_MACHINE_PINS)!!
+        assertTrue(!raw.contains("qLNV4haRjb3tLsm-JOmlOP"), "TOFU pins must be stored encrypted")
+
+        val reopened = EncryptedKeyValueSecretStore(backing = backing)
+        assertEquals(pins, reopened.loadMachinePins())
+
+        reopened.clear()
+        assertTrue(reopened.loadMachinePins().isEmpty())
+        assertNull(backing.getString(EncryptedKeyValueSecretStore.K_MACHINE_PINS))
     }
 }
 
