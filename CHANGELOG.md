@@ -3,6 +3,12 @@
 All notable changes to **Rp-app** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.16.1] - 2026-12-29
+
+### Fixed & Improved
+- **Compact Chat Header & `TodoBanner`**: Keeps the git branch chip and header badges strictly single-line with ellipsis in `ChatTopBar` (avoiding vertical header expansion and hiding duplicate `activeTask` text when a branch or todo list is shown), and slims `TodoBanner` into a single-line clickable bar with a semantic `1dp` border (primary while in progress, emerald when all tasks complete) and `18dp` expand/collapse chevron.
+- **Test Reliability**: Awaits `session.start()`'s initial auto-subscribe before exercising resync timers in `ChatRepositoryTest` and drains `repoScope` before closing the in-memory DB.
+
 ## [0.16.0] - 2026-12-29
 
 ### Added

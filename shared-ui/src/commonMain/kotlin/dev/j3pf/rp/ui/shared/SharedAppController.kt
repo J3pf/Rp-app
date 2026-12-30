@@ -4522,7 +4522,7 @@ class SharedAppController(
     }
 
     companion object {
-        const val APP_VERSION = "0.16.0"
+        const val APP_VERSION = "0.16.1"
         private const val DEFAULT_LOCAL_RELAY_ID = "local"
         private const val DEFAULT_DRAFT_DEBOUNCE_MS = 300L
         private const val MAX_PENDING_PROMPT_ANSWERS = 32
