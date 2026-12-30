@@ -44,6 +44,8 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Crop
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -434,52 +436,63 @@ fun TodoBanner(
     val total = todos.size
     val done = todos.count { it.status == "done" }
     val inProgress = todos.firstOrNull { it.status == "in_progress" }
-    val percent = if (total > 0) (done * 100 / total) else 0
+    val semantic = MaterialTheme.colorScheme.rpSemantic
+    val allDone = total > 0 && done >= total
+    val accentColor = if (allDone) semantic.success else MaterialTheme.colorScheme.primary
 
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = if (allDone) 0.45f else 0.38f)),
         tonalElevation = 1.dp,
-        modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
     ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.fillMaxWidth()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth(),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { setExpanded(!expanded) }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
             ) {
                 CircularProgressIndicator(
                     progress = { if (total > 0) done.toFloat() / total else 0f },
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.5.dp,
-                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(14.dp),
+                    strokeWidth = 2.dp,
+                    color = accentColor,
+                    trackColor = accentColor.copy(alpha = 0.18f),
                 )
                 Text(
-                    text = "Tareas: $done/$total ($percent%)",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
+                    text = "Tareas $done/$total",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
                 )
                 inProgress?.let { curr ->
                     Text(
                         text = "· ${curr.title}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = accentColor,
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
                 } ?: Spacer(Modifier.weight(1f))
-                TextButton(
-                    onClick = { setExpanded(!expanded) },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                ) {
-                    Text(if (expanded) "Ocultar" else "Ver lista")
-                }
+                Icon(
+                    imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                    contentDescription = if (expanded) "Ocultar tareas" else "Ver lista de tareas",
+                    tint = accentColor.copy(alpha = 0.85f),
+                    modifier = Modifier.size(18.dp),
+                )
             }
             AnimatedVisibility(expanded) {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 8.dp),
                 ) {
                     todos.forEach { task ->
                         Row(

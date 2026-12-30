@@ -347,6 +347,9 @@ fun ChatTopBar(
                                         style = MaterialTheme.typography.labelSmall,
                                         fontFamily = monoFont,
                                         fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
                                         color =
                                             if (isElevated) {
                                                 warningAccent
@@ -371,6 +374,7 @@ fun ChatTopBar(
                                         fontFamily = monoFont,
                                         fontWeight = FontWeight.Medium,
                                         maxLines = 1,
+                                        softWrap = false,
                                         overflow = TextOverflow.Ellipsis,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     )
@@ -388,7 +392,7 @@ fun ChatTopBar(
                                         } else {
                                             MaterialTheme.colorScheme.surfaceVariant
                                         },
-                                    modifier = Modifier.clickable { onOpenDiff() },
+                                    modifier = Modifier.weight(1f, fill = false).clickable { onOpenDiff() },
                                 ) {
                                     Text(
                                         branchLabel,
@@ -401,6 +405,9 @@ fun ChatTopBar(
                                                 MaterialTheme.colorScheme.onSurfaceVariant
                                             },
                                         fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
@@ -418,6 +425,8 @@ fun ChatTopBar(
                                         style = MaterialTheme.typography.labelSmall,
                                         fontFamily = monoFont,
                                         fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                                     )
                                 }
@@ -426,7 +435,12 @@ fun ChatTopBar(
                             val hasCtxTelemetry =
                                 (agent.contextPercent ?: tabMeta.contextPercent) != null ||
                                     (agent.contextTokens ?: tabMeta.contextTokens) != null
-                            val activeTaskText = if (working && !isRedacted) agent.activeTask?.takeIf { it.isNotBlank() } else null
+                            val activeTaskText =
+                                if (working && !isRedacted && agent.todoTotal <= 0 && branchBadge == null) {
+                                    agent.activeTask?.takeIf { it.isNotBlank() }
+                                } else {
+                                    null
+                                }
                             val modelText = if (!hasCtxTelemetry) (model ?: agent.model?.label)?.takeIf { it.isNotBlank() } else null
                             val thinkingText = if (!hasCtxTelemetry) thinkingLevel?.takeIf { it.isNotBlank() } else null
                             val canPickModelFromSubtitle =
@@ -448,13 +462,18 @@ fun ChatTopBar(
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         },
                                     maxLines = 1,
+                                    softWrap = false,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier =
-                                        if (canPickModelFromSubtitle) {
-                                            Modifier.clickable { onOpenModelPicker() }
-                                        } else {
-                                            Modifier
-                                        },
+                                        Modifier
+                                            .weight(1f, fill = false)
+                                            .then(
+                                                if (canPickModelFromSubtitle) {
+                                                    Modifier.clickable { onOpenModelPicker() }
+                                                } else {
+                                                    Modifier
+                                                },
+                                            ),
                                 )
                             } else if (canPickModelFromSubtitle) {
                                 Text(
