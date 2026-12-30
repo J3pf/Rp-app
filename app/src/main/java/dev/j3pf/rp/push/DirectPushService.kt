@@ -553,9 +553,14 @@ class DirectPushService : LifecycleService() {
                 lifecycleScope.launch(Dispatchers.Default) {
                     idleStandby.value = false
                     val n = runCatching { env.body<PushNotify>() }.getOrNull() ?: return@launch
-                    val handled = router.handleDirect(n.k, n.body, n.pushId, n.enc)
-                    if (handled) {
-                        n.pushId?.let { socket.send(Envelope.of(MsgType.PUSH_ACK, PushAck(it)).encode()) }
+                    try {
+                        val handled = router.handleDirect(n.k, n.body, n.pushId, n.enc)
+                        if (handled) {
+                            n.pushId?.let { socket.send(Envelope.of(MsgType.PUSH_ACK, PushAck(it)).encode()) }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
                     }
                 }
             MsgType.PROMPT_OPENED, MsgType.PROMPT_RESOLVED -> {
@@ -584,7 +589,12 @@ class DirectPushService : LifecycleService() {
                     if (working.isNotEmpty()) {
                         idleStandby.value = false
                     }
-                    factory.reconcileWorkingAgents(working)
+                    try {
+                        factory.reconcileWorkingAgents(working)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                    }
                 }
         }
     }

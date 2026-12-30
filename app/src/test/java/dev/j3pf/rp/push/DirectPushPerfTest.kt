@@ -6,6 +6,7 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.os.Looper
 import androidx.core.app.NotificationCompat
+import androidx.lifecycle.lifecycleScope
 import androidx.test.core.app.ApplicationProvider
 import dev.j3pf.rp.FakeSecretStore
 import dev.j3pf.rp.R
@@ -301,6 +302,7 @@ class DirectPushPerfTest {
                 )
             } finally {
                 observerJob.cancelAndJoin()
+                service.lifecycleScope.coroutineContext[Job]?.cancelAndJoin()
             }
         }
 

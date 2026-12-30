@@ -6,6 +6,7 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.Intent
 import android.os.Looper
+import androidx.lifecycle.lifecycleScope
 import androidx.test.core.app.ApplicationProvider
 import dev.j3pf.rp.FakeSecretStore
 import dev.j3pf.rp.platform.AndroidPushEnvelopeCrypto
@@ -122,6 +123,13 @@ class DirectPushServiceRoutingTest {
             runBlocking { withTimeout(10_000) { job.cancelAndJoin() } }
         }
         workingObserverJob = null
+        if (::service.isInitialized) {
+            runBlocking {
+                withTimeout(10_000) {
+                    service.lifecycleScope.coroutineContext[Job]?.cancelAndJoin()
+                }
+            }
+        }
         if (::repositoryScope.isInitialized) {
             repositoryScope.cancel()
             runBlocking { withTimeout(10_000) { repositoryScope.coroutineContext[Job]?.join() } }
