@@ -18,6 +18,7 @@ import dev.j3pf.rp.protocol.UserMessageAck
 import dev.j3pf.rp.testClient
 import dev.j3pf.rp.testSession
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -117,6 +118,8 @@ class ChatRepositoryTest {
         connection.stop()
         sockets.forEach { runCatching { it.close(1000, "done") } }
         repoScope.cancel()
+        runBlocking { withTimeout(5_000) { repoScope.coroutineContext[kotlinx.coroutines.Job]?.join() } }
+        if (::db.isInitialized) db.close()
         server.shutdown()
     }
 
@@ -213,25 +216,42 @@ class ChatRepositoryTest {
 
             val session = repository.open("test-agent")
 
-            // Wait for subscription exchange
+            // Wait for session.start()'s async loadPersisted() + initial auto-subscribe to fire
+            // before exercising explicit resyncs, so a slow Room IO load cannot emit a late subscribe()
+            // that resets the 6s timeout timer mid-test.
+            withTimeout(5_000) {
+                while (true) {
+                    val frame = outgoing.poll(20, TimeUnit.MILLISECONDS)
+                    if (frame != null && Envelope.parseOrNull(frame)?.t == MsgType.AGENT_SUBSCRIBE) {
+                        break
+                    }
+                }
+            }
+
+            // First explicit subscribe establishes a deterministic generation and 6s timeout timer.
             session.subscribe()
+            testScheduler.runCurrent()
             assertTrue(session.syncing.value)
 
             // Advance 4 seconds in virtual time (less than 6s timeout)
             testScheduler.advanceTimeBy(4_000)
+            testScheduler.runCurrent()
             assertTrue(session.syncing.value, "Syncing should still be true at 4s")
 
             // Re-subscribe (newer resync) cancels previous 6s timer and starts fresh 6s timer
             session.subscribe()
+            testScheduler.runCurrent()
             assertTrue(session.syncing.value, "Syncing remains true on new subscribe")
 
             // Advance 3 more seconds in virtual time (total 7s from first, 3s from second)
             testScheduler.advanceTimeBy(3_000)
+            testScheduler.runCurrent()
             // If stale timer wasn't cancelled, it would have fired at 6s and cleared syncing!
             assertTrue(session.syncing.value, "Stale timer must NOT have cleared syncing at 7s total")
 
             // Advance another 3.5 seconds (6.5s from second subscribe)
             testScheduler.advanceTimeBy(3_500)
+            testScheduler.runCurrent()
             assertFalse(session.syncing.value, "New timer expires after its full 6s duration")
         }
 
