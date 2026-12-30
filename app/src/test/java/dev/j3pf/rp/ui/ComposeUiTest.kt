@@ -461,4 +461,60 @@ class ComposeUiTest {
         }
         rule.onNodeWithText("Editar y permitir").assertIsDisplayed()
     }
+
+    @Test
+    fun `user message bubble renders non-image document attachment chip with name and type`() {
+        val msg =
+            dev.j3pf.rp.chat.UserMsg(
+                key = "user:doc-1",
+                text = "llegó nuevo",
+                fromMobile = true,
+                attachments =
+                    listOf(
+                        dev.j3pf.rp.protocol.AttachmentRef(
+                            blobId = "",
+                            name = "reporte.pdf",
+                            mime = "application/pdf",
+                            size = 178_585L,
+                        ),
+                    ),
+            )
+        rule.setContent {
+            RpTheme {
+                dev.j3pf.rp.ui.chat.ChatItemView(
+                    item = msg,
+                    tools = emptyMap(),
+                    busyPromptId = null,
+                    onAnswerPrompt = { _, _ -> },
+                )
+            }
+        }
+        rule.onNodeWithText("llegó nuevo").assertIsDisplayed()
+        rule.onNodeWithText("reporte.pdf").assertIsDisplayed()
+        rule.onNodeWithText("PDF", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun `assistant message action bar renders completion timestamp beside copy`() {
+        val ts = 1_767_110_400_000L
+        val expected = dev.j3pf.rp.ui.util.formatMessageTimestamp(ts)
+        val msg =
+            dev.j3pf.rp.chat.AssistantMsg(
+                key = "assistant:ts-1",
+                blocks = listOf(dev.j3pf.rp.chat.Block.Text("Respuesta completada")),
+                at = ts,
+            )
+        rule.setContent {
+            RpTheme {
+                dev.j3pf.rp.ui.chat.ChatItemView(
+                    item = msg,
+                    tools = emptyMap(),
+                    busyPromptId = null,
+                    onAnswerPrompt = { _, _ -> },
+                )
+            }
+        }
+        rule.onNodeWithText("Respuesta completada").assertIsDisplayed()
+        rule.onNodeWithText(expected).assertIsDisplayed()
+    }
 }

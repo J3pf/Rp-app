@@ -1295,11 +1295,16 @@ object ChatReducer {
                 localSent.any { matchesLocalText(trimmed, it) } ||
                 (cId != null && items.any { it is UserMsg && (it.clientMsgId == cId || it.key == "local:$cId" || it.key == "ack:$cId") })
         val itemKey = keyOf(msg, "user", fallback)
-        val restoredAttachments =
-            parsed.imageRefs.takeIf { it.isNotEmpty() }
-                ?: prevLocal?.attachments?.takeIf { it.isNotEmpty() }
+        val fallbackAttachments =
+            prevLocal?.attachments?.takeIf { it.isNotEmpty() }
                 ?: previousAttachmentsByKey[itemKey]
                 ?: emptyList()
+        val restoredAttachments =
+            mergeUserAttachments(
+                parsedImages = parsed.imageRefs,
+                parsedFiles = parsed.fileRefs,
+                fallback = fallbackAttachments,
+            )
         val item =
             UserMsg(
                 key = itemKey,
@@ -1336,16 +1341,61 @@ object ChatReducer {
     }
 
     private val MOBILE_ATTACHMENT_RE =
-        Regex("""^\[Archivo adjunto desde el móvil:\s+.+\(([^,()]+),\s*[^()]+\)\]$""")
+        Regex("""^\[Archivo adjunto desde el móvil:\s+(.+?)\s+\(([^,()]+),\s*([^()]+)\)\]$""")
     private val MOBILE_ATTACHMENT_UNAVAILABLE_RE =
-        Regex("""^\[Adjunto no disponible:\s+.+\]$""")
+        Regex("""^\[Adjunto no disponible:\s+(.+)\]$""")
+    private val INBOX_TIMESTAMP_PREFIX_RE = Regex("""^\d{8}-\d{6}-""")
+    private val FORMATTED_SIZE_RE = Regex("""^(\d+(?:\.\d+)?)\s*(B|KB|MB|GB)$""", RegexOption.IGNORE_CASE)
 
     private data class ParsedUserContent(
         val text: String,
         val images: Int,
         val hasMobileAttachment: Boolean,
         val imageRefs: List<AttachmentRef> = emptyList(),
+        val fileRefs: List<AttachmentRef> = emptyList(),
     )
+
+    private fun mergeUserAttachments(
+        parsedImages: List<AttachmentRef>,
+        parsedFiles: List<AttachmentRef>,
+        fallback: List<AttachmentRef>,
+    ): List<AttachmentRef> {
+        val resolvedImages =
+            parsedImages.takeIf { it.isNotEmpty() }
+                ?: fallback.filter { it.mime.startsWith("image/", ignoreCase = true) }
+        val fallbackFiles = fallback.filterNot { it.mime.startsWith("image/", ignoreCase = true) }
+        val resolvedFiles =
+            if (fallbackFiles.isNotEmpty() && fallbackFiles.size >= parsedFiles.size) {
+                fallbackFiles
+            } else {
+                parsedFiles.ifEmpty { fallbackFiles }
+            }
+        return resolvedImages + resolvedFiles
+    }
+
+    private fun parseFormattedSizeBytes(raw: String): Long {
+        val match = FORMATTED_SIZE_RE.matchEntire(raw.trim()) ?: return 0L
+        val value = match.groupValues[1].toDoubleOrNull() ?: return 0L
+        val mult =
+            when (match.groupValues[2].uppercase()) {
+                "B" -> 1.0
+                "KB" -> 1024.0
+                "MB" -> 1024.0 * 1024.0
+                "GB" -> 1024.0 * 1024.0 * 1024.0
+                else -> 1.0
+            }
+        return (value * mult).toLong().coerceAtLeast(0L)
+    }
+
+    private fun cleanMobileAttachmentName(rawPath: String): String {
+        val base =
+            rawPath
+                .trim()
+                .substringAfterLast('/')
+                .substringAfterLast('\\')
+                .ifBlank { rawPath.trim() }
+        return INBOX_TIMESTAMP_PREFIX_RE.replaceFirst(base, "").ifBlank { base }
+    }
 
     private fun matchesLocalText(
         trimmed: String,
@@ -1395,9 +1445,11 @@ object ChatReducer {
                 (cId != null && s.items.any { it is UserMsg && (it.clientMsgId == cId || it.key == "local:$cId" || it.key == "ack:$cId") })
         val itemKey = keyOf(msg, "user", fallback)
         val restoredAttachments =
-            parsed.imageRefs.takeIf { it.isNotEmpty() }
-                ?: prevLocal?.attachments
-                ?: emptyList()
+            mergeUserAttachments(
+                parsedImages = parsed.imageRefs,
+                parsedFiles = parsed.fileRefs,
+                fallback = prevLocal?.attachments ?: emptyList(),
+            )
         val item =
             UserMsg(
                 key = itemKey,
@@ -1620,20 +1672,45 @@ object ChatReducer {
 
         var tagImages = 0
         var hasMobileAttachment = false
+        val fileRefs = mutableListOf<AttachmentRef>()
         val keptLines = mutableListOf<String>()
         for (line in rawText.lines()) {
             val trimmedLine = line.trim()
             val match = MOBILE_ATTACHMENT_RE.matchEntire(trimmedLine)
             if (match != null) {
                 hasMobileAttachment = true
-                val mime = match.groupValues[1].trim()
+                val rawPath = match.groupValues[1].trim()
+                val mime = match.groupValues[2].trim().ifBlank { "application/octet-stream" }
+                val sizeBytes = parseFormattedSizeBytes(match.groupValues[3])
                 if (mime.startsWith("image/", ignoreCase = true)) {
                     tagImages++
+                } else {
+                    val name = cleanMobileAttachmentName(rawPath)
+                    fileRefs.add(
+                        AttachmentRef(
+                            blobId = "",
+                            name = name,
+                            mime = mime,
+                            size = sizeBytes,
+                        ),
+                    )
                 }
                 continue
             }
-            if (MOBILE_ATTACHMENT_UNAVAILABLE_RE.matches(trimmedLine)) {
+            val unavailableMatch = MOBILE_ATTACHMENT_UNAVAILABLE_RE.matchEntire(trimmedLine)
+            if (unavailableMatch != null) {
                 hasMobileAttachment = true
+                val unavailableName = unavailableMatch.groupValues[1].trim()
+                if (unavailableName.isNotEmpty()) {
+                    fileRefs.add(
+                        AttachmentRef(
+                            blobId = "",
+                            name = unavailableName,
+                            mime = "application/octet-stream",
+                            size = 0L,
+                        ),
+                    )
+                }
                 continue
             }
             keptLines.add(line)
@@ -1655,6 +1732,7 @@ object ChatReducer {
             images = totalImages,
             hasMobileAttachment = hasMobileAttachment,
             imageRefs = imageRefs,
+            fileRefs = fileRefs,
         )
     }
 

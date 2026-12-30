@@ -23,6 +23,28 @@ fun relativeTime(
     }
 }
 
+/**
+ * Formats a message completion timestamp: time only when it falls on the same local day as [nowMs],
+ * or localized short date + time otherwise.
+ */
+fun formatMessageTimestamp(
+    epochMilli: Long,
+    nowMs: Long = currentTimeMillis(),
+): String {
+    if (epochMilli <= 0L) return ""
+    val time = formatPlatformTime(epochMilli)
+    val full = formatPlatformDateTime(epochMilli)
+    val nowTime = formatPlatformTime(nowMs)
+    val nowFull = formatPlatformDateTime(nowMs)
+    val msgDatePrefix = full.removeSuffix(time).trim()
+    val nowDatePrefix = nowFull.removeSuffix(nowTime).trim()
+    return if (msgDatePrefix.isNotEmpty() && msgDatePrefix == nowDatePrefix) {
+        time
+    } else {
+        full
+    }
+}
+
 private fun formatOneDecimal(value: Double): String {
     val tenths = kotlin.math.round(value * 10.0).toLong()
     val intPart = tenths / 10

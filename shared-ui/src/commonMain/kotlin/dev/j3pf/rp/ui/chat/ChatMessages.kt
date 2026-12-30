@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.SmartToy
@@ -95,7 +96,9 @@ import dev.j3pf.rp.ui.theme.RpShapes
 import dev.j3pf.rp.ui.theme.rpSemantic
 import dev.j3pf.rp.ui.theme.rpSurfaces
 import dev.j3pf.rp.ui.util.LocalSearchHighlight
+import dev.j3pf.rp.ui.util.formatMessageTimestamp
 import dev.j3pf.rp.ui.util.highlightSearchQuery
+import dev.j3pf.rp.ui.util.humanSize
 import kotlinx.coroutines.delay
 
 @Composable
@@ -289,7 +292,8 @@ private fun UserBubble(
                         style = MaterialTheme.typography.bodyMedium.copy(lineHeight = textLineHeight),
                     )
                 }
-                val imageRefs = m.attachments.filter { it.mime.startsWith("image/") }
+                val imageRefs = m.attachments.filter { it.mime.startsWith("image/", ignoreCase = true) }
+                val fileRefs = m.attachments.filterNot { it.mime.startsWith("image/", ignoreCase = true) }
                 if (imageRefs.isNotEmpty()) {
                     val thumbSize = if (imageRefs.size == 1) 136.dp else 88.dp
                     Row(
@@ -349,6 +353,74 @@ private fun UserBubble(
                     }
                 } else if (m.imageCount > 0) {
                     Text("${m.imageCount} imagen(es) adjunta(s)", style = MaterialTheme.typography.labelSmall)
+                }
+                if (fileRefs.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        fileRefs.forEach { ref ->
+                            UserFileAttachmentChip(
+                                ref = ref,
+                                contentColor = contentColor,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UserFileAttachmentChip(
+    ref: AttachmentRef,
+    contentColor: Color,
+) {
+    val ext =
+        ref.name
+            .substringAfterLast('.', missingDelimiterValue = "")
+            .takeIf { it.length in 1..6 && it.all(Char::isLetterOrDigit) }
+            ?.uppercase()
+            ?: ref.mime
+                .substringAfter('/', missingDelimiterValue = "")
+                .takeIf { it.isNotBlank() && it != "octet-stream" }
+                ?.uppercase()
+    val meta =
+        listOfNotNull(
+            ext,
+            ref.size.takeIf { it > 0L }?.let { humanSize(it) },
+        ).joinToString(" · ")
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = contentColor.copy(alpha = 0.08f),
+        border = BorderStroke(1.dp, contentColor.copy(alpha = 0.22f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Description,
+                contentDescription = ref.name,
+                tint = contentColor.copy(alpha = 0.85f),
+                modifier = Modifier.size(16.dp),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = ref.name.ifBlank { "Archivo adjunto" },
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = contentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (meta.isNotEmpty()) {
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = contentColor.copy(alpha = 0.72f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
@@ -596,6 +668,17 @@ private fun AssistantBubble(
                         contentDescription = "Seleccionar texto",
                         modifier = Modifier.size(15.dp),
                         tint = actionTint,
+                    )
+                }
+                val formattedAt = remember(m.at) { formatMessageTimestamp(m.at) }
+                if (formattedAt.isNotEmpty()) {
+                    Text(
+                        text = formattedAt,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = actionTint.copy(alpha = 0.78f),
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(start = 4.dp),
                     )
                 }
             }

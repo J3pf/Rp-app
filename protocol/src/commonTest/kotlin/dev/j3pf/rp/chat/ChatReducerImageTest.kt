@@ -108,6 +108,87 @@ class ChatReducerImageTest {
     }
 
     @Test
+    fun userEntryRestoresNonImageMobileDocumentAttachmentsFromHistoryTags() {
+        val entry =
+            Entry(
+                eid = "agy:2",
+                kind = EntryKind.USER,
+                at = 1_700_000_000_500L,
+                msg =
+                    obj(
+                        """
+                        {
+                          "role": "user",
+                          "timestamp": 1700000000500,
+                          "content": [
+                            {
+                              "type": "text",
+                              "text": "llegó nuevo\n\n[Archivo adjunto desde el móvil: /home/u/.config/rp/inbox/s1/20261230-145636-reporte_q4.pdf (application/pdf, 174.4 KB)]\n[Archivo adjunto desde el móvil: /home/u/.config/rp/inbox/s1/20261230-145636-datos.csv (text/csv, 2.5 MB)]"
+                            }
+                          ]
+                        }
+                        """.trimIndent(),
+                    ),
+            )
+
+        val state = ChatReducer.applyEntries(ChatState(), listOf(entry), epoch = "e1")
+        assertEquals(1, state.items.size)
+        val user = assertIs<UserMsg>(state.items[0])
+        assertEquals("llegó nuevo", user.text)
+        assertTrue(user.fromMobile)
+        assertEquals(0, user.imageCount)
+        assertEquals(2, user.attachments.size)
+        assertEquals("reporte_q4.pdf", user.attachments[0].name)
+        assertEquals("application/pdf", user.attachments[0].mime)
+        assertTrue(user.attachments[0].size in 178_500L..178_700L)
+        assertEquals("datos.csv", user.attachments[1].name)
+        assertEquals("text/csv", user.attachments[1].mime)
+        assertTrue(user.attachments[1].size in 2_621_000L..2_622_000L)
+    }
+
+    @Test
+    fun userEntryPreservesBothImageRefAndDocumentAttachmentInMixedMessage() {
+        val entry =
+            Entry(
+                eid = "agy:3",
+                kind = EntryKind.USER,
+                at = 1_700_000_001_000L,
+                msg =
+                    obj(
+                        """
+                        {
+                          "role": "user",
+                          "timestamp": 1700000001000,
+                          "content": [
+                            {
+                              "type": "text",
+                              "text": "revisa ambos\n\n[Archivo adjunto desde el móvil: /home/u/.config/rp/inbox/s1/20261230-145636-shot.jpg (image/jpeg, 120.0 KB)]\n[Archivo adjunto desde el móvil: /home/u/.config/rp/inbox/s1/20261230-145636-spec.md (text/markdown, 4.0 KB)]"
+                            },
+                            {
+                              "type": "image_ref",
+                              "blobId": "01USERIMG00000000000000002",
+                              "mimeType": "image/jpeg",
+                              "bytes": 122880,
+                              "filename": "shot.jpg"
+                            }
+                          ]
+                        }
+                        """.trimIndent(),
+                    ),
+            )
+
+        val state = ChatReducer.applyEntries(ChatState(), listOf(entry), epoch = "e1")
+        val user = assertIs<UserMsg>(state.items[0])
+        assertEquals("revisa ambos", user.text)
+        assertEquals(1, user.imageCount)
+        assertEquals(2, user.attachments.size)
+        assertEquals("shot.jpg", user.attachments[0].name)
+        assertEquals("01USERIMG00000000000000002", user.attachments[0].blobId)
+        assertEquals("spec.md", user.attachments[1].name)
+        assertEquals("text/markdown", user.attachments[1].mime)
+    }
+
+    @Test
     fun toolExecutionEndAndToolResultExtractImagesIntoToolRun() {
         val startEv =
             AgentEvent(
