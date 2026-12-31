@@ -3,6 +3,12 @@
 All notable changes to **Rp-app** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.16.2] - 2026-12-30
+
+### Added & Improved
+- **Non-image Document Attachment Chips in Chat**: `ChatReducer` now reconstructs non-image mobile document attachments (cleaning inbox timestamp prefixes and parsing MIME/size from history tags while preserving live-sent local attachments and mixed image+document messages), and `UserBubble` renders compact file chips (`UserFileAttachmentChip`) with document icon, filename, extension, and size across Android and iOS.
+- **Message Timestamps in Chat**: Displays localized send/completion timestamps (`formatMessageTimestamp`: time only for today, short date + time for earlier days) below user bubbles and beside Copy/Select on assistant responses.
+
 ## [0.16.1] - 2026-12-29
 
 ### Fixed & Improved
