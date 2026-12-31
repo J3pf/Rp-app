@@ -208,7 +208,11 @@ private fun UserBubble(
             MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
         }
 
-    Row(Modifier.fillMaxWidth().padding(start = 40.dp), horizontalArrangement = Arrangement.End) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(start = 40.dp),
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
         Surface(
             color = containerColor,
             contentColor = contentColor,
@@ -365,6 +369,17 @@ private fun UserBubble(
                     }
                 }
             }
+        }
+        val formattedAt = remember(m.at) { formatMessageTimestamp(m.at) }
+        if (formattedAt.isNotEmpty()) {
+            Text(
+                text = formattedAt,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.50f),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(end = 4.dp),
+            )
         }
     }
 }

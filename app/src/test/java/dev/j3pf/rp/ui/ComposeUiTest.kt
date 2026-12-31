@@ -464,10 +464,13 @@ class ComposeUiTest {
 
     @Test
     fun `user message bubble renders non-image document attachment chip with name and type`() {
+        val ts = 1_767_110_300_000L
+        val expectedAt = dev.j3pf.rp.ui.util.formatMessageTimestamp(ts)
         val msg =
             dev.j3pf.rp.chat.UserMsg(
                 key = "user:doc-1",
                 text = "llegó nuevo",
+                at = ts,
                 fromMobile = true,
                 attachments =
                     listOf(
@@ -492,6 +495,7 @@ class ComposeUiTest {
         rule.onNodeWithText("llegó nuevo").assertIsDisplayed()
         rule.onNodeWithText("reporte.pdf").assertIsDisplayed()
         rule.onNodeWithText("PDF", substring = true).assertIsDisplayed()
+        rule.onNodeWithText(expectedAt).assertIsDisplayed()
     }
 
     @Test
