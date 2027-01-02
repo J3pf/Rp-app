@@ -41,6 +41,7 @@ import dev.j3pf.rp.protocol.RpJson
 import dev.j3pf.rp.protocol.Ulid
 import dev.j3pf.rp.push.AnswerWorker
 import dev.j3pf.rp.push.NotificationFactory
+import dev.j3pf.rp.push.PendingAnswerStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -236,7 +237,15 @@ class PromptsRepository
                 }
 
                 AnswerOutcome.Queued -> {
-                    enqueueAnswer(context, promptId, wireAnswer, agentId = agentId.ifEmpty { null }, machineId = machineId)
+                    enqueueAnswer(
+                        context = context,
+                        promptId = promptId,
+                        answer = wireAnswer,
+                        agentId = agentId.ifEmpty { null },
+                        machineId = machineId,
+                        relayId = relayId,
+                        pushKey = session.pushKey,
+                    )
                 }
 
                 is AnswerOutcome.Failed -> {}
@@ -252,13 +261,22 @@ class PromptsRepository
                 answer: Answer,
                 agentId: String? = null,
                 machineId: String? = null,
+                relayId: String? = null,
+                pushKey: String? = null,
             ) {
+                PendingAnswerStore.save(
+                    context = context,
+                    relayId = relayId,
+                    promptId = promptId,
+                    answer = answer,
+                    pushKey = pushKey,
+                )
                 val data =
                     Data
                         .Builder()
                         .putString(AnswerWorker.KEY_PROMPT_ID, promptId)
-                        .putString(AnswerWorker.KEY_ANSWER, RpJson.encodeToString(Answer.serializer(), answer))
                         .apply {
+                            relayId?.takeIf { it.isNotBlank() }?.let { putString(AnswerWorker.KEY_RELAY_ID, it) }
                             agentId?.takeIf { it.isNotBlank() }?.let { putString(AnswerWorker.KEY_AGENT_ID, it) }
                             machineId?.takeIf { it.isNotBlank() }?.let { putString(AnswerWorker.KEY_MACHINE_ID, it) }
                         }.build()

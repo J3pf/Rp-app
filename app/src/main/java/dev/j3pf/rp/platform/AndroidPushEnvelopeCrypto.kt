@@ -1,14 +1,15 @@
 package dev.j3pf.rp.platform
 
+import dev.j3pf.rp.data.crypto.CommonPushEnvelopeCrypto
 import dev.j3pf.rp.data.ports.PushEnvelopeCrypto
 import dev.j3pf.rp.protocol.PushCrypto
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Android impl of [PushEnvelopeCrypto] over the protocol JVM AES-256-GCM helper.
- * The helper preserves its cached `@Volatile` key spec and fixed `"rp1"` AAD; this adapter
- * never logs plaintext credentials (S18).
+ * Android impl of [PushEnvelopeCrypto] delegating to [CommonPushEnvelopeCrypto] so every call
+ * enforces fatal UTF-8 decoding, fixed `"rp1"` AAD, and immediate key-byte zeroization without
+ * caching raw key material in RAM.
  */
 @Singleton
 class AndroidPushEnvelopeCrypto
@@ -18,12 +19,17 @@ class AndroidPushEnvelopeCrypto
             key: String,
             nonce: String,
             ciphertext: String,
-        ): String? = PushCrypto.decrypt(key, nonce, ciphertext)
+        ): String? = CommonPushEnvelopeCrypto.decrypt(key, nonce, ciphertext)
 
         /** Encrypts a message with its per-message nonce. */
         fun encrypt(
             key: String,
             nonce: ByteArray,
             plaintext: String,
-        ): String = PushCrypto.encrypt(key, nonce, plaintext)
+        ): String = CommonPushEnvelopeCrypto.encrypt(key, nonce, plaintext)
+
+        /** Clears any legacy static cached key in [PushCrypto] on logout/session reset. */
+        fun clearCachedKey() {
+            PushCrypto.clearCachedKey()
+        }
     }

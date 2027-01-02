@@ -62,7 +62,8 @@ class SessionPolicy(
             is ApiResult.Network -> return PairResult.Failure("No se pudo conectar con el relay: ${h.error.message}")
         }
 
-        val fcm = platform.currentToken()
+        val isDirect = endpointKind == Session.ENDPOINT_DIRECT
+        val fcm = if (isDirect) null else platform.currentToken()
         val pubkey = platform.devicePubkey()
         val paired =
             when (
@@ -100,7 +101,15 @@ class SessionPolicy(
         platform.onSessionPaired()
         platform.saveSession(nextSession)
         val direct = platform.directPush()
-        updatePush(fcm, direct)
+        val pushFcm =
+            if (isDirect) {
+                null
+            } else if (fcm == null && previous?.isDirect == true) {
+                platform.currentToken()
+            } else {
+                fcm
+            }
+        updatePush(pushFcm, direct)
         if (direct) platform.startDirectPush()
         platform.startConnection()
         return PairResult.Success
@@ -108,12 +117,14 @@ class SessionPolicy(
 
     suspend fun applyPushChannels(direct: Boolean) {
         platform.setDirectPush(direct)
-        updatePush(platform.currentToken(), direct)
+        val fcm = if (platform.currentSession()?.isDirect == true) null else platform.currentToken()
+        updatePush(fcm, direct)
         if (direct) platform.startDirectPush() else platform.stopDirectPush()
     }
 
     suspend fun registerFcmTokenResult(token: String?): PushRegistrationResult {
-        if (platform.currentSession() == null) return PushRegistrationResult.OK
+        val current = platform.currentSession() ?: return PushRegistrationResult.OK
+        if (current.isDirect) return PushRegistrationResult.OK
         return classifyPushRegistration(updatePush(token, platform.directPush()))
     }
 
@@ -125,16 +136,17 @@ class SessionPolicy(
         environment: String?,
     ): PushRegistrationResult {
         val validEnvironment = validApnsEnvironment(environment)
-        if (platform.currentSession() == null) return PushRegistrationResult.OK
+        val current = platform.currentSession() ?: return PushRegistrationResult.OK
         if (platform.pushPlatform() != SessionPushPlatform.IOS) return PushRegistrationResult.PERMANENT_FAILURE
         if (environment != null && validEnvironment == null) return PushRegistrationResult.PERMANENT_FAILURE
         if (token != null && token.isNotEmpty() && !APNS_HEX_TOKEN_RE.matches(token)) {
             return PushRegistrationResult.PERMANENT_FAILURE
         }
         val effectiveEnvironment = if (token == "") null else validEnvironment
+        val fcm = if (current.isDirect) null else platform.currentToken()
         return classifyPushRegistration(
             putPush(
-                platform.currentToken(),
+                fcm,
                 platform.directPush(),
                 SessionPushPlatform.IOS.wireValue,
                 token,

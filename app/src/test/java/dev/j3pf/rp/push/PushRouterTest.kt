@@ -311,7 +311,7 @@ class PushRouterTest {
             val routerWithApi =
                 PushRouter(factory, NotificationDeduper(db.dedup()), AndroidPushEnvelopeCrypto(), secrets, settings, db.prompts(), api)
 
-            val enc1 = sealPush(promptBody().copy(promptId = "01ENC-FALLBACK", title = "Sealed via fallback"))
+            val enc1 = sealPush(promptBody().copy(promptId = "01ENC-FALLBACK", agentId = "M1:s", title = "Sealed via fallback"))
             assertTrue(routerWithApi.handleDirect(PushKind.PROMPT, JsonObject(emptyMap()), pushId = "p-fb", enc = enc1))
             val n1 = shadowOf(nm).getNotification(NotificationFactory.PROMPT_TAG, NotificationFactory.notificationId("01ENC-FALLBACK"))
             assertNotNull(n1)
@@ -321,7 +321,7 @@ class PushRouterTest {
             // 2. Simulate process restart: reset RAM hub and reinstall from persisted MachineKeyCache (no HTTP call).
             E2eContentHub.reset()
             E2eContentHub.install(secrets, machineKeyCache = secrets) { secrets.current()?.fingerprint }
-            val enc2 = sealPush(promptBody().copy(promptId = "01ENC-CACHE", title = "Sealed via cache"))
+            val enc2 = sealPush(promptBody().copy(promptId = "01ENC-CACHE", agentId = "M1:s", title = "Sealed via cache"))
             assertTrue(routerWithApi.handleDirect(PushKind.PROMPT, JsonObject(emptyMap()), pushId = "p-cache", enc = enc2))
             val n2 = shadowOf(nm).getNotification(NotificationFactory.PROMPT_TAG, NotificationFactory.notificationId("01ENC-CACHE"))
             assertNotNull(n2)

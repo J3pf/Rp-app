@@ -9,6 +9,7 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.PowerManager
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
@@ -18,10 +19,12 @@ import dev.j3pf.rp.data.crypto.E2eContentHub
 import dev.j3pf.rp.BuildConfig
 import dev.j3pf.rp.MainActivity
 import dev.j3pf.rp.R
+import dev.j3pf.rp.data.db.PromptDao
 import dev.j3pf.rp.data.net.ConnState
 import dev.j3pf.rp.data.net.DirectTunnelHint
 import dev.j3pf.rp.data.net.MessageBus
 import dev.j3pf.rp.data.net.ReconnectingSocket
+import dev.j3pf.rp.data.net.RelayConnection
 import dev.j3pf.rp.data.ports.AppLifecycleMonitor
 import dev.j3pf.rp.data.ports.NetworkMonitor
 import dev.j3pf.rp.data.repo.AgentsRepository
@@ -38,6 +41,7 @@ import dev.j3pf.rp.protocol.AppWelcome
 import dev.j3pf.rp.protocol.Envelope
 import dev.j3pf.rp.protocol.MsgType
 import dev.j3pf.rp.protocol.PushAck
+import dev.j3pf.rp.protocol.PushCrypto
 import dev.j3pf.rp.protocol.PushNotify
 import dev.j3pf.rp.protocol.Ulid
 import dev.j3pf.rp.util.agentTitle
@@ -54,9 +58,11 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
@@ -94,12 +100,17 @@ class DirectPushService : LifecycleService() {
 
     @Inject lateinit var pushTokenProvider: PushTokenProvider
 
+    @Inject lateinit var promptDao: PromptDao
+
+    @Inject lateinit var relayConnection: RelayConnection
+
     private lateinit var socket: ReconnectingSocket
 
     private val screenInteractive = MutableStateFlow(true)
     private val deviceIdleOrSaver = MutableStateFlow(false)
     private val idleStandby = MutableStateFlow(false)
     private val hasActiveWorkState = MutableStateFlow(false)
+    private val fcmActiveForSession = MutableStateFlow(false)
     private val hasAlternatePushChannel = MutableStateFlow(false)
     private var powerReceiver: BroadcastReceiver? = null
     private var directSocketStarted = false
@@ -114,7 +125,10 @@ class DirectPushService : LifecycleService() {
     override fun onCreate() {
         super.onCreate()
         channels.ensureServiceChannel()
-        goForeground(buildNotification(0, false, false))
+        if (!goForeground(buildNotification(0, false, false))) {
+            return
+        }
+        ensureSessionAndE2eReady(secrets)
         factory.bindForegroundSlot(NOTIF_ID) {
             val st =
                 lastTrayState ?: ServiceTrayState(
@@ -207,10 +221,20 @@ class DirectPushService : LifecycleService() {
                     val previous = lastObservedSession
                     lastObservedSession = identity
                     val isDirect = identity?.isDirect == true
+                    if (identity == null || isDirect) {
+                        fcmActiveForSession.value = false
+                        hasAlternatePushChannel.value = false
+                    }
+                    handleSessionIdentityChange(previous, identity)
+                    if (identity == null || isDirect) {
+                        return@collectLatest
+                    }
                     val token =
-                        if (!isDirect && BuildConfig.FLAVOR == "fcm" && ::pushTokenProvider.isInitialized) {
+                        if (BuildConfig.FLAVOR == "fcm" && ::pushTokenProvider.isInitialized) {
                             try {
-                                pushTokenProvider.currentToken()
+                                withTimeoutOrNull(TOKEN_FETCH_TIMEOUT_MS) {
+                                    pushTokenProvider.currentToken()
+                                }
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (_: Exception) {
@@ -219,13 +243,17 @@ class DirectPushService : LifecycleService() {
                         } else {
                             null
                         }
-                    hasAlternatePushChannel.value =
-                        resolveHasAlternatePushChannel(
-                            flavor = BuildConfig.FLAVOR,
-                            isDirectSession = isDirect,
-                            fcmToken = token,
-                        )
-                    handleSessionIdentityChange(previous, identity)
+                    fcmConfirmedRelayId.collect { confirmedRelayId ->
+                        val active = confirmedRelayId != null && confirmedRelayId == identity.relayId
+                        fcmActiveForSession.value = active
+                        hasAlternatePushChannel.value =
+                            resolveHasAlternatePushChannel(
+                                flavor = BuildConfig.FLAVOR,
+                                isDirectSession = false,
+                                fcmToken = token,
+                                fcmActiveForSession = active,
+                            )
+                    }
                 }
         }
 
@@ -332,15 +360,28 @@ class DirectPushService : LifecycleService() {
                 )
             }.distinctUntilChanged()
 
-        val connAndPower =
+        val connectionSnapshot =
             combine(
                 socket.state,
+                relayConnection.state,
                 lifecycleMonitor.isForeground,
+            ) { directSt, fgSt, fg ->
+                Triple(directSt, fgSt, fg)
+            }.distinctUntilChanged()
+
+        val connAndPower =
+            combine(
+                connectionSnapshot,
                 machines.machinesState,
                 powerSleepEligible,
                 expiredQuickTunnel,
-            ) { st, fg, ms, canSleep, tunnelExpired ->
-                val connected = (st == ConnState.Connected) || fg
+            ) { (directSt, fgSt, fg), ms, canSleep, tunnelExpired ->
+                val connected =
+                    resolveServiceConnected(
+                        directState = directSt,
+                        inForeground = fg,
+                        foregroundState = fgSt,
+                    )
                 val sleeping = !fg && !connected && canSleep
                 ConnTrayState(
                     connected = connected,
@@ -441,11 +482,13 @@ class DirectPushService : LifecycleService() {
         val current = secrets.current()
         activeSocketSession = current.toDirectSessionIdentity()
         return current?.let { s ->
-            Request
-                .Builder()
-                .url("${s.wsBase}/ws/app?mode=direct")
-                .header("Authorization", "Bearer ${s.deviceToken}")
-                .build()
+            runCatching {
+                Request
+                    .Builder()
+                    .url("${s.wsBase}/ws/app?mode=direct")
+                    .header("Authorization", "Bearer ${s.deviceToken}")
+                    .build()
+            }.getOrNull()
         }
     }
 
@@ -464,15 +507,18 @@ class DirectPushService : LifecycleService() {
         previous: DirectSessionIdentity?,
         current: DirectSessionIdentity?,
     ): Boolean {
-        if (!::socket.isInitialized) return false
         if (current == null) {
-            if (directSocketStarted) {
+            if (::socket.isInitialized && directSocketStarted) {
                 directSocketStarted = false
                 socket.stop()
             }
             activeSocketSession = null
+            clearFcmActive()
+            PushCrypto.clearCachedKey()
+            stopSelf()
             return true
         }
+        if (!::socket.isInitialized) return false
         if (!shouldRestartDirectSocketForSessionChange(previous, current)) {
             return false
         }
@@ -503,13 +549,22 @@ class DirectPushService : LifecycleService() {
         startId: Int,
     ): Int {
         super.onStartCommand(intent, flags, startId)
-        val currentSession = secrets.current()
-        if (currentSession == null) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
+        val currentSession =
+            when (val recovery = ensureSessionAndE2eReady(secrets)) {
+                is SessionRecoveryResult.Ready -> recovery.session
+                is SessionRecoveryResult.TransientError -> {
+                    Log.w(TAG, "Stopping DirectPushService due to transient Keystore error on start", recovery.cause)
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                SessionRecoveryResult.LoggedOut -> {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+            }
         val currentIdentity = currentSession.toDirectSessionIdentity()
         if (currentSession.isDirect) {
+            fcmActiveForSession.value = false
             hasAlternatePushChannel.value = false
         }
         idleStandby.value = false
@@ -590,22 +645,69 @@ class DirectPushService : LifecycleService() {
                         idleStandby.value = false
                     }
                     try {
+                        val welcomeById = w.agents.associateBy { it.agentId }
+                        val locallyWorkingIds =
+                            runCatching { agents.agents.first() }
+                                .getOrDefault(emptyList())
+                                .filter { it.status == AgentStatus.WORKING || it.status == AgentStatus.COMPACTING }
+                                .map { it.agentId }
+                                .toSet()
+                        val finishedInWelcome =
+                            locallyWorkingIds.mapNotNull { id ->
+                                welcomeById[id]?.takeIf {
+                                    it.status != AgentStatus.WORKING && it.status != AgentStatus.COMPACTING
+                                }
+                            }
+                        val removedWorkingIds = locallyWorkingIds.filter { it !in welcomeById }
+                        val upsertAgents = (working + finishedInWelcome).distinctBy { it.agentId }
+                        if (upsertAgents.isNotEmpty() || removedWorkingIds.isNotEmpty()) {
+                            agents.applyAgentsUpdate(AgentsUpdate(upsert = upsertAgents, remove = removedWorkingIds))
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                    }
+                    try {
                         factory.reconcileWorkingAgents(working)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
                     }
+                    val relayId = secrets.current()?.relayId
+                    if (relayId != null && ::promptDao.isInitialized) {
+                        try {
+                            val openIds = w.openPrompts.mapTo(HashSet()) { it.promptId }
+                            val stalePromptIds = promptDao.listOpenIds(relayId).filterNot { it in openIds }
+                            if (stalePromptIds.isNotEmpty()) {
+                                promptDao.resolveMissing(relayId, w.openPrompts.map { it.promptId }, System.currentTimeMillis())
+                                stalePromptIds.forEach { factory.cancelPrompt(it) }
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                        }
+                    }
                 }
         }
     }
 
-    private fun goForeground(n: Notification) {
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
-        } else {
-            startForeground(NOTIF_ID, n)
+    private fun goForeground(n: Notification): Boolean =
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
+            } else {
+                startForeground(NOTIF_ID, n)
+            }
+            true
+        } catch (e: Exception) {
+            if (Build.VERSION.SDK_INT >= 31 && e is android.app.ForegroundServiceStartNotAllowedException) {
+                Log.w(TAG, "startForeground rejected with ForegroundServiceStartNotAllowedException", e)
+            } else {
+                Log.w(TAG, "startForeground failed", e)
+            }
+            stopSelf()
+            false
         }
-    }
 
     private data class AgentTrayStats(
         val workingCount: Int,
@@ -677,12 +779,39 @@ class DirectPushService : LifecycleService() {
     }
 
     companion object {
+        private const val TAG = "DirectPushService"
         private const val NOTIF_ID = 4200
         private const val IDLE_STANDBY_TIMEOUT_MS = 10 * 60_000L
         private const val TRAY_UPDATE_DEBOUNCE_MS = 350L
         private const val WORKING_UPDATE_DEBOUNCE_MS = 250L
+        private const val TOKEN_FETCH_TIMEOUT_MS = 5_000L
 
         private const val DIRECT_SOCKET_READ_TIMEOUT_SECONDS = 110L
+
+        private val fcmConfirmedRelayId = MutableStateFlow<String?>(null)
+
+        /** Marks FCM as confirmed active end-to-end for [relayId] after a real FCM delivery. */
+        internal fun markFcmActive(relayId: String) {
+            if (relayId.isNotBlank()) {
+                fcmConfirmedRelayId.value = relayId
+            }
+        }
+
+        /** Clears any confirmed FCM status (e.g. on logout or Direct Mode switch). */
+        internal fun clearFcmActive() {
+            fcmConfirmedRelayId.value = null
+        }
+
+        internal fun resolveServiceConnected(
+            directState: ConnState,
+            inForeground: Boolean,
+            foregroundState: ConnState,
+        ): Boolean =
+            if (inForeground) {
+                foregroundState == ConnState.Connected
+            } else {
+                directState == ConnState.Connected
+            }
 
         internal fun createDirectSocketClient(base: OkHttpClient): OkHttpClient =
             base
@@ -773,13 +902,14 @@ class DirectPushService : LifecycleService() {
             val relayUrl: String,
             val deviceToken: String,
             val isDirect: Boolean,
+            val relayId: String = "",
         ) {
             fun matchesEndpoint(other: DirectSessionIdentity?): Boolean =
                 other != null && relayUrl == other.relayUrl && deviceToken == other.deviceToken
         }
 
         internal fun Session?.toDirectSessionIdentity(): DirectSessionIdentity? =
-            this?.let { DirectSessionIdentity(it.relayUrl, it.deviceToken, it.isDirect) }
+            this?.let { DirectSessionIdentity(it.relayUrl, it.deviceToken, it.isDirect, it.relayId) }
 
         internal fun shouldRestartDirectSocketForSessionChange(
             previous: DirectSessionIdentity?,
@@ -805,10 +935,12 @@ class DirectPushService : LifecycleService() {
             flavor: String,
             isDirectSession: Boolean,
             fcmToken: String?,
+            fcmActiveForSession: Boolean = true,
         ): Boolean =
             !isDirectSession &&
                 flavor == "fcm" &&
-                !fcmToken.isNullOrBlank()
+                !fcmToken.isNullOrBlank() &&
+                fcmActiveForSession
 
         /**
          * Determines whether the background direct WebSocket must remain active.
@@ -830,9 +962,15 @@ class DirectPushService : LifecycleService() {
         }
 
         fun start(context: Context) {
-            runCatching {
+            try {
                 ContextCompat.startForegroundService(context, Intent(context, DirectPushService::class.java))
-            } // en Android 12+ puede rechazarse desde segundo plano; la app lo reintenta al abrirse
+            } catch (e: Exception) {
+                if (Build.VERSION.SDK_INT >= 31 && e is android.app.ForegroundServiceStartNotAllowedException) {
+                    Log.w(TAG, "DirectPushService start rejected with ForegroundServiceStartNotAllowedException", e)
+                } else {
+                    Log.w(TAG, "Failed to start DirectPushService", e)
+                }
+            }
         }
 
         fun stop(context: Context) {

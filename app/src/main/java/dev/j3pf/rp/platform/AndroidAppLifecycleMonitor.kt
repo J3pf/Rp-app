@@ -7,46 +7,70 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import dev.j3pf.rp.data.ports.AppLifecycleMonitor
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import java.util.concurrent.CopyOnWriteArrayList
 import javax.inject.Inject
 
 /** ProcessLifecycleOwner adapter for the shared foreground/background lifecycle port. */
-class AndroidAppLifecycleMonitor
+class AndroidAppLifecycleMonitor private constructor(
+    initialForeground: Boolean,
+    attachProcessLifecycle: Boolean,
+) : AppLifecycleMonitor {
     @Inject
-    constructor() : AppLifecycleMonitor {
-        private val foreground =
-            MutableStateFlow(
-                ProcessLifecycleOwner
-                    .get()
-                    .lifecycle
-                    .currentState
-                    .isAtLeast(Lifecycle.State.STARTED),
-            )
-        private var onForeground: (() -> Unit)? = null
-        private var onBackground: (() -> Unit)? = null
+    constructor() : this(
+        initialForeground =
+            ProcessLifecycleOwner
+                .get()
+                .lifecycle
+                .currentState
+                .isAtLeast(Lifecycle.State.STARTED),
+        attachProcessLifecycle = true,
+    )
 
-        override val isForeground: StateFlow<Boolean> = foreground
+    private data class Observer(
+        val onForeground: () -> Unit,
+        val onBackground: () -> Unit,
+    )
 
-        init {
+    private val foreground = MutableStateFlow(initialForeground)
+    private val observers = CopyOnWriteArrayList<Observer>()
+
+    override val isForeground: StateFlow<Boolean> = foreground
+
+    init {
+        if (attachProcessLifecycle) {
             ProcessLifecycleOwner.get().lifecycle.addObserver(
                 object : DefaultLifecycleObserver {
                     override fun onStart(owner: LifecycleOwner) {
-                        foreground.value = true
-                        onForeground?.invoke()
+                        dispatchForeground()
                     }
 
                     override fun onStop(owner: LifecycleOwner) {
-                        foreground.value = false
-                        onBackground?.invoke()
+                        dispatchBackground()
                     }
                 },
             )
         }
-
-        override fun observe(
-            onForeground: () -> Unit,
-            onBackground: () -> Unit,
-        ) {
-            this.onForeground = onForeground
-            this.onBackground = onBackground
-        }
     }
+
+    internal fun dispatchForeground() {
+        foreground.value = true
+        observers.forEach { it.onForeground() }
+    }
+
+    internal fun dispatchBackground() {
+        foreground.value = false
+        observers.forEach { it.onBackground() }
+    }
+
+    override fun observe(
+        onForeground: () -> Unit,
+        onBackground: () -> Unit,
+    ) {
+        observers.add(Observer(onForeground = onForeground, onBackground = onBackground))
+    }
+
+    internal companion object {
+        fun forTest(initialForeground: Boolean = false): AndroidAppLifecycleMonitor =
+            AndroidAppLifecycleMonitor(initialForeground = initialForeground, attachProcessLifecycle = false)
+    }
+}

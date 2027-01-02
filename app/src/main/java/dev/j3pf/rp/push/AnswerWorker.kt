@@ -35,14 +35,45 @@ class AnswerWorker
     ) : CoroutineWorker(context, params) {
         override suspend fun doWork(): Result {
             val promptId = inputData.getString(KEY_PROMPT_ID) ?: return Result.failure()
+            val expectedRelayId = inputData.getString(KEY_RELAY_ID)?.takeIf { it.isNotBlank() }
+
+            val (session, e2eReady) =
+                when (val recovery = ensureSessionAndE2eReady(secrets)) {
+                    is SessionRecoveryResult.TransientError -> {
+                        return if (runAttemptCount < MAX_ATTEMPTS) {
+                            Result.retry()
+                        } else {
+                            PendingAnswerStore.delete(applicationContext, expectedRelayId, promptId)
+                            notifications.showAnswerFailed(promptId)
+                            Result.failure()
+                        }
+                    }
+                    SessionRecoveryResult.LoggedOut -> {
+                        PendingAnswerStore.delete(applicationContext, expectedRelayId, promptId)
+                        return Result.failure()
+                    }
+                    is SessionRecoveryResult.Ready -> recovery.session to recovery.e2eReady
+                }
+
+            if (expectedRelayId != null && session.relayId != expectedRelayId) {
+                PendingAnswerStore.delete(applicationContext, expectedRelayId, promptId)
+                return Result.failure()
+            }
+
+            val storedRelayKey = expectedRelayId ?: session.relayId
             val answer =
-                inputData
+                PendingAnswerStore.load(
+                    context = applicationContext,
+                    relayId = storedRelayKey,
+                    promptId = promptId,
+                    pushKey = session.pushKey,
+                ) ?: inputData
                     .getString(KEY_ANSWER)
                     ?.let { runCatching { RpJson.decodeFromString(Answer.serializer(), it) }.getOrNull() }
                     ?: return Result.failure()
-            val session = secrets.current()
-            val requiresEncryption = !session?.fingerprint.isNullOrBlank()
-            val storedPrompt = session?.let { promptDao.get(it.relayId, promptId)?.toModel() }
+
+            val requiresEncryption = session.requiresStrictE2e
+            val storedPrompt = promptDao.get(session.relayId, promptId)?.toModel()
             val agentId = inputData.getString(KEY_AGENT_ID)?.takeIf { it.isNotBlank() } ?: storedPrompt?.agentId.orEmpty()
             val machineId = inputData.getString(KEY_MACHINE_ID)?.takeIf { it.isNotBlank() }
             val wireAnswer =
@@ -58,13 +89,18 @@ class AnswerWorker
                 ) {
                     is PromptAnswerSealResult.Ready -> sealed.answer
                     is PromptAnswerSealResult.Refused -> {
+                        if (!e2eReady && runAttemptCount < MAX_ATTEMPTS) {
+                            return Result.retry()
+                        }
+                        PendingAnswerStore.delete(applicationContext, storedRelayKey, promptId)
                         notifications.showAnswerFailed(promptId)
                         return Result.failure()
                     }
                 }
             return when (api.answerPrompt(promptId, wireAnswer)) {
                 AnswerOutcome.Sent, AnswerOutcome.AlreadyResolved -> {
-                    secrets.current()?.let { promptDao.markResolved(it.relayId, promptId, ResolvedBy.REMOTE, System.currentTimeMillis()) }
+                    PendingAnswerStore.delete(applicationContext, storedRelayKey, promptId)
+                    promptDao.markResolved(session.relayId, promptId, ResolvedBy.REMOTE, System.currentTimeMillis())
                     notifications.cancelPrompt(promptId)
                     Result.success()
                 }
@@ -72,11 +108,13 @@ class AnswerWorker
                     if (runAttemptCount < MAX_ATTEMPTS) {
                         Result.retry()
                     } else {
+                        PendingAnswerStore.delete(applicationContext, storedRelayKey, promptId)
                         notifications.showAnswerFailed(promptId)
                         Result.failure()
                     }
                 }
                 is AnswerOutcome.Failed -> {
+                    PendingAnswerStore.delete(applicationContext, storedRelayKey, promptId)
                     notifications.showAnswerFailed(promptId)
                     Result.failure()
                 }
@@ -97,6 +135,7 @@ class AnswerWorker
 
         companion object {
             const val KEY_PROMPT_ID = "promptId"
+            const val KEY_RELAY_ID = "relayId"
             const val KEY_ANSWER = "answer"
             const val KEY_AGENT_ID = "agentId"
             const val KEY_MACHINE_ID = "machineId"

@@ -849,4 +849,40 @@ class SessionPolicyTest {
             assertTrue(credentialsCleared, "clearCredentialsAndSettings must run in finally even if clearLocalSession throws")
             assertTrue(sessionClearedHook, "onSessionCleared must run in finally even if clearLocalSession throws")
         }
+
+    @Test
+    fun directSessionSkipsFcmTokenFetchAndUploadAcrossPairApplyAndRegister() =
+        runTest {
+            val f =
+                Fixture(initialSession = false).apply {
+                    fcm = "fcm-token-should-not-leak"
+                    direct = true
+                }
+            assertEquals(
+                PairResult.Success,
+                f.policy.pair(
+                    "https://direct.example",
+                    "ABCDEF",
+                    endpointKind = Session.ENDPOINT_DIRECT,
+                    fingerprint = "qLNV4haRjb3tLsm-JOmlOP",
+                ),
+            )
+            assertFalse("token" in f.events, "Direct Mode pairing must not fetch FCM token")
+            assertTrue("pair:https://direct.example:ABCDEF:Phone:null" in f.events)
+            assertEquals(listOf(listOf(null, "true", null, null, null)), f.pushRequests)
+
+            f.events.clear()
+            f.pushRequests.clear()
+            f.policy.applyPushChannels(true)
+            assertFalse("token" in f.events, "applyPushChannels on Direct session must not fetch FCM token")
+            assertEquals(listOf(listOf(null, "true", null, null, null)), f.pushRequests)
+
+            f.events.clear()
+            f.pushRequests.clear()
+            assertEquals(
+                PushRegistrationResult.OK,
+                f.policy.registerFcmTokenResult("fcm-token-should-not-leak"),
+            )
+            assertTrue(f.pushRequests.isEmpty(), "registerFcmTokenResult on Direct session must skip PUT /v1/devices/me/push")
+        }
 }

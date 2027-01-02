@@ -1,8 +1,8 @@
 package dev.j3pf.rp.push
 
 import android.util.Log
+import dev.j3pf.rp.data.crypto.E2eContent
 import dev.j3pf.rp.data.crypto.E2eContentHub
-import dev.j3pf.rp.data.crypto.SealedContent
 import dev.j3pf.rp.data.db.PromptDao
 import dev.j3pf.rp.data.net.ApiResult
 import dev.j3pf.rp.data.net.RelayApi
@@ -20,11 +20,11 @@ import dev.j3pf.rp.protocol.PushSettledBody
 import dev.j3pf.rp.protocol.RpJson
 import dev.j3pf.rp.protocol.str
 import kotlinx.coroutines.CancellationException
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonNull
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -43,6 +43,8 @@ class PushRouter
         private val settings: SettingsRepository,
         private val promptDao: PromptDao,
         private val fetchMachines: (suspend () -> ApiResult<List<MachineSummary>>)?,
+        private val nowMs: () -> Long = System::currentTimeMillis,
+        private val machinesRefreshCooldownMs: Long = MACHINES_REFRESH_COOLDOWN_MS,
     ) {
         @Inject
         constructor(
@@ -64,10 +66,18 @@ class PushRouter
             promptDao: PromptDao,
         ) : this(factory, deduper, pushEnvelopeCrypto, secrets, settings, promptDao, fetchMachines = null)
 
+        private val machinesRefreshMutex = Mutex()
+
+        @Volatile
+        private var lastMachinesRefreshAttemptMs: Long = Long.MIN_VALUE
+
         /** FCM data: `{v,k,n,c}`. Falla de descifrado → se ignora (PLAN-APP §5.2.1). */
         suspend fun handleFcm(data: Map<String, String>): Boolean {
             val k = data["k"] ?: return false
-            val key = secrets.current()?.pushKey ?: return false
+            val session =
+                (ensureSessionAndE2eReady(secrets) as? SessionRecoveryResult.Ready)?.session
+                    ?: return false
+            val key = session.pushKey
             val nonce = data["n"] ?: return false
             val cipher = data["c"] ?: return false
             val plain = pushEnvelopeCrypto.decrypt(key, nonce, cipher)
@@ -79,13 +89,12 @@ class PushRouter
                 runCatching { RpJson.parseToJsonElement(plain) as JsonObject }
                     .onFailure { Log.w(TAG, "FCM payload JSON parse failed for kind=$k", it) }
                     .getOrNull() ?: return false
+            if (!session.isDirect) {
+                DirectPushService.markFcmActive(session.relayId)
+            }
             val sealed = body["enc"] as? JsonObject
             if (sealed != null) {
-                val opened = openSealedPushWithFallback(sealed)
-                if (opened == null) {
-                    E2eContentHub.recordUnsealFailure()
-                    return false
-                }
+                val opened = openSealedPushWithFallback(sealed) ?: return false
                 return handle(k, opened, pushId = body.str("pushId"))
             }
             if (isDisallowedUnsealedPromptPush(k, body)) {
@@ -109,13 +118,10 @@ class PushRouter
             pushId: String?,
             enc: JsonObject? = null,
         ): Boolean {
+            ensureSessionAndE2eReady(secrets)
             val sealed = enc ?: (body["enc"] as? JsonObject)
             if (sealed != null) {
-                val opened = openSealedPushWithFallback(sealed)
-                if (opened == null) {
-                    E2eContentHub.recordUnsealFailure()
-                    return false
-                }
+                val opened = openSealedPushWithFallback(sealed) ?: return false
                 return handle(k, opened, pushId ?: body.str("pushId"))
             }
             if (isDisallowedUnsealedPromptPush(k, body)) {
@@ -131,78 +137,89 @@ class PushRouter
             body: JsonObject,
         ): Boolean {
             if (k != PushKind.PROMPT) return false
-            val session = secrets.current() ?: return false
-            val strictE2e = !session.fingerprint.isNullOrBlank()
+            val session = secrets.current()
+            val machineId = resolvePromptMachineId(body)
+            val strictE2e =
+                (session?.requiresStrictE2e == true) ||
+                    E2eContentHub.isMachinePinned(machineId) ||
+                    E2eContentHub.isPinStoreUnavailable
             if (!strictE2e) return false
-            val isRedacted = (body["redacted"] as? JsonPrimitive)?.contentOrNull == "true"
-            if (!isRedacted) return true
-            return hasForbiddenRedactedPromptPushContent(body)
+            if (!isStrictJsonTrue(body["redacted"])) return true
+            return E2eContent.hasForbiddenRedactedPromptPushContent(body)
         }
 
-        private fun hasForbiddenRedactedPromptPushContent(body: JsonObject): Boolean {
-            val message = body["message"]
-            val hasMessage =
-                message != null &&
-                    message !is JsonNull &&
-                    !(message is JsonPrimitive && message.isString && message.content.isEmpty())
-            val options = body["options"] as? JsonArray
-            val questions = body["questions"] as? JsonArray
-            val allowFreeText = (body["allowFreeText"] as? JsonPrimitive)?.contentOrNull == "true"
-            return hasMessage ||
-                (options != null && options.isNotEmpty()) ||
-                (questions != null && questions.isNotEmpty()) ||
-                allowFreeText
+        private fun resolvePromptMachineId(body: JsonObject): String? {
+            val explicit = body.str("machineId")?.trim()?.takeIf { it.isNotEmpty() }
+            if (explicit != null) return explicit
+            val agentId = body.str("agentId")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            return E2eContentHub.current()?.machineOfAgent(agentId)
+                ?: agentId.substringBefore(':', missingDelimiterValue = "").trim().takeIf { it.isNotEmpty() }
         }
+
+        private fun isStrictJsonTrue(element: JsonElement?): Boolean =
+            (element as? JsonPrimitive)?.let { !it.isString && it.content == "true" } == true
 
         /**
-         * Opens a sealed push payload; if the sender's machine key is not in RAM yet (e.g. a new
-         * machine paired while the app process was dead) and a session + API are available, fetches
-         * `/v1/machines` once, feeds it into [E2eContentHub], and retries once.
+         * Opens a sealed push payload via [E2eContentHub.openSealedPush]; if the sender's machine
+         * key is not in RAM yet (e.g. a new machine paired while the app process was dead) and a
+         * session + API are available, fetches `/v1/machines` once under a single-flight mutex and
+         * cooldown gate, short-circuiting immediately on Direct Mode fingerprint mismatch.
          */
         private suspend fun openSealedPushWithFallback(enc: JsonObject): JsonObject? {
-            val keyId = enc.str("k") ?: return null
-            val hub = E2eContentHub.current() ?: return null
-            if (hub.contentKey(keyId) == null && secrets.current() != null && fetchMachines != null) {
-                refreshMachinePubkeysOnce()
-            }
-            return openSealedPush(enc)
-        }
-
-        private suspend fun refreshMachinePubkeysOnce() {
-            val res =
-                try {
-                    fetchMachines?.invoke()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    null
-                } ?: return
-            if (res is ApiResult.Ok && res.value.isNotEmpty()) {
-                runCatching {
-                    val body =
-                        RpJson
-                            .encodeToJsonElement(
-                                MachinesUpdate.serializer(),
-                                MachinesUpdate(upsert = res.value),
-                            ).jsonObject
-                    E2eContentHub.observe(MsgType.MACHINES_UPDATE, body)
+            val keyId = (enc["k"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            val hub = E2eContentHub.current()
+            val session = secrets.current()
+            if (keyId != null && hub != null && session != null && fetchMachines != null) {
+                val pinnedFingerprint = session.fingerprint?.trim().orEmpty()
+                val fingerprintMismatch = pinnedFingerprint.isNotEmpty() && pinnedFingerprint != keyId
+                if (!fingerprintMismatch && !hasContentKey(hub, keyId)) {
+                    refreshMachinePubkeysOnce(hub, keyId)
                 }
             }
+            return E2eContentHub.openSealedPush(enc)
         }
 
-        /** Abre el cuerpo de push sellado, o `null` si no hay clave del par o la autenticación falla. */
-        private fun openSealedPush(enc: JsonObject): JsonObject? {
-            val keyId = enc.str("k") ?: return null
-            val nonce = enc.str("n") ?: return null
-            val ciphertext = enc.str("c") ?: return null
-            val key = E2eContentHub.current()?.contentKey(keyId) ?: return null
-            val plain =
-                SealedContent.open(
-                    key,
-                    SealedContent.Field.Sealed(keyId, nonce, ciphertext),
-                    "push",
-                ) ?: return null
-            return runCatching { RpJson.parseToJsonElement(plain) as JsonObject }.getOrNull()
+        private fun hasContentKey(
+            hub: E2eContent,
+            keyId: String,
+        ): Boolean {
+            val derived = hub.contentKey(keyId) ?: return false
+            derived.fill(0)
+            return true
+        }
+
+        private suspend fun refreshMachinePubkeysOnce(
+            hub: E2eContent,
+            keyId: String,
+        ) {
+            machinesRefreshMutex.withLock {
+                if (hasContentKey(hub, keyId)) return
+                val now = nowMs()
+                val lastAttempt = lastMachinesRefreshAttemptMs
+                if (lastAttempt != Long.MIN_VALUE && now - lastAttempt in 0L until machinesRefreshCooldownMs) {
+                    return
+                }
+                lastMachinesRefreshAttemptMs = now
+                val res =
+                    try {
+                        fetchMachines?.invoke()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    } ?: return
+                if (res is ApiResult.Ok && res.value.isNotEmpty()) {
+                    runCatching {
+                        val body =
+                            RpJson
+                                .encodeToJsonElement(
+                                    MachinesUpdate.serializer(),
+                                    MachinesUpdate(upsert = res.value),
+                                ).jsonObject
+                        E2eContentHub.observe(MsgType.MACHINES_UPDATE, body)
+                    }
+                }
+            }
         }
 
         private suspend fun handle(
@@ -213,12 +230,15 @@ class PushRouter
             return when (k) {
                 PushKind.PROMPT -> {
                     val p = decode(PushPromptBody.serializer(), body) ?: return false
+                    val now = nowMs()
+                    val expiresAt = p.expiresAt
+                    if (expiresAt != null && expiresAt <= now) return true
                     // Un replay de un prompt ya respondido no puede volver a la bandeja: ni si lo respondió
                     // este dispositivo (marca del deduper) ni si el relay lo cerró (fila resuelta).
-                    if (deduper.answeredRecently(p.promptId)) return true
+                    if (deduper.answeredRecently(p.promptId, now)) return true
                     val relayId = secrets.current()?.relayId
-                    if (relayId != null && promptDao.recentlyResolved(relayId, p.promptId, System.currentTimeMillis())) return true
-                    if (!deduper.firstSeen(NotificationDeduper.promptKey(p.promptId))) return true
+                    if (relayId != null && promptDao.recentlyResolved(relayId, p.promptId, now)) return true
+                    if (!deduper.firstSeen(NotificationDeduper.promptKey(p.promptId), now)) return true
                     // Silencio por agente (local); las autorizaciones críticas pueden saltárselo si el ajuste está activo.
                     val s = settings.current()
                     val critical = s.criticalAlways && p.danger == Danger.HIGH
@@ -236,9 +256,12 @@ class PushRouter
                 PushKind.SETTLED -> {
                     val s = decode(PushSettledBody.serializer(), body) ?: return false
                     factory.cancelWorking(s.agentId)
-                    // pushId o agentId+preview: un mismo "terminó" sólo se avisa una vez.
-                    val key = "settled:${pushId ?: (s.agentId + ":" + (s.preview ?: "").hashCode())}"
-                    if (!deduper.firstSeen(key)) return true
+                    // Avoid collapsing distinct redacted pushes lacking pushId into hashCode("") == 0 for 24h.
+                    if (pushId != null || !s.redacted) {
+                        val content = s.preview ?: s.message ?: ""
+                        val key = "settled:${pushId ?: (s.agentId + ":" + content.hashCode())}"
+                        if (!deduper.firstSeen(key, nowMs())) return true
+                    }
                     if (s.agentId in settings.current().mutedAgents) return true
                     factory.showSettled(s)
                     true
@@ -249,9 +272,12 @@ class PushRouter
                     if (k == PushKind.ERROR) {
                         factory.cancelWorking(agentId)
                     }
-                    val detailOrText = body.str("detail") ?: body.str("message") ?: body.str("title") ?: ""
-                    val key = "$k:${pushId ?: (agentId + ":" + detailOrText.hashCode())}"
-                    if (!deduper.firstSeen(key)) return true
+                    val isRedacted = isStrictJsonTrue(body["redacted"])
+                    if (pushId != null || !isRedacted) {
+                        val detailOrText = body.str("detail") ?: body.str("message") ?: body.str("title") ?: ""
+                        val key = "$k:${pushId ?: (agentId + ":" + detailOrText.hashCode())}"
+                        if (!deduper.firstSeen(key, nowMs())) return true
+                    }
                     if (agentId in settings.current().mutedAgents) return true
                     factory.showSimple(k, body)
                     true
@@ -259,7 +285,7 @@ class PushRouter
 
                 PushKind.TEST -> {
                     val dedupId = pushId ?: body.str("pushId") ?: body.str("id")
-                    if (dedupId != null && !deduper.firstSeen("test:$dedupId")) return true
+                    if (dedupId != null && !deduper.firstSeen("test:$dedupId", nowMs())) return true
                     factory.showTest(body)
                     true
                 }
@@ -279,7 +305,8 @@ class PushRouter
                 .onFailure { Log.w(TAG, "Push body decode failed for ${s.descriptor.serialName}", it) }
                 .getOrNull()
 
-        private companion object {
+        internal companion object {
             const val TAG = "PushRouter"
+            const val MACHINES_REFRESH_COOLDOWN_MS = 30_000L
         }
     }

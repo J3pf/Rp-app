@@ -62,7 +62,7 @@ class SealedPushRouterTest {
     private lateinit var router: PushRouter
     private lateinit var device: DeviceIdentity
 
-    private val agentId = "m:s"
+    private val agentId = "M1:s"
     private val promptId = "01SEALED"
     private val machineId = "M1"
 

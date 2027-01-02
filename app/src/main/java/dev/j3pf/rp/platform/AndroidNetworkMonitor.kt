@@ -28,6 +28,7 @@ class AndroidNetworkMonitor private constructor(
     private var registering = false
     private var registered = false
     private var lastValidatedNetwork: Any? = null
+    private var lastNetworkWasValidated = false
 
     override val isOnline: StateFlow<Boolean> = online
 
@@ -48,13 +49,31 @@ class AndroidNetworkMonitor private constructor(
         if (!shouldRegister) return
 
         val didRegister = callbackSource.register(events)
-        synchronized(lock) {
-            registering = false
-            registered = didRegister
-            if (!didRegister) {
-                observers.clear()
-                activeRegistrations = 0
+        val shouldUnregisterImmediately =
+            synchronized(lock) {
+                registering = false
+                if (!didRegister) {
+                    registered = false
+                    observers.clear()
+                    activeRegistrations = 0
+                    lastValidatedNetwork = null
+                    lastNetworkWasValidated = false
+                    online.value = false
+                    false
+                } else if (observers.isEmpty()) {
+                    registered = false
+                    activeRegistrations = 0
+                    lastValidatedNetwork = null
+                    lastNetworkWasValidated = false
+                    online.value = false
+                    true
+                } else {
+                    registered = true
+                    false
+                }
             }
+        if (shouldUnregisterImmediately) {
+            callbackSource.unregister()
         }
     }
 
@@ -72,6 +91,7 @@ class AndroidNetworkMonitor private constructor(
                     registered = false
                     registering = false
                     lastValidatedNetwork = null
+                    lastNetworkWasValidated = false
                     online.value = false
                     wasRegistered
                 }
@@ -93,6 +113,7 @@ class AndroidNetworkMonitor private constructor(
                     registering = false
                     observers.clear()
                     lastValidatedNetwork = null
+                    lastNetworkWasValidated = false
                     online.value = false
                     wasRegistered
                 }
@@ -105,7 +126,10 @@ class AndroidNetworkMonitor private constructor(
             override fun onAvailable(network: Any) {
                 synchronized(lock) {
                     if (!registered && !registering) return
-                    if (lastValidatedNetwork == null) lastValidatedNetwork = network
+                    if (lastValidatedNetwork == null) {
+                        lastValidatedNetwork = network
+                        lastNetworkWasValidated = false
+                    }
                 }
                 notifyAvailability(true)
             }
@@ -114,13 +138,33 @@ class AndroidNetworkMonitor private constructor(
                 network: Any,
                 validated: Boolean,
             ) {
-                if (!validated) return
+                if (!validated) {
+                    val lostValidation =
+                        synchronized(lock) {
+                            if (!registered && !registering) return
+                            if (network == lastValidatedNetwork && lastNetworkWasValidated) {
+                                lastNetworkWasValidated = false
+                                online.value = false
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                    if (lostValidation) {
+                        observers.forEach { it.onAvailability(false) }
+                    }
+                    return
+                }
                 val identityChanged =
                     synchronized(lock) {
                         if (!registered && !registering) return
                         val previousNetwork = lastValidatedNetwork
-                        if (previousNetwork == network && online.value) return
+                        if (previousNetwork == network && online.value) {
+                            lastNetworkWasValidated = true
+                            return
+                        }
                         lastValidatedNetwork = network
+                        lastNetworkWasValidated = true
                         online.value = true
                         previousNetwork != null && previousNetwork != network
                     }
@@ -140,7 +184,10 @@ class AndroidNetworkMonitor private constructor(
                         if (network != lastValidatedNetwork && activeNetwork != null) {
                             false
                         } else {
-                            if (network == lastValidatedNetwork) lastValidatedNetwork = null
+                            if (network == lastValidatedNetwork) {
+                                lastValidatedNetwork = null
+                                lastNetworkWasValidated = false
+                            }
                             true
                         }
                     }
@@ -187,6 +234,7 @@ private class AndroidConnectivityCallbackSource(
     @ApplicationContext context: Context,
 ) : NetworkCallbackSource {
     private val connectivityManager = context.getSystemService(ConnectivityManager::class.java)
+    private val callbackLock = Any()
     private var callback: ConnectivityManager.NetworkCallback? = null
 
     override fun register(events: NetworkCallbackSource.Events): Boolean {
@@ -212,15 +260,22 @@ private class AndroidConnectivityCallbackSource(
                 }
             }
         return runCatching {
-            manager.registerDefaultNetworkCallback(networkCallback)
-            callback = networkCallback
+            synchronized(callbackLock) {
+                callback?.let { prev ->
+                    runCatching { manager.unregisterNetworkCallback(prev) }
+                }
+                manager.registerDefaultNetworkCallback(networkCallback)
+                callback = networkCallback
+            }
             true
         }.getOrDefault(false)
     }
 
     override fun unregister() {
-        val registeredCallback = callback ?: return
-        callback = null
+        val registeredCallback =
+            synchronized(callbackLock) {
+                callback.also { callback = null }
+            } ?: return
         runCatching { connectivityManager?.unregisterNetworkCallback(registeredCallback) }
     }
 }

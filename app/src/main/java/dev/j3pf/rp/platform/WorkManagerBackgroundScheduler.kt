@@ -12,6 +12,8 @@ import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.j3pf.rp.data.ports.BackgroundScheduler
+import dev.j3pf.rp.protocol.PushCrypto
+import dev.j3pf.rp.push.PendingAnswerStore
 import dev.j3pf.rp.push.SendMessageWorker
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -26,20 +28,22 @@ class WorkManagerBackgroundScheduler
         override fun enqueueOutboxFlush() = enqueueDrain()
 
         /**
-         * Android quick-reply answers are saved in the outbox before delivery (PromptActionReceiver),
-         * and network failure schedules its SendMessageWorker drain. This parameterless generic retry
-         * therefore reuses that outbox drain; per-prompt AnswerWorker retries remain call-site-owned.
+         * Generic parameterless retry hook aligned with the outbox drain work chain
+         * ([ExistingWorkPolicy.APPEND_OR_REPLACE]); per-prompt [dev.j3pf.rp.push.AnswerWorker]
+         * retries are scheduled per `promptId` via `PromptsRepository.enqueueAnswer`.
          */
         override fun enqueueAnswerRetry() = enqueueDrain()
 
         override fun cancelAllWork() {
             WorkManager.getInstance(context).cancelAllWork()
+            PendingAnswerStore.clearAll(context)
+            PushCrypto.clearCachedKey()
         }
 
         private fun enqueueDrain() {
             WorkManager
                 .getInstance(context)
-                .enqueueUniqueWork(SEND_OUTBOX_WORK_NAME, ExistingWorkPolicy.REPLACE, buildSendRequest())
+                .enqueueUniqueWork(SEND_OUTBOX_WORK_NAME, SEND_OUTBOX_WORK_POLICY, buildSendRequest())
         }
 
         @VisibleForTesting
@@ -52,5 +56,6 @@ class WorkManagerBackgroundScheduler
 
         companion object {
             internal const val SEND_OUTBOX_WORK_NAME = "send-outbox"
+            internal val SEND_OUTBOX_WORK_POLICY: ExistingWorkPolicy = ExistingWorkPolicy.APPEND_OR_REPLACE
         }
     }
