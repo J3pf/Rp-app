@@ -24,6 +24,7 @@ class FakeSecretStore(
     override fun current(): Session? = sessionState.value
 
     override fun save(session: Session) {
+        markSessionChangeWasFreshSave(true)
         sessionState.value = session
     }
 

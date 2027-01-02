@@ -153,4 +153,55 @@ class ForjaT52PlatformMonitorsTest {
 
         assertNull(crypto.decrypt(keyB64, nonceB64, ct), "Invalid UTF-8 plaintext must fail closed")
     }
+
+    @Test
+    fun `AndroidNetworkMonitor keeps obs2 active when unregister obs1 and register obs2 interleave during OS register`() {
+        var registerCalls = 0
+        var unregisterCalls = 0
+        var activeEvents: NetworkCallbackSource.Events? = null
+        val obs2Available = mutableListOf<Boolean>()
+        val obs1 =
+            object : NetworkObserver {
+                override fun onAvailability(available: Boolean) {}
+
+                override fun onNetworkIdentityChange() {}
+            }
+        val obs2 =
+            object : NetworkObserver {
+                override fun onAvailability(available: Boolean) {
+                    obs2Available.add(available)
+                }
+
+                override fun onNetworkIdentityChange() {}
+            }
+
+        lateinit var monitor: AndroidNetworkMonitor
+        val source =
+            object : NetworkCallbackSource {
+                override fun register(events: NetworkCallbackSource.Events): Boolean {
+                    registerCalls += 1
+                    activeEvents = events
+                    if (registerCalls == 1) {
+                        // Simulate concurrent unregister(obs1) + register(obs2) while OS register() is in flight.
+                        monitor.unregister(obs1)
+                        monitor.register(obs2)
+                    }
+                    return true
+                }
+
+                override fun unregister() {
+                    unregisterCalls += 1
+                    activeEvents = null
+                }
+            }
+
+        monitor = AndroidNetworkMonitor.withCallbackSource(source)
+        monitor.register(obs1)
+
+        assertEquals(unregisterCalls + 1, registerCalls, "OS callback must remain live for obs2")
+        val liveEvents = requireNotNull(activeEvents)
+        liveEvents.onAvailable("net-1")
+        liveEvents.onCapabilitiesChanged("net-1", validated = true)
+        assertTrue(obs2Available.contains(true), "obs2 must receive availability updates from the live OS callback")
+    }
 }

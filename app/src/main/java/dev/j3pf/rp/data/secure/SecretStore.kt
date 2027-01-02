@@ -108,6 +108,21 @@ open class SecretStore
         @Volatile
         private var lastLoadTransientError: Boolean = false
 
+        @Volatile
+        private var lastSessionChangeWasFreshSave: Boolean = false
+
+        /** Exposed internally so [ensureSessionAndE2eReady] avoids fragile reflection under R8. */
+        internal open val hasTransientLoadError: Boolean
+            get() = lastLoadTransientError
+
+        /** True only when the most recent session emission came from an explicit [save] (fresh pairing). */
+        internal open val lastChangeWasFreshSave: Boolean
+            get() = lastSessionChangeWasFreshSave
+
+        protected fun markSessionChangeWasFreshSave(fresh: Boolean) {
+            lastSessionChangeWasFreshSave = fresh
+        }
+
         private val _session: MutableStateFlow<Session?> = MutableStateFlow(load())
         override val session: StateFlow<Session?> = _session.asStateFlow()
         protected val sessionState: MutableStateFlow<Session?> get() = _session
@@ -120,6 +135,7 @@ open class SecretStore
             if (!lastLoadTransientError) return null
             val loaded = load()
             if (loaded != null) {
+                lastSessionChangeWasFreshSave = false
                 _session.value = loaded
             }
             return loaded
@@ -138,6 +154,7 @@ open class SecretStore
                 }
             }
             lastLoadTransientError = false
+            lastSessionChangeWasFreshSave = true
             _session.value = session
         }
 
@@ -158,6 +175,7 @@ open class SecretStore
 
         override fun clear() {
             lastLoadTransientError = false
+            lastSessionChangeWasFreshSave = false
             prefs.edit { clear() }
             clearMachinePubkeys()
             _session.value = null

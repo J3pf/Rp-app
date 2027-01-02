@@ -704,7 +704,7 @@ class ChatRepository
                         .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
                         .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
                         .build()
-                WorkManager.getInstance(context).enqueueUniqueWork("send-outbox", ExistingWorkPolicy.REPLACE, req)
+                WorkManager.getInstance(context).enqueueUniqueWork("send-outbox", ExistingWorkPolicy.APPEND_OR_REPLACE, req)
             }
         }
     }

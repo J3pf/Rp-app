@@ -954,4 +954,174 @@ class ForjaT52PushSecurityTest {
             settingsFile.delete()
         }
     }
+
+    @Test
+    fun `handleDirect fails closed on transient Keystore error and logged-out state`() = runBlocking {
+        val transientSecrets =
+            object : SecretStore(ctx) {
+                init {
+                    sessionState.value = null
+                }
+
+                override fun current(): Session? = null
+
+                override fun reloadIfNeeded(): Session? = throw TransientSecretStoreException("Keystore locked")
+            }
+        val transientRouter =
+            PushRouter(
+                factory = factory,
+                deduper = NotificationDeduper(db.dedup()),
+                pushEnvelopeCrypto = AndroidPushEnvelopeCrypto(),
+                secrets = transientSecrets,
+                settings = settings,
+                promptDao = db.prompts(),
+            )
+        val plainPrompt =
+            JsonObject(
+                mapOf(
+                    "promptId" to JsonPrimitive("01TRANSIENT-DIRECT"),
+                    "agentId" to JsonPrimitive("M1:a1"),
+                    "kind" to JsonPrimitive("confirm"),
+                    "title" to JsonPrimitive("Leaked prompt"),
+                ),
+            )
+        assertFalse(transientRouter.handleDirect(PushKind.PROMPT, plainPrompt, pushId = "p-transient"))
+        assertEquals(0, shadowOf(nm).allNotifications.size)
+
+        // Also fail closed when logged out.
+        val loggedOutRouter =
+            PushRouter(
+                factory = factory,
+                deduper = NotificationDeduper(db.dedup()),
+                pushEnvelopeCrypto = AndroidPushEnvelopeCrypto(),
+                secrets = FakeSecretStore(ctx, null),
+                settings = settings,
+                promptDao = db.prompts(),
+            )
+        assertFalse(loggedOutRouter.handleDirect(PushKind.PROMPT, plainPrompt, pushId = "p-logged-out"))
+        assertEquals(0, shadowOf(nm).allNotifications.size)
+
+        // Also fail closed when E2eContentHub.install throws TransientSecretStoreException for a VPS session.
+        E2eContentHub.reset()
+        val brokenE2eSecrets =
+            object : SecretStore(ctx) {
+                private val s = testSession(server.url("/").toString())
+
+                init {
+                    sessionState.value = s
+                }
+
+                override fun current(): Session = s
+
+                override fun readDeviceKey(tag: String): String? = throw TransientSecretStoreException("Device key locked")
+            }
+        val brokenE2eRouter =
+            PushRouter(
+                factory = factory,
+                deduper = NotificationDeduper(db.dedup()),
+                pushEnvelopeCrypto = AndroidPushEnvelopeCrypto(),
+                secrets = brokenE2eSecrets,
+                settings = settings,
+                promptDao = db.prompts(),
+            )
+        assertFalse(brokenE2eRouter.handleDirect(PushKind.PROMPT, plainPrompt, pushId = "p-e2e-err"))
+        assertEquals(0, shadowOf(nm).allNotifications.size)
+    }
+
+    @Test
+    fun `PushRouter rejects spoofed machineId when agentId belongs to TOFU-pinned machine`() = runBlocking {
+        // VPS relay session (requiresStrictE2e == false) with M1 TOFU-pinned.
+        val vpsSession = testSession(server.url("/").toString()).copy(endpointKind = Session.ENDPOINT_RELAY, fingerprint = null)
+        secrets.save(vpsSession)
+        E2eContentHub.reset()
+        E2eContentHub.install(secrets, secrets, secrets) { secrets.current()?.fingerprint }
+        val pair = PlatformEcdh.generate()!!
+        val pubkey = P256.publicPointToSpkiBase64Url(pair.publicPoint)!!
+        E2eContentHub.observe(
+            MsgType.MACHINES_UPDATE,
+            RpJson.parseToJsonElement(
+                """{"upsert":[{"machineId":"M1","name":"PinnedPC","online":true,"caps":["enc1"],"pubkey":"$pubkey"}]}""",
+            ) as JsonObject,
+        )
+        assertTrue(E2eContentHub.isMachinePinned("M1"))
+
+        val beforeFailures = E2eContentHub.unsealFailures
+        val spoofedPrompt =
+            JsonObject(
+                mapOf(
+                    "promptId" to JsonPrimitive("01SPOOF-MACHINE"),
+                    "agentId" to JsonPrimitive("M1:agent-1"),
+                    "machineId" to JsonPrimitive("M-UNPINNED"),
+                    "kind" to JsonPrimitive("confirm"),
+                    "title" to JsonPrimitive("Spoofed plaintext"),
+                ),
+            )
+        assertFalse(router.handleDirect(PushKind.PROMPT, spoofedPrompt, pushId = "p-spoof-direct"))
+        assertTrue(E2eContentHub.unsealFailures > beforeFailures)
+        assertEquals(0, shadowOf(nm).allNotifications.size)
+
+        // Same spoof over FCM must also be rejected.
+        val beforeFcmFailures = E2eContentHub.unsealFailures
+        val nonce = ByteArray(12) { (it + 7).toByte() }
+        val cipher = dev.j3pf.rp.protocol.PushCrypto.encrypt(vpsSession.pushKey, nonce, spoofedPrompt.toString())
+        val fcmData =
+            mapOf(
+                "k" to PushKind.PROMPT,
+                "n" to java.util.Base64.getEncoder().encodeToString(nonce),
+                "c" to cipher,
+            )
+        assertFalse(router.handleFcm(fcmData))
+        assertTrue(E2eContentHub.unsealFailures > beforeFcmFailures)
+        assertEquals(0, shadowOf(nm).allNotifications.size)
+    }
+
+    @Test
+    fun `ChatRepository enqueueSend chains work with APPEND_OR_REPLACE and PromptsRepository clear wipes PendingAnswerStore`() = runBlocking {
+        ChatRepository.enqueueSend(ctx)
+        val firstInfos = WorkManager.getInstance(ctx).getWorkInfosForUniqueWork("send-outbox").get()
+        assertEquals(1, firstInfos.size)
+        val firstId = firstInfos.single().id
+
+        ChatRepository.enqueueSend(ctx)
+        val secondInfos = WorkManager.getInstance(ctx).getWorkInfosForUniqueWork("send-outbox").get()
+        assertEquals(2, secondInfos.size, "ChatRepository.enqueueSend must chain work with APPEND_OR_REPLACE")
+        assertTrue(secondInfos.any { it.id == firstId }, "Original in-flight send-outbox work must be preserved")
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val session = secrets.current()!!
+            PromptsRepository.enqueueAnswer(
+                context = ctx,
+                promptId = "01CLEAR-LOGOUT",
+                answer = Answer.text("sensitive"),
+                relayId = session.relayId,
+                pushKey = session.pushKey,
+            )
+            assertTrue(PendingAnswerStore.storeDir(ctx).listFiles().orEmpty().isNotEmpty())
+            val bus = MessageBus()
+            val client = testClient()
+            val api = RelayApi(client, secrets)
+            val conn = RelayConnection(secrets, bus, client, scope)
+            val prompts = PromptsRepository(ctx, db.prompts(), secrets, bus, conn, api, factory, scope)
+            prompts.clear()
+            assertTrue(
+                PendingAnswerStore.storeDir(ctx).listFiles().orEmpty().isEmpty(),
+                "PromptsRepository.clear() must wipe PendingAnswerStore on logout/re-pair",
+            )
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `DirectPushService onStartCommand stops cleanly without crashing when socket is uninitialized`() {
+        val service = Robolectric.buildService(DirectPushService::class.java).get()
+        service.javaClass.getDeclaredField("secrets").apply {
+            isAccessible = true
+            set(service, secrets)
+        }
+        val result = service.onStartCommand(Intent(), 0, 1)
+        assertEquals(android.app.Service.START_NOT_STICKY, result)
+        assertTrue(shadowOf(service).isStoppedBySelf)
+    }
 }

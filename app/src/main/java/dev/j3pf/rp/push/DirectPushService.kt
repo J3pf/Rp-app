@@ -549,6 +549,10 @@ class DirectPushService : LifecycleService() {
         startId: Int,
     ): Int {
         super.onStartCommand(intent, flags, startId)
+        if (!::socket.isInitialized) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         val currentSession =
             when (val recovery = ensureSessionAndE2eReady(secrets)) {
                 is SessionRecoveryResult.Ready -> recovery.session

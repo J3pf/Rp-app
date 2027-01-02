@@ -104,6 +104,7 @@ class PromptsRepository
 
         override suspend fun clear() {
             dao.clearAll()
+            PendingAnswerStore.clearAll(context)
         }
 
         override fun start() {

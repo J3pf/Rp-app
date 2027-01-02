@@ -25,7 +25,7 @@ class AndroidNetworkMonitor private constructor(
     private val online = MutableStateFlow(false)
     private val observers = CopyOnWriteArraySet<NetworkObserver>()
     private var activeRegistrations = 0
-    private var registering = false
+    private var reconciling = false
     private var registered = false
     private var lastValidatedNetwork: Any? = null
     private var lastNetworkWasValidated = false
@@ -33,99 +33,142 @@ class AndroidNetworkMonitor private constructor(
     override val isOnline: StateFlow<Boolean> = online
 
     override fun register(observer: NetworkObserver) {
-        val shouldRegister =
+        val shouldReconcile =
             synchronized(lock) {
                 val added = observers.add(observer)
                 if (added) {
                     activeRegistrations = observers.size
                 }
-                if (registering || registered) {
-                    false
-                } else {
-                    registering = true
-                    true
-                }
-            }
-        if (!shouldRegister) return
-
-        val didRegister = callbackSource.register(events)
-        val shouldUnregisterImmediately =
-            synchronized(lock) {
-                registering = false
-                if (!didRegister) {
-                    registered = false
-                    observers.clear()
-                    activeRegistrations = 0
-                    lastValidatedNetwork = null
-                    lastNetworkWasValidated = false
-                    online.value = false
-                    false
-                } else if (observers.isEmpty()) {
-                    registered = false
-                    activeRegistrations = 0
-                    lastValidatedNetwork = null
-                    lastNetworkWasValidated = false
-                    online.value = false
+                if (!reconciling && observers.isNotEmpty() && !registered) {
+                    reconciling = true
                     true
                 } else {
-                    registered = true
                     false
                 }
             }
-        if (shouldUnregisterImmediately) {
-            callbackSource.unregister()
-        }
+        if (shouldReconcile) reconcileRegistrationLoop()
     }
 
     override fun unregister(observer: NetworkObserver) {
-        val shouldUnregister =
+        val shouldReconcile =
             synchronized(lock) {
                 if (!observers.remove(observer)) {
                     return
                 }
                 activeRegistrations = observers.size
-                if (activeRegistrations > 0) {
-                    false
-                } else {
-                    val wasRegistered = registered
-                    registered = false
-                    registering = false
+                if (observers.isEmpty()) {
                     lastValidatedNetwork = null
                     lastNetworkWasValidated = false
                     online.value = false
-                    wasRegistered
+                }
+                if (!reconciling && observers.isEmpty() && registered) {
+                    reconciling = true
+                    true
+                } else {
+                    false
                 }
             }
-        if (shouldUnregister) callbackSource.unregister()
+        if (shouldReconcile) reconcileRegistrationLoop()
     }
 
     override fun unregister() {
-        val shouldUnregister =
+        val shouldReconcile =
             synchronized(lock) {
                 if (activeRegistrations > 1) {
                     activeRegistrations -= 1
                     observers.lastOrNull()?.let { observers.remove(it) }
                     false
                 } else {
-                    val wasRegistered = registered
                     activeRegistrations = 0
-                    registered = false
-                    registering = false
                     observers.clear()
                     lastValidatedNetwork = null
                     lastNetworkWasValidated = false
                     online.value = false
-                    wasRegistered
+                    if (!reconciling && registered) {
+                        reconciling = true
+                        true
+                    } else {
+                        false
+                    }
                 }
             }
-        if (shouldUnregister) callbackSource.unregister()
+        if (shouldReconcile) reconcileRegistrationLoop()
+    }
+
+    /**
+     * Serializes all OS callback register/unregister transitions on a single owner at a time while
+     * keeping [callbackSource] calls outside [lock]. Any observer additions or removals arriving
+     * concurrently are reconciled in the next loop iteration so a stale unregister can never
+     * clobber a newly registered observer.
+     */
+    private fun reconcileRegistrationLoop() {
+        while (true) {
+            val wantRegister =
+                synchronized(lock) {
+                    val want = observers.isNotEmpty()
+                    if (want == registered) {
+                        reconciling = false
+                        return
+                    }
+                    want
+                }
+            if (wantRegister) {
+                val didRegister =
+                    try {
+                        callbackSource.register(events)
+                    } catch (t: Throwable) {
+                        synchronized(lock) {
+                            registered = false
+                            observers.clear()
+                            activeRegistrations = 0
+                            lastValidatedNetwork = null
+                            lastNetworkWasValidated = false
+                            online.value = false
+                            reconciling = false
+                        }
+                        throw t
+                    }
+                synchronized(lock) {
+                    if (didRegister) {
+                        registered = true
+                    } else {
+                        registered = false
+                        observers.clear()
+                        activeRegistrations = 0
+                        lastValidatedNetwork = null
+                        lastNetworkWasValidated = false
+                        online.value = false
+                        reconciling = false
+                        return
+                    }
+                }
+            } else {
+                try {
+                    callbackSource.unregister()
+                } catch (t: Throwable) {
+                    synchronized(lock) {
+                        registered = false
+                        reconciling = false
+                    }
+                    throw t
+                }
+                synchronized(lock) {
+                    registered = false
+                    if (observers.isEmpty()) {
+                        lastValidatedNetwork = null
+                        lastNetworkWasValidated = false
+                        online.value = false
+                    }
+                }
+            }
+        }
     }
 
     private val events =
         object : NetworkCallbackSource.Events {
             override fun onAvailable(network: Any) {
                 synchronized(lock) {
-                    if (!registered && !registering) return
+                    if (observers.isEmpty() || (!registered && !reconciling)) return
                     if (lastValidatedNetwork == null) {
                         lastValidatedNetwork = network
                         lastNetworkWasValidated = false
@@ -141,7 +184,7 @@ class AndroidNetworkMonitor private constructor(
                 if (!validated) {
                     val lostValidation =
                         synchronized(lock) {
-                            if (!registered && !registering) return
+                            if (observers.isEmpty() || (!registered && !reconciling)) return
                             if (network == lastValidatedNetwork && lastNetworkWasValidated) {
                                 lastNetworkWasValidated = false
                                 online.value = false
@@ -157,7 +200,7 @@ class AndroidNetworkMonitor private constructor(
                 }
                 val identityChanged =
                     synchronized(lock) {
-                        if (!registered && !registering) return
+                        if (observers.isEmpty() || (!registered && !reconciling)) return
                         val previousNetwork = lastValidatedNetwork
                         if (previousNetwork == network && online.value) {
                             lastNetworkWasValidated = true
@@ -197,7 +240,7 @@ class AndroidNetworkMonitor private constructor(
 
     private fun notifyAvailability(available: Boolean) {
         synchronized(lock) {
-            if (!registered && !registering) return
+            if (observers.isEmpty() || (!registered && !reconciling)) return
             online.value = available
         }
         observers.forEach { it.onAvailability(available) }

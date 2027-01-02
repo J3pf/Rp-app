@@ -74,9 +74,13 @@ class PushRouter
         /** FCM data: `{v,k,n,c}`. Falla de descifrado → se ignora (PLAN-APP §5.2.1). */
         suspend fun handleFcm(data: Map<String, String>): Boolean {
             val k = data["k"] ?: return false
-            val session =
-                (ensureSessionAndE2eReady(secrets) as? SessionRecoveryResult.Ready)?.session
-                    ?: return false
+            val recovery = ensureSessionAndE2eReady(secrets) as? SessionRecoveryResult.Ready ?: return false
+            if (!recovery.e2eReady && k == PushKind.PROMPT) {
+                E2eContentHub.recordUnsealFailure()
+                Log.w(TAG, "Refusing prompt push: E2eContentHub unavailable after recovery (fcm)")
+                return false
+            }
+            val session = recovery.session
             val key = session.pushKey
             val nonce = data["n"] ?: return false
             val cipher = data["c"] ?: return false
@@ -118,7 +122,23 @@ class PushRouter
             pushId: String?,
             enc: JsonObject? = null,
         ): Boolean {
-            ensureSessionAndE2eReady(secrets)
+            when (val recovery = ensureSessionAndE2eReady(secrets)) {
+                is SessionRecoveryResult.Ready -> {
+                    if (!recovery.e2eReady && k == PushKind.PROMPT) {
+                        E2eContentHub.recordUnsealFailure()
+                        Log.w(TAG, "Refusing prompt push: E2eContentHub unavailable after recovery (direct)")
+                        return false
+                    }
+                }
+                is SessionRecoveryResult.TransientError -> {
+                    Log.w(TAG, "Dropping direct push during transient Keystore error (k=$k)", recovery.cause)
+                    return false
+                }
+                SessionRecoveryResult.LoggedOut -> {
+                    Log.w(TAG, "Dropping direct push while logged out (k=$k)")
+                    return false
+                }
+            }
             val sealed = enc ?: (body["enc"] as? JsonObject)
             if (sealed != null) {
                 val opened = openSealedPushWithFallback(sealed) ?: return false
@@ -138,22 +158,23 @@ class PushRouter
         ): Boolean {
             if (k != PushKind.PROMPT) return false
             val session = secrets.current()
-            val machineId = resolvePromptMachineId(body)
+            val explicitMachineId = body.str("machineId")?.trim()?.takeIf { it.isNotEmpty() }
+            val agentId = body.str("agentId")?.trim()?.takeIf { it.isNotEmpty() }
+            val agentMachineId =
+                agentId?.let { id ->
+                    E2eContentHub.current()?.machineOfAgent(id)
+                        ?: id.substringBefore(':', missingDelimiterValue = "").trim().takeIf { it.isNotEmpty() }
+                }
+            val explicitPinned = explicitMachineId != null && E2eContentHub.isMachinePinned(explicitMachineId)
+            val agentPinned = agentMachineId != null && E2eContentHub.isMachinePinned(agentMachineId)
             val strictE2e =
                 (session?.requiresStrictE2e == true) ||
-                    E2eContentHub.isMachinePinned(machineId) ||
+                    explicitPinned ||
+                    agentPinned ||
                     E2eContentHub.isPinStoreUnavailable
             if (!strictE2e) return false
             if (!isStrictJsonTrue(body["redacted"])) return true
             return E2eContent.hasForbiddenRedactedPromptPushContent(body)
-        }
-
-        private fun resolvePromptMachineId(body: JsonObject): String? {
-            val explicit = body.str("machineId")?.trim()?.takeIf { it.isNotEmpty() }
-            if (explicit != null) return explicit
-            val agentId = body.str("agentId")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-            return E2eContentHub.current()?.machineOfAgent(agentId)
-                ?: agentId.substringBefore(':', missingDelimiterValue = "").trim().takeIf { it.isNotEmpty() }
         }
 
         private fun isStrictJsonTrue(element: JsonElement?): Boolean =

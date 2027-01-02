@@ -5,7 +5,6 @@ import dev.j3pf.rp.data.crypto.E2eContentHub
 import dev.j3pf.rp.data.secure.SecretStore
 import dev.j3pf.rp.data.secure.Session
 import kotlinx.coroutines.CancellationException
-import java.lang.reflect.Field
 
 /** Outcome of cold-start session and E2E hub recovery for background Android entrypoints. */
 sealed interface SessionRecoveryResult {
@@ -26,19 +25,7 @@ sealed interface SessionRecoveryResult {
 
 private const val SESSION_RECOVERY_TAG = "SessionRecovery"
 
-private val lastLoadTransientErrorField: Field? by lazy {
-    runCatching {
-        SecretStore::class.java.getDeclaredField("lastLoadTransientError").apply {
-            isAccessible = true
-        }
-    }.getOrNull()
-}
-
-internal fun hasTransientSecretLoadError(secrets: SecretStore): Boolean =
-    runCatching {
-        val field = lastLoadTransientErrorField ?: return false
-        field.getBoolean(secrets)
-    }.getOrDefault(false)
+internal fun hasTransientSecretLoadError(secrets: SecretStore): Boolean = secrets.hasTransientLoadError
 
 /**
  * Shared cold-start recovery for background services, broadcast receivers, and WorkManager workers.
