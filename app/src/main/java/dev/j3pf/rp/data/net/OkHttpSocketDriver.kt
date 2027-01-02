@@ -10,13 +10,24 @@ import okhttp3.WebSocketListener
 
 /** Keeps native Request opaque to shared policy and preserves the supplied client's timeouts. */
 internal class OkHttpSocketDriver(
-    private val client: OkHttpClient,
+    client: OkHttpClient,
 ) : RelaySocketDriver<Request, WebSocket> {
+    internal val effectiveClient: OkHttpClient =
+        if (client.followRedirects || client.followSslRedirects) {
+            client
+                .newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .build()
+        } else {
+            client
+        }
+
     override fun connect(
         request: Request,
         listener: RelaySocketListener<WebSocket>,
     ): WebSocket =
-        client.newWebSocket(
+        effectiveClient.newWebSocket(
             request,
             object : WebSocketListener() {
                 override fun onOpen(

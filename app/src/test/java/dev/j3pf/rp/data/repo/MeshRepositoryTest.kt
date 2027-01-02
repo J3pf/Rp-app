@@ -177,7 +177,13 @@ class MeshRepositoryTest {
 
             val firstSocket = sockets.poll(5, TimeUnit.SECONDS)!!
             firstSocket.close(1012, "relay restart")
-            withTimeout(8_000) { while (server.requestCount < 2) kotlinx.coroutines.delay(25) }
+            withTimeout(8_000) {
+                while (server.requestCount < 2) {
+                    testScheduler.advanceTimeBy(500)
+                    testScheduler.runCurrent()
+                    kotlinx.coroutines.delay(25)
+                }
+            }
             withTimeout(8_000) { connection.state.first { it == ConnState.Connected } }
 
             val resubscribe = awaitOutgoing(MsgType.MESH_SUBSCRIBE)

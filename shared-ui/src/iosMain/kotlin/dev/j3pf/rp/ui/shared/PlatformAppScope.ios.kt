@@ -14,6 +14,7 @@ import dev.j3pf.rp.data.db.KeyValueChatQueueStore
 import dev.j3pf.rp.data.db.KeyValueDraftStore
 import dev.j3pf.rp.data.db.KeyValueHeldDraftStore
 import dev.j3pf.rp.data.net.WsReply
+import dev.j3pf.rp.data.net.isRfc1918PrivateIpv4
 import dev.j3pf.rp.data.ports.BiometricAuthResult
 import dev.j3pf.rp.data.ports.BiometricAuthorizer
 import dev.j3pf.rp.data.ports.NetworkMonitor
@@ -55,13 +56,14 @@ import platform.Foundation.NSDate
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSFileProtectionCompleteUntilFirstUserAuthentication
 import platform.Foundation.NSFileProtectionKey
+import platform.Foundation.NSLog
 import platform.Foundation.NSMutableData
 import platform.Foundation.NSMutableURLRequest
 import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLIsExcludedFromBackupKey
 import platform.Foundation.NSURLRequest
-import platform.Foundation.NSURLRequestUseProtocolCachePolicy
+import platform.Foundation.NSURLRequestReloadIgnoringLocalCacheData
 import platform.Foundation.NSUserDefaults
 import platform.Foundation.NSUserDomainMask
 import platform.Foundation.appendBytes
@@ -86,6 +88,7 @@ import platform.UIKit.UIWindowScene
 import platform.UIKit.popoverPresentationController
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
+import platform.darwin.dispatch_queue_create
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.resume
 import kotlin.io.encoding.Base64
@@ -160,6 +163,7 @@ object IosKeychainStoreBridge {
                 EncryptedKeyValueSecretStore.K_ENDPOINT_KIND,
                 EncryptedKeyValueSecretStore.K_FINGERPRINT,
                 EncryptedKeyValueSecretStore.K_NSE_PUSH_KEY,
+                EncryptedKeyValueSecretStore.K_MACHINE_PINS,
                 DEVICE_KEY_TAG,
             )
 
@@ -365,8 +369,10 @@ private class NsUserDefaultsSettingsBacking : SecretKeyValueBacking {
 @OptIn(ExperimentalForeignApi::class)
 private class PrivateFileChatPersistenceBacking : SecretKeyValueBacking {
     private val lock = RelayLock()
+    private val ioQueue = dispatch_queue_create("dev.j3pf.rp.chat_persistence", null)
     private val mapSerializer = MapSerializer(String.serializer(), String.serializer())
     private var loaded = false
+    private var writeGeneration = 0L
     private val entries = mutableMapOf<String, String>()
 
     private fun resolveStoreUrl(): NSURL? {
@@ -390,8 +396,8 @@ private class PrivateFileChatPersistenceBacking : SecretKeyValueBacking {
         return appSupport.URLByAppendingPathComponent(CHAT_STATE_FILE_NAME)
     }
 
-    private fun ensureLoadedLocked() {
-        if (loaded) return
+    private fun ensureLoadedLocked(): Pair<Long, String>? {
+        if (loaded) return null
         loaded = true
         val url = resolveStoreUrl()
         if (url != null) {
@@ -416,64 +422,99 @@ private class PrivateFileChatPersistenceBacking : SecretKeyValueBacking {
                 defaults.removeObjectForKey(key)
             }
         }
-        if (migrated) {
-            persistLocked()
+        return if (migrated) {
+            nextWritePayloadLocked()
+        } else {
+            null
         }
     }
 
-    private fun persistLocked() {
-        val url = resolveStoreUrl() ?: return
-        val encoded = RpJson.encodeToString(mapSerializer, entries).encodeToByteArray()
-        val data = NSMutableData.dataWithCapacity(encoded.size.toULong()) ?: return
-        if (encoded.isNotEmpty()) {
-            val count = encoded.size.toULong()
-            encoded.usePinned { data.appendBytes(it.addressOf(0), count) }
-        }
-        val options = NSDataWritingAtomic or NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication
-        if (data.writeToURL(url, options = options, error = null)) {
-            url.setResourceValue(true, forKey = NSURLIsExcludedFromBackupKey, error = null)
-            url.path?.let { path ->
-                NSFileManager.defaultManager.setAttributes(
-                    mapOf(NSFileProtectionKey to NSFileProtectionCompleteUntilFirstUserAuthentication),
-                    ofItemAtPath = path,
-                    error = null,
-                )
+    private fun nextWritePayloadLocked(): Pair<Long, String> {
+        writeGeneration += 1L
+        return writeGeneration to RpJson.encodeToString(mapSerializer, entries)
+    }
+
+    private fun enqueuePersist(
+        generation: Long,
+        encodedJson: String,
+    ) {
+        dispatch_async(ioQueue) {
+            val isLatest = lock.withLock { writeGeneration == generation }
+            if (!isLatest) return@dispatch_async
+            val url = resolveStoreUrl() ?: return@dispatch_async
+            val encoded = encodedJson.encodeToByteArray()
+            val data = NSMutableData.dataWithCapacity(encoded.size.toULong()) ?: return@dispatch_async
+            if (encoded.isNotEmpty()) {
+                val count = encoded.size.toULong()
+                encoded.usePinned { data.appendBytes(it.addressOf(0), count) }
+            }
+            val options = NSDataWritingAtomic or NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication
+            if (data.writeToURL(url, options = options, error = null)) {
+                url.setResourceValue(true, forKey = NSURLIsExcludedFromBackupKey, error = null)
+                url.path?.let { path ->
+                    NSFileManager.defaultManager.setAttributes(
+                        mapOf(NSFileProtectionKey to NSFileProtectionCompleteUntilFirstUserAuthentication),
+                        ofItemAtPath = path,
+                        error = null,
+                    )
+                }
             }
         }
     }
 
-    override fun getString(key: String): String? =
-        lock.withLock {
-            ensureLoadedLocked()
-            entries[key]
+    override fun getString(key: String): String? {
+        val (value, migratedPayload) =
+            lock.withLock {
+                val migrated = ensureLoadedLocked()
+                entries[key] to migrated
+            }
+        if (migratedPayload != null) {
+            enqueuePersist(migratedPayload.first, migratedPayload.second)
         }
+        return value
+    }
 
     override fun putString(
         key: String,
         value: String,
     ) {
-        lock.withLock {
-            ensureLoadedLocked()
-            entries[key] = value
-            persistLocked()
-        }
+        val payload =
+            lock.withLock {
+                ensureLoadedLocked()
+                entries[key] = value
+                nextWritePayloadLocked()
+            }
+        enqueuePersist(payload.first, payload.second)
     }
 
     override fun remove(key: String) {
-        lock.withLock {
-            ensureLoadedLocked()
-            if (entries.remove(key) != null) {
-                persistLocked()
+        val payload =
+            lock.withLock {
+                val migrated = ensureLoadedLocked()
+                if (entries.remove(key) != null) {
+                    nextWritePayloadLocked()
+                } else {
+                    migrated
+                }
             }
+        if (payload != null) {
+            enqueuePersist(payload.first, payload.second)
         }
     }
 
     override fun clear() {
-        lock.withLock {
-            ensureLoadedLocked()
-            entries.clear()
+        val generation =
+            lock.withLock {
+                loaded = true
+                entries.clear()
+                writeGeneration += 1L
+                writeGeneration
+            }
+        dispatch_async(ioQueue) {
             val defaults = NSUserDefaults.standardUserDefaults
             ChatPersistenceStorageKeys.ALL.forEach { defaults.removeObjectForKey(it) }
+            val isLatest = lock.withLock { writeGeneration == generation }
+            if (!isLatest) return@dispatch_async
             val url = resolveStoreUrl()
             url?.path?.let { path ->
                 runCatching { NSFileManager.defaultManager.removeItemAtPath(path, error = null) }
@@ -642,53 +683,6 @@ object IosFileExportBridge {
         return true
     }
 
-    @OptIn(ExperimentalForeignApi::class)
-    internal fun presentDownloadedFile(
-        meta: HostFileExportResult,
-        bytes: ByteArray,
-    ): Boolean {
-        val safeName =
-            meta.name
-                .substringAfterLast('/')
-                .substringAfterLast('\\')
-                .replace(Regex("[^A-Za-z0-9._-]"), "_")
-                .trimStart('.')
-                .ifBlank { "export.bin" }
-        val fm = NSFileManager.defaultManager
-        val exportDir = NSTemporaryDirectory().trimEnd('/') + "/rp-exports"
-        fm.createDirectoryAtPath(
-            path = exportDir,
-            withIntermediateDirectories = true,
-            attributes = mapOf(NSFileProtectionKey to NSFileProtectionCompleteUntilFirstUserAuthentication),
-            error = null,
-        )
-        pruneStaleExports(exportDir, keepFileName = safeName)
-        val filePath = "$exportDir/$safeName"
-        val fileUrl = NSURL.fileURLWithPath(filePath)
-        val data = NSMutableData.dataWithCapacity(bytes.size.toULong()) ?: return false
-        if (bytes.isNotEmpty()) {
-            val count = bytes.size.toULong()
-            bytes.usePinned { data.appendBytes(it.addressOf(0), count) }
-        }
-        val options = NSDataWritingAtomic or NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication
-        if (!data.writeToURL(fileUrl, options = options, error = null)) return false
-
-        dispatch_async(dispatch_get_main_queue()) {
-            val hook = exportHook
-            if (hook != null) {
-                hook(filePath, meta.mime, safeName)
-                return@dispatch_async
-            }
-            val presenter = findTopViewController() ?: return@dispatch_async
-            val sheet = UIActivityViewController(activityItems = listOf(fileUrl), applicationActivities = null)
-            sheet.popoverPresentationController?.let { popover ->
-                popover.sourceView = presenter.view
-            }
-            presenter.presentViewController(sheet, animated = true, completion = null)
-        }
-        return true
-    }
-
     private fun findTopViewController(): UIViewController? {
         val scenes = UIApplication.sharedApplication.connectedScenes
         var keyWindow: UIWindow? = null
@@ -749,11 +743,18 @@ object IosAppScope {
         @Suppress("UNUSED_PARAMETER") scope: CoroutineScope,
         accessGroup: String? = resolveSharedKeychainAccessGroup(),
     ): SharedAppController {
+        val previous = activeController
+        if (previous != null) {
+            activeController = null
+            previous.dispose()
+        }
         val ownedScope =
             CoroutineScope(
                 SupervisorJob() +
                     Dispatchers.Main.immediate +
-                    CoroutineExceptionHandler { _, _ -> },
+                    CoroutineExceptionHandler { _, throwable ->
+                        NSLog("IosAppScope: uncaught coroutine exception (%@)", throwable::class.simpleName ?: "Throwable")
+                    },
             )
         val sharedNseAccessGroup = accessGroup ?: resolveSharedKeychainAccessGroup()
         IosKeychainStoreBridge.nseAccessGroup = sharedNseAccessGroup
@@ -781,6 +782,7 @@ object IosAppScope {
         val socketLock = RelayLock()
         val networkMonitor = IosNetworkMonitorBridge.monitor
         var controllerRef: SharedAppController? = null
+        var applePushRegistrationRef: ApplePushRegistration? = null
         var socketPolicyRef: ReconnectingSocketPolicy<*, *>? = null
         val networkObserver =
             object : NetworkObserver {
@@ -847,11 +849,15 @@ object IosAppScope {
                     if (activeController === controllerRef) {
                         activeController = null
                     }
+                    if (IosPushRegistrationBridge.registration === applePushRegistrationRef) {
+                        IosPushRegistrationBridge.registration = null
+                    }
                     httpTransport.close()
                     socketDriver.shutdown()
                     ownedScope.cancel()
                 },
                 onSessionClearedPlatform = {
+                    persistenceBacking.clear()
                     IosFileExportBridge.clearExports()
                 },
                 onOpenSystemSettingsPlatform = {
@@ -870,6 +876,7 @@ object IosAppScope {
         controllerRef = controller
         activeController = controller
         val applePushRegistration = ApplePushRegistration { controller.sessionPolicy }
+        applePushRegistrationRef = applePushRegistration
         IosPushRegistrationBridge.registration = applePushRegistration
         val cachedToken = IosPushRegistrationBridge.lastApnsTokenHex
         if (cachedToken != null && secrets.current() != null) {
@@ -880,21 +887,61 @@ object IosAppScope {
         return controller
     }
 
+    internal fun resolveValidatedWsUrl(relayUrl: String): String? {
+        val trimmed = relayUrl.trim().trimEnd('/')
+        if (trimmed.isEmpty()) return null
+        if (trimmed.any { ch -> ch.code < 0x20 || ch.code == 0x7F || ch.isWhitespace() || ch == '?' || ch == '#' || ch == '\\' }) {
+            return null
+        }
+        val scheme =
+            when {
+                trimmed.startsWith("https://", ignoreCase = true) -> "https"
+                trimmed.startsWith("http://", ignoreCase = true) -> "http"
+                else -> return null
+            }
+        val rest = trimmed.substring(scheme.length + 3)
+        if (rest.isEmpty() || rest.startsWith('/') || rest.startsWith(':')) return null
+        val authority = rest.substringBefore('/')
+        if (authority.isBlank() || authority.contains('@')) return null
+        val host =
+            if (authority.startsWith('[')) {
+                val close = authority.indexOf(']')
+                if (close <= 1) return null
+                val suffix = authority.substring(close + 1)
+                if (suffix.isNotEmpty()) {
+                    if (!suffix.startsWith(':')) return null
+                    val port = suffix.substring(1).toIntOrNull() ?: return null
+                    if (port !in 1..65535) return null
+                }
+                authority.substring(1, close).lowercase()
+            } else {
+                val colonIdx = authority.indexOf(':')
+                if (colonIdx >= 0) {
+                    if (authority.indexOf(':', colonIdx + 1) >= 0) return null
+                    val portStr = authority.substring(colonIdx + 1)
+                    if (portStr.isEmpty() || portStr.any { !it.isDigit() }) return null
+                    val port = portStr.toIntOrNull() ?: return null
+                    if (port !in 1..65535) return null
+                    authority.substring(0, colonIdx).lowercase()
+                } else {
+                    authority.lowercase()
+                }
+            }
+        if (host.isBlank() || host.startsWith('.') || host.endsWith('.') || host.contains("..")) return null
+        if (scheme == "http" && host != "localhost" && host != "127.0.0.1" && host != "::1" && !isRfc1918PrivateIpv4(host)) {
+            return null
+        }
+        val wsScheme = if (scheme == "https") "wss" else "ws"
+        return "$wsScheme://$rest/ws/app?mode=foreground"
+    }
+
     private fun buildWsRequest(
         relayUrl: String,
         deviceToken: String,
     ): NSURLRequest? {
-        val trimmed = relayUrl.trimEnd('/')
-        val wsUrlStr =
-            when {
-                trimmed.startsWith("https://", ignoreCase = true) ->
-                    "wss://" + trimmed.substring("https://".length) + "/ws/app?mode=foreground"
-                trimmed.startsWith("http://", ignoreCase = true) ->
-                    "ws://" + trimmed.substring("http://".length) + "/ws/app?mode=foreground"
-                else -> "wss://$trimmed/ws/app?mode=foreground"
-            }
+        val wsUrlStr = resolveValidatedWsUrl(relayUrl) ?: return null
         val nsUrl = NSURL.URLWithString(wsUrlStr) ?: return null
-        val req = NSMutableURLRequest(nsUrl, NSURLRequestUseProtocolCachePolicy, 15.0)
+        val req = NSMutableURLRequest(nsUrl, NSURLRequestReloadIgnoringLocalCacheData, 15.0)
         req.setValue("Bearer $deviceToken", "Authorization")
         return req
     }

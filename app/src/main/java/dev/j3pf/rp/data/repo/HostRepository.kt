@@ -235,6 +235,10 @@ class HostRepository
         fun currentRelayUrl(): String? = connection.currentRelayUrl()
 
         override suspend fun resumeAgent(agent: AgentSummary): HostResult<HostSpawned> {
+            val cwd = agent.cwd?.trim().orEmpty()
+            if (cwd.isEmpty()) {
+                return HostResult.Failed("No se puede reanudar: directorio de trabajo desconocido")
+            }
             val sessionId = agent.agentId.substringAfter(':')
             val host = _hosts.value[agent.machineId]
             val effectiveBackend =
@@ -248,7 +252,7 @@ class HostRepository
             return spawn(
                 HostSpawn(
                     machineId = agent.machineId,
-                    cwd = agent.cwd.orEmpty(),
+                    cwd = cwd,
                     name = agent.sessionName,
                     launcher =
                         agent.launcher?.let {

@@ -135,6 +135,7 @@ class AttachmentsRepository
                             name = jpgName
                             require(directCompressed.length() <= MAX_ATTACHMENT_BYTES) { "El archivo supera 25 MB" }
                             coroutineContext.ensureActive()
+                            pruneAttachmentsCache(excludeFile = directCompressed)
                             return@withContext Result.success(
                                 LocalAttachment(id, name, mime, directCompressed.length(), directCompressed, uri),
                             )
@@ -171,6 +172,7 @@ class AttachmentsRepository
                     val finalFile = checkNotNull(file)
                     require(finalFile.length() <= MAX_ATTACHMENT_BYTES) { "El archivo supera 25 MB" }
                     coroutineContext.ensureActive()
+                    pruneAttachmentsCache(excludeFile = finalFile)
                     Result.success(LocalAttachment(id, name, mime, finalFile.length(), finalFile, uri))
                 } catch (e: CancellationException) {
                     out?.delete()
@@ -285,6 +287,7 @@ class AttachmentsRepository
                 if (target.canonicalFile.parentFile != dir.canonicalFile) return@withContext null
                 runCatching {
                     cached.copyTo(target, overwrite = true)
+                    pruneAttachmentsCache(excludeFile = target)
                     contentUriForExport(target)
                 }.getOrNull()
             }
@@ -375,6 +378,7 @@ class AttachmentsRepository
                             runCatching { file.delete() }
                             ApiResult.Http(422, "integridad del archivo inválida")
                         } else {
+                            pruneAttachmentsCache(excludeFile = file)
                             dl
                         }
                     }
@@ -399,12 +403,11 @@ class AttachmentsRepository
         fun contentUriForExport(file: File): Uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
 
         private fun pruneSentCache() {
-            val files = sentDir.listFiles()?.filter(File::isFile) ?: return
-            if (files.size <= MAX_SENT_CACHE_FILES) return
-            files
-                .sortedBy { it.lastModified() }
-                .take(files.size - MAX_SENT_CACHE_FILES)
-                .forEach { it.delete() }
+            pruneSentCacheDir(sentDir)
+        }
+
+        private fun pruneAttachmentsCache(excludeFile: File? = null) {
+            pruneAttachmentsCacheDir(dir, excludeFile = excludeFile)
         }
 
         /** Deletes raw temporary camera captures under `cacheDir/camera/` (which may contain EXIF/GPS) immediately after staging. */
@@ -468,6 +471,7 @@ class AttachmentsRepository
             sentDir.listFiles()?.filter { it.lastModified() < sentLimit }?.forEach { it.delete() }
             mediaCacheDir.listFiles()?.filter { it.lastModified() < sentLimit || it.name.contains(".tmp-") }?.forEach { it.delete() }
             pruneSentCache()
+            pruneAttachmentsCache()
             pruneMediaDiskCache(mediaCacheDir)
         }
 
@@ -754,13 +758,55 @@ class AttachmentsRepository
         companion object {
             private const val MAX_DIM = 2048
             private const val MAX_CROP_DECODE_DIM = 4096
-            private const val MAX_SENT_CACHE_FILES = 80
+            internal const val MAX_SENT_CACHE_FILES = 80
+            internal const val MAX_SENT_CACHE_BYTES = 50L * 1024 * 1024
+            internal const val MAX_ATTACHMENTS_CACHE_BYTES = 100L * 1024 * 1024
             private const val SENT_CACHE_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
             internal const val MAX_MEDIA_CACHE_BYTES = 50L * 1024 * 1024
             internal const val MAX_MEDIA_CACHE_FILES = 300
             private val SAFE_BLOB_ID_RE = Regex("^[A-Za-z0-9_-]{8,64}$")
             private val COMPRESSIBLE = setOf("image/jpeg", "image/png", "image/webp", "image/heic", "image/heif")
             private val UNSAFE_FILENAME_REGEX = Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]")
+
+            internal fun pruneSentCacheDir(
+                cacheDir: File,
+                maxBytes: Long = MAX_SENT_CACHE_BYTES,
+                maxFiles: Int = MAX_SENT_CACHE_FILES,
+            ) {
+                val files = cacheDir.listFiles()?.filter { it.isFile && !it.name.contains(".tmp-") } ?: return
+                var totalBytes = files.sumOf { it.length() }
+                var remainingCount = files.size
+                if (totalBytes <= maxBytes && remainingCount <= maxFiles) return
+                for (file in files.sortedBy { it.lastModified() }) {
+                    if (totalBytes <= maxBytes && remainingCount <= maxFiles) break
+                    val len = file.length()
+                    if (file.delete()) {
+                        totalBytes -= len
+                        remainingCount--
+                    }
+                }
+            }
+
+            internal fun pruneAttachmentsCacheDir(
+                cacheDir: File,
+                maxBytes: Long = MAX_ATTACHMENTS_CACHE_BYTES,
+                excludeFile: File? = null,
+            ) {
+                val files = cacheDir.listFiles()?.filter { it.isFile && !it.name.contains(".tmp-") } ?: return
+                var totalBytes = files.sumOf { it.length() }
+                if (totalBytes <= maxBytes) return
+                val excludedCanonical = excludeFile?.let { runCatching { it.canonicalFile }.getOrNull() }
+                for (file in files.sortedBy { it.lastModified() }) {
+                    if (totalBytes <= maxBytes) break
+                    if (excludedCanonical != null && runCatching { file.canonicalFile }.getOrNull() == excludedCanonical) {
+                        continue
+                    }
+                    val len = file.length()
+                    if (file.delete()) {
+                        totalBytes -= len
+                    }
+                }
+            }
 
             internal fun pruneMediaDiskCache(
                 cacheDir: File,

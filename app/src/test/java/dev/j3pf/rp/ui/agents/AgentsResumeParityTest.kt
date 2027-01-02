@@ -99,6 +99,7 @@ class AgentsResumeParityTest {
             agentId = "m-live:a1",
             machineId = "m-live",
             machineName = "PC Con Host",
+            cwd = "/work/vivo",
             sessionName = "Vivo",
             status = "idle",
             online = false,

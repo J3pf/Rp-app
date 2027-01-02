@@ -5,7 +5,9 @@ import dev.j3pf.rp.client.http.RelayHttpRequest
 import dev.j3pf.rp.client.http.RelayHttpResponse
 import dev.j3pf.rp.client.http.RelayHttpTimeout
 import dev.j3pf.rp.client.http.RelayHttpTransport
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -50,9 +52,20 @@ class OkHttpRelayTransport internal constructor(
 
     private val jsonType = "application/json; charset=utf-8".toMediaType()
 
+    private val safeClient: OkHttpClient =
+        if (client.followRedirects || client.followSslRedirects) {
+            client
+                .newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .build()
+        } else {
+            client
+        }
+
     /** Cliente con timeout corto para las acciones de notificación (6 s, bajo el límite ANR de 10 s). */
     private val quick: OkHttpClient by lazy {
-        client.newBuilder().callTimeout(6, TimeUnit.SECONDS).build()
+        safeClient.newBuilder().callTimeout(6, TimeUnit.SECONDS).build()
     }
 
     override suspend fun execute(request: RelayHttpRequest): ApiResult<RelayHttpResponse> {
@@ -65,17 +78,27 @@ class OkHttpRelayTransport internal constructor(
                     .method(request.method, request.body?.toRequestBody(jsonType))
                     .build()
             }.getOrElse { return ApiResult.Network(it) }
-        val http = if (request.timeout == RelayHttpTimeout.QUICK) quick else client
+        val http = if (request.timeout == RelayHttpTimeout.QUICK) quick else safeClient
         return withContext(Dispatchers.IO) {
+            val call = http.newCall(native)
+            val cancelHandle =
+                coroutineContext[Job]?.invokeOnCompletion { cause ->
+                    if (cause is CancellationException) {
+                        runCatching { call.cancel() }
+                    }
+                }
             try {
-                http.newCall(native).await().use { response ->
+                call.await().use { response ->
                     val text =
                         response.readBoundedUtf8(maxTextResponseBytes)
                             ?: return@withContext ApiResult.Http(413, RESPONSE_TOO_LARGE_MESSAGE)
                     ApiResult.Ok(RelayHttpResponse(response.code, text))
                 }
             } catch (e: IOException) {
+                coroutineContext.ensureActive()
                 ApiResult.Network(e)
+            } finally {
+                cancelHandle?.dispose()
             }
         }
     }
@@ -93,10 +116,17 @@ class OkHttpRelayTransport internal constructor(
                     .method(request.method, request.body?.toRequestBody(jsonType))
                     .build()
             }.getOrElse { return ApiResult.Network(it) }
-        val http = if (request.timeout == RelayHttpTimeout.QUICK) quick else client
+        val http = if (request.timeout == RelayHttpTimeout.QUICK) quick else safeClient
         return withContext(Dispatchers.IO) {
+            val call = http.newCall(native)
+            val cancelHandle =
+                coroutineContext[Job]?.invokeOnCompletion { cause ->
+                    if (cause is CancellationException) {
+                        runCatching { call.cancel() }
+                    }
+                }
             try {
-                http.newCall(native).await().use { response ->
+                call.await().use { response ->
                     val declared = response.body.contentLength()
                     if (declared > maxBytes) {
                         return@withContext ApiResult.Http(413, "Archivo demasiado grande")
@@ -125,7 +155,10 @@ class OkHttpRelayTransport internal constructor(
                     )
                 }
             } catch (e: IOException) {
+                coroutineContext.ensureActive()
                 ApiResult.Network(e)
+            } finally {
+                cancelHandle?.dispose()
             }
         }
     }

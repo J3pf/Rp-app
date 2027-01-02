@@ -26,7 +26,7 @@ import dev.j3pf.rp.data.ports.PromptSheetGate
 import dev.j3pf.rp.data.secure.SecretStore
 import dev.j3pf.rp.di.AppScope
 import dev.j3pf.rp.domain.model.toEntity
-import dev.j3pf.rp.domain.model.toModel
+import dev.j3pf.rp.domain.model.toModelOrNull
 import dev.j3pf.rp.protocol.Answer
 import dev.j3pf.rp.protocol.AppWelcome
 import dev.j3pf.rp.protocol.Envelope
@@ -84,25 +84,25 @@ class PromptsRepository
         override val open: Flow<List<Prompt>> =
             secrets.session
                 .flatMapLatest { s ->
-                    if (s == null) emptyFlow() else dao.observeOpen(s.relayId).map { l -> l.map { it.toModel() } }
+                    if (s == null) emptyFlow() else dao.observeOpen(s.relayId).map { l -> l.mapNotNull { it.toModelOrNull() } }
                 }.distinctUntilChanged()
 
         override fun openFor(agentId: String): Flow<List<Prompt>> =
             secrets.session
                 .flatMapLatest { s ->
-                    if (s == null) emptyFlow() else dao.observeOpenFor(s.relayId, agentId).map { l -> l.map { it.toModel() } }
+                    if (s == null) emptyFlow() else dao.observeOpenFor(s.relayId, agentId).map { l -> l.mapNotNull { it.toModelOrNull() } }
                 }.distinctUntilChanged()
 
         override fun observe(promptId: String): Flow<Prompt?> =
             secrets.session
                 .flatMapLatest { s ->
-                    if (s == null) emptyFlow() else dao.observeOne(s.relayId, promptId).map { it?.toModel() }
+                    if (s == null) emptyFlow() else dao.observeOne(s.relayId, promptId).map { it?.toModelOrNull() }
                 }.distinctUntilChanged()
 
-        suspend fun get(promptId: String): Prompt? = secrets.current()?.let { dao.get(it.relayId, promptId)?.toModel() }
+        suspend fun get(promptId: String): Prompt? = secrets.current()?.let { dao.get(it.relayId, promptId)?.toModelOrNull() }
 
         override suspend fun clear() {
-            secrets.current()?.let { dao.clear(it.relayId) }
+            dao.clearAll()
         }
 
         override fun start() {
@@ -117,7 +117,7 @@ class PromptsRepository
                                 dao.syncWelcome(
                                     relayId,
                                     w.openPrompts.map { it.toEntity(relayId, now) },
-                                    w.openPrompts.map { it.promptId }.ifEmpty { listOf("") },
+                                    w.openPrompts.map { it.promptId },
                                     now,
                                 )
                             }
@@ -152,7 +152,7 @@ class PromptsRepository
                 dao.syncWelcome(
                     relayId,
                     res.value.map { it.toEntity(relayId, now) },
-                    res.value.map { it.promptId }.ifEmpty { listOf("") },
+                    res.value.map { it.promptId },
                     now,
                 )
             }
@@ -168,8 +168,8 @@ class PromptsRepository
         ): AnswerOutcome {
             val session = secrets.current() ?: return AnswerOutcome.Failed("sin sesión")
             val relayId = session.relayId
-            val requiresEncryption = !session.fingerprint.isNullOrBlank()
-            val prompt = dao.get(relayId, promptId)?.toModel()
+            val requiresEncryption = session.isDirect || !session.fingerprint.isNullOrBlank()
+            val prompt = dao.get(relayId, promptId)?.toModelOrNull()
             val agentId = prompt?.agentId.orEmpty()
             val machineId =
                 if (agentId.isNotEmpty()) {
@@ -212,9 +212,16 @@ class PromptsRepository
                             }
                         }
 
-                        is WsReply.Error -> {
-                            if (reply.code == ErrorCodes.CONFLICT) AnswerOutcome.AlreadyResolved else null
-                        }
+                        is WsReply.Error ->
+                            when (reply.code) {
+                                ErrorCodes.CONFLICT -> AnswerOutcome.AlreadyResolved
+                                ErrorCodes.BAD_REQUEST,
+                                ErrorCodes.UNAUTHORIZED,
+                                "forbidden",
+                                ErrorCodes.NOT_FOUND,
+                                -> AnswerOutcome.Failed(reply.message.ifBlank { reply.code })
+                                else -> null
+                            }
 
                         else -> {
                             null

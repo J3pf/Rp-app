@@ -991,7 +991,7 @@ class SharedAppController(
             httpSendMessage = { httpClient.sendMessage(it) },
             sealTextResult = { agentId, text, clientMsgId ->
                 val session = secrets.current()
-                val requiresEncryption = !session?.fingerprint.isNullOrBlank()
+                val requiresEncryption = session?.isDirect == true || !session?.fingerprint.isNullOrBlank()
                 val machineId = _agents.value.firstOrNull { it.agentId == agentId }?.machineId
                 when (
                     val res =
@@ -1847,6 +1847,7 @@ class SharedAppController(
             when (val reply = wsClient.request(Envelope.of(MsgType.AGENT_PURGE, AgentRef(agentId), id = newId()))) {
                 is WsReply.Ok -> {
                     _archivedAgents.update { list -> list.filterNot { it.agentId == agentId } }
+                    cleanupAgentOrphans(agentId)
                 }
                 is WsReply.Error -> {
                     _archivedError.value = reply.message.ifEmpty { "No se pudo eliminar" }
@@ -1856,6 +1857,34 @@ class SharedAppController(
                 }
             }
         }
+    }
+
+    private suspend fun cleanupAgentOrphans(agentId: String) {
+        val relayId = currentRelayId()
+        chatSessions.release(agentId)
+        storeLock.withLock {
+            chatHistoryStore.remove(agentId)
+            draftDebounceJobs.remove(agentId)?.cancel()
+            pendingDraftWrites.remove(agentId)
+            drafts.remove(agentId)
+            draftFlows[agentId]?.value = ""
+            draftFlows.remove(agentId)
+            queueCollectorJobs.remove(agentId)?.cancel()
+            queueFlows[agentId]?.value = emptyList()
+            queueFlows.remove(agentId)
+            sessionWatcherJobs.remove(agentId)?.cancel()
+            historySnapshotGenerations.remove(agentId)
+            sessionSwitchTimeoutJobs.remove(agentId)?.cancel()
+            suppressedAutoFlushAgents.remove(agentId)
+            _switchingSessionAgents.value = _switchingSessionAgents.value - agentId
+            _sendingAgents.value = _sendingAgents.value - agentId
+        }
+        localFallbackDoneAgents.update { it - agentId }
+        agentSeenById.update { it - agentId }
+        runCatching { draftStore.delete(relayId, agentId) }
+        runCatching { heldDraftStore.clearAgent(relayId, agentId) }
+        runCatching { agentSeenStore.delete(relayId, agentId) }
+        runCatching { chatQueueStore.clearAgent(relayId, agentId) }
     }
 
     fun selectTab(tab: AppTab) {
@@ -2064,6 +2093,7 @@ class SharedAppController(
                 when (wsClient.request(Envelope.of(MsgType.AGENT_FORGET, ref, id = newId()))) {
                     is WsReply.Ok -> {
                         _agents.update { list -> list.filterNot { it.agentId == agentId } }
+                        cleanupAgentOrphans(agentId)
                         removeManagedWorktreeIfRequested(target, removeWorktree)
                         onClosed()
                     }
@@ -2076,6 +2106,7 @@ class SharedAppController(
             when (val reply = wsClient.request(Envelope.of(MsgType.AGENT_CLOSE, ref, id = newId()))) {
                 is WsReply.Ok -> {
                     _agents.update { list -> list.filterNot { it.agentId == agentId } }
+                    cleanupAgentOrphans(agentId)
                     removeManagedWorktreeIfRequested(target, removeWorktree)
                     onClosed()
                 }
@@ -2083,12 +2114,14 @@ class SharedAppController(
                 is WsReply.Error -> {
                     if (reply.code == ErrorCodes.NOT_FOUND) {
                         _agents.update { list -> list.filterNot { it.agentId == agentId } }
+                        cleanupAgentOrphans(agentId)
                         removeManagedWorktreeIfRequested(target, removeWorktree)
                         onClosed()
                     } else if (reply.code == ErrorCodes.AGENT_CLOSE_UNSUPPORTED) {
                         when (wsClient.request(Envelope.of(MsgType.AGENT_FORGET, ref, id = newId()))) {
                             is WsReply.Ok -> {
                                 _agents.update { list -> list.filterNot { it.agentId == agentId } }
+                                cleanupAgentOrphans(agentId)
                                 _actionMessage.value = "No había un panel de terminal vinculado; el historial quedó archivado."
                                 removeManagedWorktreeIfRequested(target, removeWorktree)
                                 onClosed()
@@ -2244,7 +2277,7 @@ class SharedAppController(
                     }
                 }
                 val session = secrets.current()
-                val requiresEncryption = !session?.fingerprint.isNullOrBlank()
+                val requiresEncryption = session?.isDirect == true || !session?.fingerprint.isNullOrBlank()
                 val agentId = prompt?.agentId.orEmpty()
                 val machineId =
                     if (agentId.isNotEmpty()) {
@@ -2372,7 +2405,7 @@ class SharedAppController(
         val snapshot = storeLock.withLock { pendingPromptAnswers.entries.map { it.key to it.value } }
         if (snapshot.isEmpty()) return
         val session = secrets.current()
-        val requiresEncryption = !session?.fingerprint.isNullOrBlank()
+        val requiresEncryption = session?.isDirect == true || !session?.fingerprint.isNullOrBlank()
         for ((promptId, answer) in snapshot) {
             val prompt = _openPrompts.value.firstOrNull { it.promptId == promptId }
             val agentId = prompt?.agentId.orEmpty()

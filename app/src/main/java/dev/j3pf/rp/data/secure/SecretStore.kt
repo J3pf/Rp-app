@@ -190,19 +190,32 @@ open class SecretStore
         }
 
         /** Persistent encrypted TOFU `machineId -> keyId` pins stored inside `rp_secrets`. */
-        override fun loadMachinePins(): Map<String, String> =
-            runCatching {
-                val raw = decryptField(K_MACHINE_PINS) ?: return emptyMap()
-                val obj = RpJson.parseToJsonElement(raw).obj() ?: return emptyMap()
-                buildMap {
-                    obj.forEach { (machineId, element) ->
-                        val keyId = (element as? JsonPrimitive)?.takeIf { it.isString }?.content
-                        if (machineId.isNotBlank() && !keyId.isNullOrBlank()) {
-                            put(machineId, keyId)
-                        }
+        override fun loadMachinePins(): Map<String, String> {
+            val raw =
+                try {
+                    decryptField(K_MACHINE_PINS) ?: return emptyMap()
+                } catch (t: TransientSecretStoreException) {
+                    throw t
+                } catch (t: IllegalArgumentException) {
+                    Log.w(TAG, "Corrupted base64 in stored machine pins; ignoring", t)
+                    return emptyMap()
+                } catch (t: Throwable) {
+                    if (isPermanentKeysetCorruption(t)) {
+                        Log.w(TAG, "Permanent keyset corruption reading machine pins", t)
+                        return emptyMap()
+                    }
+                    throw TransientSecretStoreException("Transient failure reading machine pins", t)
+                }
+            val obj = runCatching { RpJson.parseToJsonElement(raw).obj() }.getOrNull() ?: return emptyMap()
+            return buildMap {
+                obj.forEach { (machineId, element) ->
+                    val keyId = (element as? JsonPrimitive)?.takeIf { it.isString }?.content
+                    if (machineId.isNotBlank() && !keyId.isNullOrBlank()) {
+                        put(machineId, keyId)
                     }
                 }
-            }.getOrElse { emptyMap() }
+            }
+        }
 
         override fun saveMachinePins(pins: Map<String, String>) {
             val filtered = pins.filter { (machineId, keyId) -> machineId.isNotBlank() && keyId.isNotBlank() }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -61,6 +62,18 @@ object AppModule {
             .retryOnConnectionFailure(true)
             .build()
 
+    internal const val DATABASE_LOG_TAG = "RpDatabase"
+
+    private val destructiveMigrationCallback =
+        object : RoomDatabase.Callback() {
+            override fun onDestructiveMigration(db: SupportSQLiteDatabase) {
+                Log.w(
+                    DATABASE_LOG_TAG,
+                    "Destructive database migration triggered (version=${db.version}); local cache tables were reset",
+                )
+            }
+        }
+
     @Provides
     @Singleton
     fun database(
@@ -74,7 +87,8 @@ object AppModule {
                 RpDatabase.MIGRATION_2_3,
                 RpDatabase.MIGRATION_3_4,
                 RpDatabase.MIGRATION_4_5,
-            ).fallbackToDestructiveMigration(dropAllTables = true)
+            ).addCallback(destructiveMigrationCallback)
+            .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
 
     @Provides fun machineDao(db: RpDatabase) = db.machines()

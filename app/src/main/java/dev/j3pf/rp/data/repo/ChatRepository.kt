@@ -71,7 +71,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
@@ -123,13 +122,29 @@ class ChatRepository
         )
 
         private val persisted = AtomicInteger(0)
-        private val agentMachineIds = ConcurrentHashMap<String, String>()
+        private val agentMachineIdsLock = Any()
+        private val agentMachineIds =
+            object : LinkedHashMap<String, String>(64, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+                    size > MAX_CACHED_AGENT_MACHINE_IDS
+            }
+
+        internal fun cachedAgentMachineId(agentId: String): String? =
+            synchronized(agentMachineIdsLock) { agentMachineIds[agentId] }
+
+        internal fun forgetAgentMachineId(agentId: String) {
+            synchronized(agentMachineIdsLock) { agentMachineIds.remove(agentId) }
+        }
 
         private suspend fun cacheAgentMachineId(agentId: String) {
             val relayId = secrets.current()?.relayId ?: return
             val machineId = agentDao.get(relayId, agentId)?.machineId?.takeIf { it.isNotBlank() }
-            if (machineId != null) {
-                agentMachineIds[agentId] = machineId
+            synchronized(agentMachineIdsLock) {
+                if (machineId != null) {
+                    agentMachineIds[agentId] = machineId
+                } else {
+                    agentMachineIds.remove(agentId)
+                }
             }
         }
         private val bufferMutex = Mutex()
@@ -181,7 +196,7 @@ class ChatRepository
                     agentId: String,
                     timestamp: Long,
                 ) {
-                    agentDao.touch(relayId, agentId, timestamp)
+                    // Do not overwrite server heartbeat `AgentEntity.lastSeenAt` with local device wall clock.
                 }
 
                 override suspend fun putOutbox(
@@ -208,13 +223,13 @@ class ChatRepository
                 override suspend fun isOutboxPending(
                     relayId: String,
                     clientMsgId: String,
-                ): Boolean = outboxDao.all(relayId).any { it.clientMsgId == clientMsgId }
+                ): Boolean = outboxDao.get(clientMsgId)?.relayId == relayId
 
                 override suspend fun findOutboxMessage(
                     relayId: String,
                     clientMsgId: String,
                 ): UserMessage? {
-                    val item = outboxDao.all(relayId).firstOrNull { it.clientMsgId == clientMsgId } ?: return null
+                    val item = outboxDao.get(clientMsgId)?.takeIf { it.relayId == relayId } ?: return null
                     return runCatching { RpJson.decodeFromString(UserMessage.serializer(), item.json) }.getOrNull()
                 }
 
@@ -461,8 +476,8 @@ class ChatRepository
                 // Direct mode / enc1: fail closed whenever a pinned or enc1 peer cannot derive a valid key.
                 sealTextResult = { agentId, text, clientMsgId ->
                     val session = secrets.current()
-                    val requiresEncryption = !session?.fingerprint.isNullOrBlank()
-                    val machineId = agentMachineIds[agentId]
+                    val requiresEncryption = session?.isDirect == true || !session?.fingerprint.isNullOrBlank()
+                    val machineId = cachedAgentMachineId(agentId)
                     when (
                         val res =
                             E2eContentHub.sealForAgentChecked(
@@ -498,12 +513,7 @@ class ChatRepository
         internal fun currentRelayId(): String = secrets.current()?.relayId ?: "local"
 
         internal suspend fun pendingOutboxClientMsgIds(agentId: String): Set<String> =
-            outboxDao
-                .all(currentRelayId())
-                .asSequence()
-                .filter { it.agentId == agentId }
-                .map { it.clientMsgId }
-                .toSet()
+            outboxDao.listClientMsgIds(currentRelayId(), agentId).toSet()
 
         private val registry =
             ChatSessionRegistry<ChatSession>(
@@ -517,6 +527,7 @@ class ChatRepository
 
         override fun release(agentId: String) {
             registry.release(agentId)
+            forgetAgentMachineId(agentId)
         }
 
         inner class ChatSession(
@@ -587,11 +598,24 @@ class ChatRepository
 
             override fun removeLocal(clientMsgId: String) = core.removeLocal(clientMsgId)
 
-            override suspend fun retry(clientMsgId: String): SendResult = core.retry(clientMsgId)
+            override suspend fun retry(clientMsgId: String): SendResult {
+                cacheAgentMachineId(agentId)
+                return core.retry(clientMsgId)
+            }
         }
 
         /** Vuelca la bandeja de salida (lo llama el Worker). Devuelve `true` si no queda nada pendiente. */
-        override suspend fun flushOutbox(): Boolean = deliveryPolicy.flushOutbox()
+        override suspend fun flushOutbox(): Boolean {
+            val relayId = secrets.current()?.relayId
+            if (relayId != null) {
+                outboxDao
+                    .all(relayId)
+                    .map { it.agentId }
+                    .distinct()
+                    .forEach { cacheAgentMachineId(it) }
+            }
+            return deliveryPolicy.flushOutbox()
+        }
 
         /**
          * Sends a one-shot quick message from Home directly via [deliveryPolicy] + optional [HeldDraftStore],
@@ -649,8 +673,18 @@ class ChatRepository
 
         override suspend fun clear() {
             registry.clear()
-            agentMachineIds.clear()
-            secrets.current()?.relayId?.let { chatPlatform.clearChat(it) }
+            synchronized(agentMachineIdsLock) { agentMachineIds.clear() }
+            flushMutex.withLock {
+                bufferMutex.withLock {
+                    pendingEvents.clear()
+                    val jobToCancel = flushJob
+                    flushJob = null
+                    if (jobToCancel != currentCoroutineContext()[Job]) {
+                        jobToCancel?.cancel()
+                    }
+                }
+                chatDao.clearAll()
+            }
             chatPlatform.clearOutbox()
         }
 
@@ -659,6 +693,7 @@ class ChatRepository
             internal const val EVENT_FLUSH_DELAY_MS = 500L
             internal const val INITIAL_ROOM_RECORDS = 200
             internal const val MAX_PERSISTED_RECORDS = 1000
+            private const val MAX_CACHED_AGENT_MACHINE_IDS = 256
             private const val TRIM_EVERY_N_EVENTS = 100
             private val IMMEDIATE_FLUSH_EVENTS = setOf("agent_settled", "agent_end", "message_end")
 

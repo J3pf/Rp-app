@@ -3,12 +3,21 @@ package dev.j3pf.rp.data.repo
 import android.util.Log
 import dev.j3pf.rp.data.db.AgentDao
 import dev.j3pf.rp.data.db.AgentEntity
+import dev.j3pf.rp.data.db.ChatDao
+import dev.j3pf.rp.data.db.InMemoryAgentSeenStore
+import dev.j3pf.rp.data.db.InMemoryChatQueueStore
+import dev.j3pf.rp.data.db.InMemoryDraftStore
+import dev.j3pf.rp.data.db.InMemoryHeldDraftStore
 import dev.j3pf.rp.data.net.MessageBus
 import dev.j3pf.rp.data.net.RelayConnection
 import dev.j3pf.rp.data.net.WsReply
+import dev.j3pf.rp.data.ports.AgentSeenStore
 import dev.j3pf.rp.data.ports.AgentsGate
 import dev.j3pf.rp.data.ports.ArchivedAgentsResult
+import dev.j3pf.rp.data.ports.ChatQueueStore
 import dev.j3pf.rp.data.ports.CloseOutcome
+import dev.j3pf.rp.data.ports.DraftStore
+import dev.j3pf.rp.data.ports.HeldDraftStore
 import dev.j3pf.rp.data.secure.SecretStore
 import dev.j3pf.rp.di.AppScope
 import dev.j3pf.rp.domain.model.toEntity
@@ -57,7 +66,43 @@ class AgentsRepository
         private val connection: RelayConnection,
         private val settings: SettingsRepository,
         @AppScope private val scope: CoroutineScope,
+        private val chatDao: ChatDao?,
+        private val draftStore: DraftStore,
+        private val heldDraftStore: HeldDraftStore,
+        private val agentSeenStore: AgentSeenStore,
+        private val chatQueueStore: ChatQueueStore,
     ) : AgentsGate {
+        internal constructor(
+            dao: AgentDao,
+            secrets: SecretStore,
+            bus: MessageBus,
+            connection: RelayConnection,
+            settings: SettingsRepository,
+            scope: CoroutineScope,
+        ) : this(
+            dao = dao,
+            secrets = secrets,
+            bus = bus,
+            connection = connection,
+            settings = settings,
+            scope = scope,
+            chatDao = null,
+            draftStore = InMemoryDraftStore(),
+            heldDraftStore = InMemoryHeldDraftStore(),
+            agentSeenStore = InMemoryAgentSeenStore(),
+            chatQueueStore = InMemoryChatQueueStore(),
+        )
+
+    private suspend fun cleanupAgentOrphans(
+        relayId: String,
+        agentId: String,
+    ) {
+        runCatching { draftStore.delete(relayId, agentId) }
+        runCatching { heldDraftStore.clearAgent(relayId, agentId) }
+        runCatching { agentSeenStore.delete(relayId, agentId) }
+        runCatching { chatQueueStore.clearAgent(relayId, agentId) }
+        runCatching { chatDao?.clearAgent(relayId, agentId) }
+    }
         private data class LiveAgentTelemetry(
             val devPorts: List<DevPort> = emptyList(),
             val progress: Int? = null,
@@ -188,7 +233,7 @@ class AgentsRepository
                                 dao.syncWelcome(
                                     relayId,
                                     mergedLive,
-                                    liveAgents.map { it.agentId }.ifEmpty { listOf("") },
+                                    liveAgents.map { it.agentId },
                                 )
                                 if (staleHerdr.isNotEmpty()) {
                                     scope.launch {
@@ -336,6 +381,7 @@ class AgentsRepository
                         liveTelemetry.update { it - agentId }
                         _localFallbackDoneAgentIds.update { it - agentId }
                         dao.delete(relayId, listOf(agentId))
+                        cleanupAgentOrphans(relayId, agentId)
                         CloseOutcome.Archived
                     }
                     else -> CloseOutcome.Failed("No se pudo archivar el agente")
@@ -346,6 +392,7 @@ class AgentsRepository
                     liveTelemetry.update { it - agentId }
                     _localFallbackDoneAgentIds.update { it - agentId }
                     dao.delete(relayId, listOf(agentId))
+                    cleanupAgentOrphans(relayId, agentId)
                     CloseOutcome.Closed
                 }
                 is WsReply.Error -> {
@@ -355,6 +402,7 @@ class AgentsRepository
                         liveTelemetry.update { it - agentId }
                         _localFallbackDoneAgentIds.update { it - agentId }
                         dao.delete(relayId, listOf(agentId))
+                        cleanupAgentOrphans(relayId, agentId)
                         CloseOutcome.Closed
                     } else if (reply.code != ErrorCodes.AGENT_CLOSE_UNSUPPORTED) {
                         // Ni `not_found` ni `agent_close_unsupported`: el cierre falló de verdad y el panel
@@ -367,6 +415,7 @@ class AgentsRepository
                                 liveTelemetry.update { it - agentId }
                                 _localFallbackDoneAgentIds.update { it - agentId }
                                 dao.delete(relayId, listOf(agentId))
+                                cleanupAgentOrphans(relayId, agentId)
                                 CloseOutcome.Archived
                             }
                             else -> CloseOutcome.Failed("No se pudo archivar el agente")
@@ -411,7 +460,16 @@ class AgentsRepository
         /** Elimina irreversiblemente el historial archivado en el relay. */
         override suspend fun purge(agentId: String): Boolean {
             val reply = connection.request(Envelope.of(MsgType.AGENT_PURGE, AgentRef(agentId), id = Ulid.new()))
-            return reply is WsReply.Ok
+            if (reply is WsReply.Ok) {
+                liveTelemetry.update { it - agentId }
+                _localFallbackDoneAgentIds.update { it - agentId }
+                secrets.current()?.relayId?.let { relayId ->
+                    dao.delete(relayId, listOf(agentId))
+                    cleanupAgentOrphans(relayId, agentId)
+                }
+                return true
+            }
+            return false
         }
 
         /** `agent.forget`: borra un agente offline de la lista. */
@@ -422,6 +480,7 @@ class AgentsRepository
                 liveTelemetry.update { it - agentId }
                 _localFallbackDoneAgentIds.update { it - agentId }
                 dao.delete(relayId, listOf(agentId))
+                cleanupAgentOrphans(relayId, agentId)
                 return true
             }
             return false
@@ -430,7 +489,7 @@ class AgentsRepository
         override suspend fun clear() {
             liveTelemetry.value = emptyMap()
             _localFallbackDoneAgentIds.value = emptySet()
-            secrets.current()?.relayId?.let { dao.clear(it) }
+            dao.clearAll()
         }
 
         private fun isHerdrManagedSession(agent: AgentSummary): Boolean =

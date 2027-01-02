@@ -67,7 +67,7 @@ class MachinesRepository
                                 dao.syncWelcome(
                                     relayId,
                                     w.machines.map { it.toEntity(relayId) },
-                                    w.machines.map { it.machineId }.ifEmpty { listOf("") },
+                                    w.machines.map { it.machineId },
                                 )
                                 channels.sync(w.machines)
                             }
@@ -114,7 +114,11 @@ class MachinesRepository
             val relayId = secrets.current()?.relayId ?: return
             val res = api.machines()
             if (res is ApiResult.Ok) {
-                dao.upsert(res.value.map { it.toEntity(relayId) })
+                dao.syncWelcome(
+                    relayId,
+                    res.value.map { it.toEntity(relayId) },
+                    res.value.map { it.machineId },
+                )
                 channels.sync(res.value)
                 runCatching {
                     val body =
@@ -128,6 +132,6 @@ class MachinesRepository
         }
 
         suspend fun clear() {
-            secrets.current()?.relayId?.let { dao.clear(it) }
+            dao.clearAll()
         }
     }

@@ -195,8 +195,14 @@ class RelayConnectionTest {
             acceptSocket()
             conn.start()
             withTimeout(5000) { while (!conn.isConnected) kotlinx.coroutines.delay(20) }
-            serverSocket.poll(5, TimeUnit.SECONDS)!!.close(1012, "restart") // reinicio del relay: reconexión inmediata
-            withTimeout(8000) { while (server.requestCount < 2) kotlinx.coroutines.delay(20) }
+            serverSocket.poll(5, TimeUnit.SECONDS)!!.close(1012, "restart") // reinicio del relay: reconexión con jitter inicial
+            withTimeout(8000) {
+                while (server.requestCount < 2) {
+                    testScheduler.advanceTimeBy(500)
+                    testScheduler.runCurrent()
+                    kotlinx.coroutines.delay(20)
+                }
+            }
             assertEquals(2, server.requestCount)
         }
     }

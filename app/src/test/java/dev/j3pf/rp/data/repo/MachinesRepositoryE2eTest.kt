@@ -6,6 +6,8 @@ import dev.j3pf.rp.FakeSecretStore
 import dev.j3pf.rp.data.crypto.DeviceKeyStore
 import dev.j3pf.rp.data.crypto.E2eContentHub
 import dev.j3pf.rp.data.crypto.EndpointIdentity
+import dev.j3pf.rp.data.crypto.P256
+import dev.j3pf.rp.data.crypto.PlatformEcdh
 import dev.j3pf.rp.data.net.MessageBus
 import dev.j3pf.rp.data.net.RelayApi
 import dev.j3pf.rp.push.NotificationChannels
@@ -52,7 +54,8 @@ class MachinesRepositoryE2eTest {
 
     @Test
     fun `successful machine refresh feeds public keys into the E2E directory`() = runBlocking {
-        val publicKey = "AQ"
+        val pair = requireNotNull(PlatformEcdh.generate())
+        val publicKey = requireNotNull(P256.publicPointToSpkiBase64Url(pair.publicPoint))
         server.enqueue(
             MockResponse().setBody(
                 """{"machines":[{"machineId":"m1","name":"Workstation","pubkey":"$publicKey"}]}""",

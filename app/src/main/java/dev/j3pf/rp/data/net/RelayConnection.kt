@@ -72,11 +72,13 @@ class RelayConnection
                 scope = scope,
                 requestProvider = {
                     secrets.current()?.let { s ->
-                        Request
-                            .Builder()
-                            .url("${s.wsBase}/ws/app?mode=foreground")
-                            .header("Authorization", "Bearer ${s.deviceToken}")
-                            .build()
+                        runCatching {
+                            Request
+                                .Builder()
+                                .url("${s.wsBase}/ws/app?mode=foreground")
+                                .header("Authorization", "Bearer ${s.deviceToken}")
+                                .build()
+                        }.getOrNull()
                     }
                 },
                 onSocketOpen = open@{ ws ->

@@ -19,8 +19,10 @@ import dev.j3pf.rp.protocol.PairCodeResponse
 import dev.j3pf.rp.protocol.PairDeviceResponse
 import dev.j3pf.rp.protocol.Prompt
 import dev.j3pf.rp.protocol.UserMessage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -65,10 +67,26 @@ class RelayApi
         private val uploadClient: OkHttpClient by lazy {
             client
                 .newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
                 .callTimeout(0, TimeUnit.SECONDS)
                 .readTimeout(30, TimeUnit.SECONDS)
                 .build()
         }
+
+        /** Dedicated client for blob downloads with a bounded overall callTimeout and redirects disabled. */
+        private val downloadClient: OkHttpClient by lazy {
+            client
+                .newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .callTimeout(DOWNLOAD_CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .build()
+        }
+
+        internal val downloadCallTimeoutMillis: Long
+            get() = downloadClient.callTimeoutMillis.toLong()
 
         suspend fun healthz(baseUrl: String): ApiResult<HealthResponse> = shared.healthz(baseUrl)
 
@@ -154,15 +172,25 @@ class RelayApi
                         .build()
                 }.getOrElse { return ApiResult.Network(it) }
             return withContext(Dispatchers.IO) {
+                val call = uploadClient.newCall(request)
+                val cancelHandle =
+                    coroutineContext[Job]?.invokeOnCompletion { cause ->
+                        if (cause is CancellationException) {
+                            runCatching { call.cancel() }
+                        }
+                    }
                 try {
-                    uploadClient.newCall(request).await().use { response ->
+                    call.await().use { response ->
                         val bodyText =
                             response.readBoundedUtf8()
                                 ?: return@withContext ApiResult.Http(413, RESPONSE_TOO_LARGE_MESSAGE)
                         shared.decodeResponse(RelayHttpResponse(response.code, bodyText), BlobInfo.serializer())
                     }
                 } catch (e: IOException) {
+                    coroutineContext.ensureActive()
                     ApiResult.Network(e)
+                } finally {
+                    cancelHandle?.dispose()
                 }
             }
         }
@@ -194,8 +222,15 @@ class RelayApi
             return withContext(Dispatchers.IO) {
                 val tmp = File(target.parentFile, "${target.name}.tmp-${System.nanoTime()}")
                 var moved = false
+                val call = downloadClient.newCall(request)
+                val cancelHandle =
+                    coroutineContext[Job]?.invokeOnCompletion { cause ->
+                        if (cause is CancellationException) {
+                            runCatching { call.cancel() }
+                        }
+                    }
                 try {
-                    uploadClient.newCall(request).await().use { response ->
+                    call.await().use { response ->
                         if (!response.isSuccessful) {
                             return@withContext ApiResult.Http(response.code, response.message)
                         }
@@ -228,14 +263,17 @@ class RelayApi
                         ApiResult.Ok(target)
                     }
                 } catch (e: IOException) {
+                    coroutineContext.ensureActive()
                     ApiResult.Network(e)
                 } finally {
+                    cancelHandle?.dispose()
                     if (!moved) runCatching { tmp.delete() }
                 }
             }
         }
 
         companion object {
+            internal const val DOWNLOAD_CALL_TIMEOUT_SECONDS = 120L
             private val SAFE_BLOB_ID_RE = Regex("^[A-Za-z0-9_-]{8,64}$")
         }
     }
