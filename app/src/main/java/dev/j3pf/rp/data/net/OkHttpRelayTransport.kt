@@ -5,11 +5,14 @@ import dev.j3pf.rp.client.http.RelayHttpRequest
 import dev.j3pf.rp.client.http.RelayHttpResponse
 import dev.j3pf.rp.client.http.RelayHttpTimeout
 import dev.j3pf.rp.client.http.RelayHttpTransport
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -18,10 +21,39 @@ import okhttp3.Response
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.coroutineContext
 
 internal const val MAX_TEXT_RESPONSE_BYTES = 16L * 1024L * 1024L
 internal const val RESPONSE_TOO_LARGE_MESSAGE = "Respuesta demasiado grande"
+
+/**
+ * Cancels [call] immediately when the enclosing coroutine enters `Cancelling`, including while a
+ * blocking `Dispatchers.IO` body read (`input.read`) is still in progress after response headers arrive.
+ */
+internal suspend inline fun <T> withCancellableCall(
+    call: Call,
+    crossinline block: suspend () -> T,
+): T =
+    coroutineScope {
+        val completed = AtomicBoolean(false)
+        val cancelWatcher =
+            launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    awaitCancellation()
+                } finally {
+                    if (!completed.get()) {
+                        runCatching { call.cancel() }
+                    }
+                }
+            }
+        try {
+            block().also { completed.set(true) }
+        } finally {
+            completed.set(true)
+            cancelWatcher.cancel()
+        }
+    }
 
 internal suspend fun Response.readBoundedUtf8(maxBytes: Long = MAX_TEXT_RESPONSE_BYTES): String? {
     val declared = body.contentLength()
@@ -81,24 +113,20 @@ class OkHttpRelayTransport internal constructor(
         val http = if (request.timeout == RelayHttpTimeout.QUICK) quick else safeClient
         return withContext(Dispatchers.IO) {
             val call = http.newCall(native)
-            val cancelHandle =
-                coroutineContext[Job]?.invokeOnCompletion { cause ->
-                    if (cause is CancellationException) {
-                        runCatching { call.cancel() }
+            withCancellableCall(call) {
+                try {
+                    call.await().use { response ->
+                        val text = response.readBoundedUtf8(maxTextResponseBytes)
+                        if (text == null) {
+                            ApiResult.Http(413, RESPONSE_TOO_LARGE_MESSAGE)
+                        } else {
+                            ApiResult.Ok(RelayHttpResponse(response.code, text))
+                        }
                     }
+                } catch (e: IOException) {
+                    coroutineContext.ensureActive()
+                    ApiResult.Network(e)
                 }
-            try {
-                call.await().use { response ->
-                    val text =
-                        response.readBoundedUtf8(maxTextResponseBytes)
-                            ?: return@withContext ApiResult.Http(413, RESPONSE_TOO_LARGE_MESSAGE)
-                    ApiResult.Ok(RelayHttpResponse(response.code, text))
-                }
-            } catch (e: IOException) {
-                coroutineContext.ensureActive()
-                ApiResult.Network(e)
-            } finally {
-                cancelHandle?.dispose()
             }
         }
     }
@@ -119,46 +147,47 @@ class OkHttpRelayTransport internal constructor(
         val http = if (request.timeout == RelayHttpTimeout.QUICK) quick else safeClient
         return withContext(Dispatchers.IO) {
             val call = http.newCall(native)
-            val cancelHandle =
-                coroutineContext[Job]?.invokeOnCompletion { cause ->
-                    if (cause is CancellationException) {
-                        runCatching { call.cancel() }
-                    }
-                }
-            try {
-                call.await().use { response ->
-                    val declared = response.body.contentLength()
-                    if (declared > maxBytes) {
-                        return@withContext ApiResult.Http(413, "Archivo demasiado grande")
-                    }
-                    val out = ByteArrayOutputStream()
-                    val buf = ByteArray(8192)
-                    var total = 0L
-                    response.body.byteStream().use { input ->
-                        while (true) {
-                            coroutineContext.ensureActive()
-                            val read = input.read(buf)
-                            if (read < 0) break
-                            total += read
-                            if (total > maxBytes) {
-                                return@withContext ApiResult.Http(413, "Archivo demasiado grande")
+            withCancellableCall(call) {
+                try {
+                    call.await().use { response ->
+                        val declared = response.body.contentLength()
+                        if (declared > maxBytes) {
+                            ApiResult.Http(413, "Archivo demasiado grande")
+                        } else {
+                            val out = ByteArrayOutputStream()
+                            val buf = ByteArray(8192)
+                            var total = 0L
+                            var tooLarge = false
+                            response.body.byteStream().use { input ->
+                                while (true) {
+                                    coroutineContext.ensureActive()
+                                    val read = input.read(buf)
+                                    if (read < 0) break
+                                    total += read
+                                    if (total > maxBytes) {
+                                        tooLarge = true
+                                        break
+                                    }
+                                    out.write(buf, 0, read)
+                                }
                             }
-                            out.write(buf, 0, read)
+                            if (tooLarge) {
+                                ApiResult.Http(413, "Archivo demasiado grande")
+                            } else {
+                                ApiResult.Ok(
+                                    RelayHttpBinaryResponse(
+                                        code = response.code,
+                                        bytes = out.toByteArray(),
+                                        contentType = response.header("Content-Type"),
+                                    ),
+                                )
+                            }
                         }
                     }
-                    ApiResult.Ok(
-                        RelayHttpBinaryResponse(
-                            code = response.code,
-                            bytes = out.toByteArray(),
-                            contentType = response.header("Content-Type"),
-                        ),
-                    )
+                } catch (e: IOException) {
+                    coroutineContext.ensureActive()
+                    ApiResult.Network(e)
                 }
-            } catch (e: IOException) {
-                coroutineContext.ensureActive()
-                ApiResult.Network(e)
-            } finally {
-                cancelHandle?.dispose()
             }
         }
     }

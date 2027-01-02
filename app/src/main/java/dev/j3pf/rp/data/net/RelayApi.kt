@@ -173,24 +173,20 @@ class RelayApi
                 }.getOrElse { return ApiResult.Network(it) }
             return withContext(Dispatchers.IO) {
                 val call = uploadClient.newCall(request)
-                val cancelHandle =
-                    coroutineContext[Job]?.invokeOnCompletion { cause ->
-                        if (cause is CancellationException) {
-                            runCatching { call.cancel() }
+                withCancellableCall(call) {
+                    try {
+                        call.await().use { response ->
+                            val bodyText = response.readBoundedUtf8()
+                            if (bodyText == null) {
+                                ApiResult.Http(413, RESPONSE_TOO_LARGE_MESSAGE)
+                            } else {
+                                shared.decodeResponse(RelayHttpResponse(response.code, bodyText), BlobInfo.serializer())
+                            }
                         }
+                    } catch (e: IOException) {
+                        coroutineContext.ensureActive()
+                        ApiResult.Network(e)
                     }
-                try {
-                    call.await().use { response ->
-                        val bodyText =
-                            response.readBoundedUtf8()
-                                ?: return@withContext ApiResult.Http(413, RESPONSE_TOO_LARGE_MESSAGE)
-                        shared.decodeResponse(RelayHttpResponse(response.code, bodyText), BlobInfo.serializer())
-                    }
-                } catch (e: IOException) {
-                    coroutineContext.ensureActive()
-                    ApiResult.Network(e)
-                } finally {
-                    cancelHandle?.dispose()
                 }
             }
         }
@@ -223,50 +219,55 @@ class RelayApi
                 val tmp = File(target.parentFile, "${target.name}.tmp-${System.nanoTime()}")
                 var moved = false
                 val call = downloadClient.newCall(request)
-                val cancelHandle =
-                    coroutineContext[Job]?.invokeOnCompletion { cause ->
-                        if (cause is CancellationException) {
-                            runCatching { call.cancel() }
-                        }
-                    }
                 try {
-                    call.await().use { response ->
-                        if (!response.isSuccessful) {
-                            return@withContext ApiResult.Http(response.code, response.message)
-                        }
-                        val contentLen = response.body.contentLength()
-                        if (contentLen > maxBytes) {
-                            return@withContext ApiResult.Http(413, "Blob demasiado grande")
-                        }
-                        response.body.byteStream().use { input ->
-                            tmp.outputStream().use { output ->
-                                val buf = ByteArray(DEFAULT_BUFFER_SIZE)
-                                var total = 0L
-                                while (true) {
-                                    coroutineContext.ensureActive()
-                                    val read = input.read(buf)
-                                    if (read < 0) break
-                                    total += read
-                                    if (total > maxBytes) {
-                                        return@withContext ApiResult.Http(413, "Blob demasiado grande")
+                    withCancellableCall(call) {
+                        try {
+                            call.await().use { response ->
+                                if (!response.isSuccessful) {
+                                    ApiResult.Http(response.code, response.message)
+                                } else {
+                                    val contentLen = response.body.contentLength()
+                                    if (contentLen > maxBytes) {
+                                        ApiResult.Http(413, "Blob demasiado grande")
+                                    } else {
+                                        var tooLarge = false
+                                        response.body.byteStream().use { input ->
+                                            tmp.outputStream().use { output ->
+                                                val buf = ByteArray(DEFAULT_BUFFER_SIZE)
+                                                var total = 0L
+                                                while (true) {
+                                                    coroutineContext.ensureActive()
+                                                    val read = input.read(buf)
+                                                    if (read < 0) break
+                                                    total += read
+                                                    if (total > maxBytes) {
+                                                        tooLarge = true
+                                                        break
+                                                    }
+                                                    output.write(buf, 0, read)
+                                                }
+                                            }
+                                        }
+                                        if (tooLarge) {
+                                            ApiResult.Http(413, "Blob demasiado grande")
+                                        } else {
+                                            coroutineContext.ensureActive()
+                                            if (tmp.renameTo(target)) {
+                                                moved = true
+                                            } else {
+                                                tmp.copyTo(target, overwrite = true)
+                                            }
+                                            ApiResult.Ok(target)
+                                        }
                                     }
-                                    output.write(buf, 0, read)
                                 }
                             }
+                        } catch (e: IOException) {
+                            coroutineContext.ensureActive()
+                            ApiResult.Network(e)
                         }
-                        coroutineContext.ensureActive()
-                        if (tmp.renameTo(target)) {
-                            moved = true
-                        } else {
-                            tmp.copyTo(target, overwrite = true)
-                        }
-                        ApiResult.Ok(target)
                     }
-                } catch (e: IOException) {
-                    coroutineContext.ensureActive()
-                    ApiResult.Network(e)
                 } finally {
-                    cancelHandle?.dispose()
                     if (!moved) runCatching { tmp.delete() }
                 }
             }

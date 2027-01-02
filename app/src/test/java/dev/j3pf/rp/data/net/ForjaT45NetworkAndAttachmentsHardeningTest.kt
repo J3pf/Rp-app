@@ -118,57 +118,86 @@ class ForjaT45NetworkAndAttachmentsHardeningTest {
     }
 
     @Test
-    fun `OkHttpRelayTransport cancels underlying OkHttp call when coroutine is cancelled during body read`() =
+    fun `OkHttpRelayTransport and RelayApi cancel underlying OkHttp call promptly when cancelled mid-body after headers arrive`() =
         runBlocking {
-            val headersReceived = CountDownLatch(1)
-            val callCanceled = CountDownLatch(1)
-            val client =
-                testClient()
-                    .newBuilder()
-                    .readTimeout(30, TimeUnit.SECONDS)
-                    .eventListener(
-                        object : EventListener() {
-                            override fun responseHeadersEnd(
-                                call: Call,
-                                response: okhttp3.Response,
-                            ) {
-                                headersReceived.countDown()
-                            }
+            suspend fun assertCancelsMidBody(
+                label: String,
+                runRequest: suspend (OkHttpClient) -> Unit,
+            ) {
+                val headersReceived = CountDownLatch(1)
+                val bodyStarted = CountDownLatch(1)
+                val callCanceled = CountDownLatch(1)
+                val client =
+                    testClient()
+                        .newBuilder()
+                        .readTimeout(30, TimeUnit.SECONDS)
+                        .callTimeout(60, TimeUnit.SECONDS)
+                        .eventListener(
+                            object : EventListener() {
+                                override fun responseHeadersEnd(
+                                    call: Call,
+                                    response: okhttp3.Response,
+                                ) {
+                                    headersReceived.countDown()
+                                }
 
-                            override fun canceled(call: Call) {
-                                callCanceled.countDown()
-                            }
-                        },
-                    ).build()
+                                override fun responseBodyStart(call: Call) {
+                                    bodyStarted.countDown()
+                                }
 
-            // Send headers + partial body, then stall indefinitely
-            server.enqueue(
-                MockResponse()
-                    .setResponseCode(200)
-                    .setHeader("Content-Length", 1024 * 1024)
-                    .setBody("partial-data")
-                    .setSocketPolicy(SocketPolicy.STALL_SOCKET_AT_START),
-            )
-            val transport = OkHttpRelayTransport(client)
-            var caughtCancellation = false
-            val job =
-                launch(start = CoroutineStart.UNDISPATCHED) {
-                    try {
-                        transport.executeBinary(
-                            RelayHttpRequest(method = "GET", url = server.url("/blob").toString()),
-                            maxBytes = 2L * 1024 * 1024,
-                        )
-                    } catch (_: CancellationException) {
-                        caughtCancellation = true
+                                override fun canceled(call: Call) {
+                                    callCanceled.countDown()
+                                }
+                            },
+                        ).build()
+
+                // Headers arrive immediately; body trickles 1 byte per 30s so input.read() blocks well past our 3s cancel window
+                server.enqueue(
+                    MockResponse()
+                        .setResponseCode(200)
+                        .setBody("x".repeat(64))
+                        .throttleBody(1, 30, TimeUnit.SECONDS),
+                )
+                var caughtCancellation = false
+                val job =
+                    launch(start = CoroutineStart.UNDISPATCHED) {
+                        try {
+                            runRequest(client)
+                        } catch (_: CancellationException) {
+                            caughtCancellation = true
+                        }
                     }
+                assertTrue(headersReceived.await(3, TimeUnit.SECONDS), "$label: expected response headers to arrive before cancel")
+                assertTrue(bodyStarted.await(3, TimeUnit.SECONDS), "$label: expected body read to start before cancel")
+                kotlinx.coroutines.delay(50)
+                withTimeout(3_000) {
+                    job.cancelAndJoin()
                 }
-            // Give the request a moment to start (socket stalls before/during body)
-            kotlinx.coroutines.delay(150)
-            withTimeout(3_000) {
-                job.cancelAndJoin()
+                assertTrue(callCanceled.await(3, TimeUnit.SECONDS), "$label: underlying OkHttp Call must cancel promptly mid-body")
+                assertTrue(caughtCancellation, "$label: coroutine must observe CancellationException")
             }
-            assertTrue(callCanceled.await(3, TimeUnit.SECONDS), "Underlying OkHttp Call must be canceled on coroutine cancellation")
-            assertTrue(caughtCancellation, "Coroutine must observe CancellationException")
+
+            assertCancelsMidBody("execute") { client ->
+                OkHttpRelayTransport(client).execute(
+                    RelayHttpRequest(method = "GET", url = server.url("/json").toString()),
+                )
+            }
+            assertCancelsMidBody("executeBinary") { client ->
+                OkHttpRelayTransport(client).executeBinary(
+                    RelayHttpRequest(method = "GET", url = server.url("/bin").toString()),
+                    maxBytes = 1024L * 1024L,
+                )
+            }
+            assertCancelsMidBody("downloadBlob") { client ->
+                val secrets = FakeSecretStore(ctx, testSession(server.url("/").toString()))
+                val api = RelayApi(client, secrets)
+                val target = File(ctx.cacheDir, "cancel-mid-body-blob.bin")
+                try {
+                    api.downloadBlob("01JA00000000000000000000B1", target, maxBytes = 1024L * 1024L)
+                } finally {
+                    target.delete()
+                }
+            }
         }
 
     @Test
