@@ -10,7 +10,12 @@ import android.os.Bundle
 import androidx.core.app.RemoteInput
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
+import androidx.work.Data
+import androidx.work.ListenableWorker
 import androidx.work.WorkManager
+import androidx.work.WorkerFactory
+import androidx.work.WorkerParameters
+import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
 import dev.j3pf.rp.FakeSecretStore
 import dev.j3pf.rp.MainActivity
@@ -24,6 +29,7 @@ import dev.j3pf.rp.data.repo.NotifyCategory
 import dev.j3pf.rp.data.repo.SettingsRepository
 import dev.j3pf.rp.data.secure.SecretStore
 import dev.j3pf.rp.data.secure.Session
+import dev.j3pf.rp.data.secure.TransientSecretStoreException
 import dev.j3pf.rp.domain.model.toEntity
 import dev.j3pf.rp.inMemoryDb
 import dev.j3pf.rp.protocol.AgentStatus
@@ -806,5 +812,159 @@ class ForjaT53Test {
         assertTrue(cloudBlock.contains("""<exclude domain="external" path="." />"""), "cloud-backup must exclude external")
         assertTrue(transferBlock.contains("""<exclude domain="root" path="." />"""), "device-transfer must exclude root")
         assertTrue(transferBlock.contains("""<exclude domain="external" path="." />"""), "device-transfer must exclude external")
+    }
+
+    @Test
+    fun `S5 queued prompt answer encrypts PendingAnswerStore with relayId and blocks cross-session replay`() {
+        runBlocking {
+            val db = inMemoryDb(ctx)
+            try {
+                PendingAnswerStore.clearAll(ctx)
+                val secretText = "super-secret-queued-answer"
+                val session1 = testSession(server.url("/").toString()).copy(relayId = "r1")
+                val secrets = FakeSecretStore(ctx, session1)
+                // Slow response forces PromptActionHandler inner HTTP timeout -> AnswerOutcome.Queued
+                server.enqueue(MockResponse().setBodyDelay(500, TimeUnit.MILLISECONDS).setBody("""{"ok":true}"""))
+                val handler =
+                    PromptActionHandler(
+                        api = RelayApi(testClient(), secrets),
+                        factory = factory,
+                        promptDao = db.prompts(),
+                        outboxDao = db.outbox(),
+                        secrets = secrets,
+                        agentDao = db.agents(),
+                        httpTimeoutMs = 50L,
+                    )
+                val intent =
+                    Intent(PromptActionReceiver.ACTION_ANSWER).apply {
+                        putExtra(PromptActionReceiver.EXTRA_PROMPT_ID, "01Q-ENC")
+                        putExtra(PromptActionReceiver.EXTRA_AGENT_ID, "M1:a1")
+                        putExtra(PromptActionReceiver.EXTRA_MACHINE_ID, "M1")
+                        putExtra(PromptActionReceiver.EXTRA_ANSWER_KIND, PromptActionReceiver.ANSWER_TEXT)
+                    }
+                withRemoteInput(intent, secretText)
+                handler.handle(ctx, intent)
+
+                // Stored file must be v=1 encrypted and never contain raw plaintext.
+                val files = PendingAnswerStore.storeDir(ctx).listFiles().orEmpty()
+                assertEquals(1, files.size)
+                val rawDisk = files.single().readText()
+                assertTrue(rawDisk.contains("\"v\":1"), "Queued answer must be encrypted v=1; got $rawDisk")
+                assertFalse(rawDisk.contains(secretText), "Queued answer plaintext must not be stored on disk")
+
+                // Re-pair to relayId "r2" and run AnswerWorker with KEY_RELAY_ID="r1" -> must fail with 0 new HTTP calls.
+                val requestsBeforeWorker = server.requestCount
+                secrets.save(session1.copy(relayId = "r2"))
+                val workerData =
+                    Data
+                        .Builder()
+                        .putString(AnswerWorker.KEY_PROMPT_ID, "01Q-ENC")
+                        .putString(AnswerWorker.KEY_RELAY_ID, "r1")
+                        .putString(AnswerWorker.KEY_AGENT_ID, "M1:a1")
+                        .putString(AnswerWorker.KEY_MACHINE_ID, "M1")
+                        .build()
+                val wf =
+                    object : WorkerFactory() {
+                        override fun createWorker(
+                            appContext: android.content.Context,
+                            workerClassName: String,
+                            workerParameters: WorkerParameters,
+                        ): ListenableWorker? =
+                            if (workerClassName == AnswerWorker::class.java.name) {
+                                AnswerWorker(
+                                    appContext,
+                                    workerParameters,
+                                    RelayApi(testClient(), secrets),
+                                    db.prompts(),
+                                    secrets,
+                                    factory,
+                                    channels,
+                                )
+                            } else {
+                                null
+                            }
+                    }
+                val worker =
+                    TestListenableWorkerBuilder
+                        .from(ctx, AnswerWorker::class.java)
+                        .setInputData(workerData)
+                        .setWorkerFactory(wf)
+                        .build()
+                assertEquals(ListenableWorker.Result.failure(), worker.doWork())
+                assertEquals(requestsBeforeWorker, server.requestCount, "Cross-session replay to r2 must make 0 HTTP calls")
+            } finally {
+                PendingAnswerStore.clearAll(ctx)
+                db.close()
+            }
+        }
+    }
+
+    @Test
+    fun `S5 PromptActionHandler fails closed when E2eContentHub install hits transient Keystore error`() {
+        runBlocking {
+            val db = inMemoryDb(ctx)
+            try {
+                E2eContentHub.reset()
+                val vpsSession =
+                    testSession(server.url("/").toString()).copy(
+                        endpointKind = Session.ENDPOINT_RELAY,
+                        fingerprint = null,
+                    )
+                val transientKeystoreSecrets =
+                    object : SecretStore(ctx) {
+                        init {
+                            sessionState.value = vpsSession
+                        }
+
+                        override fun current(): Session = vpsSession
+
+                        override fun readDeviceKey(tag: String): String? = throw TransientSecretStoreException("Keystore locked")
+                    }
+                val handler =
+                    PromptActionHandler(
+                        api = RelayApi(testClient(), transientKeystoreSecrets),
+                        factory = factory,
+                        promptDao = db.prompts(),
+                        outboxDao = db.outbox(),
+                        secrets = transientKeystoreSecrets,
+                        agentDao = db.agents(),
+                    )
+
+                // 1. Reply to agent must fail closed (0 HTTP, 0 outbox, non-ongoing error status notification).
+                val replyIntent =
+                    Intent(PromptActionReceiver.ACTION_REPLY_AGENT).apply {
+                        putExtra(PromptActionReceiver.EXTRA_AGENT_ID, "M1:a1")
+                        putExtra(PromptActionReceiver.EXTRA_NOTIF_ID, 88)
+                        putExtra(PromptActionReceiver.EXTRA_AGENT_LABEL, "Repo")
+                    }
+                withRemoteInput(replyIntent, "secret reply")
+                handler.handle(ctx, replyIntent)
+                assertEquals(0, server.requestCount)
+                assertTrue(db.outbox().all(vpsSession.relayId).isEmpty())
+                val replyStatus = assertNotNull(shadowOf(nm).getNotification(NotificationFactory.SETTLED_TAG, 88))
+                assertEquals(0, replyStatus.flags and Notification.FLAG_ONGOING_EVENT)
+
+                // 2. Answer prompt must also fail closed (0 HTTP, non-ongoing error status notification).
+                val answerIntent =
+                    Intent(PromptActionReceiver.ACTION_ANSWER).apply {
+                        putExtra(PromptActionReceiver.EXTRA_PROMPT_ID, "01E2E-FAIL")
+                        putExtra(PromptActionReceiver.EXTRA_AGENT_ID, "M1:a1")
+                        putExtra(PromptActionReceiver.EXTRA_ANSWER_KIND, PromptActionReceiver.ANSWER_TEXT)
+                    }
+                withRemoteInput(answerIntent, "secret answer")
+                handler.handle(ctx, answerIntent)
+                assertEquals(0, server.requestCount)
+                val answerStatus =
+                    assertNotNull(
+                        shadowOf(nm).getNotification(
+                            NotificationFactory.PROMPT_TAG,
+                            NotificationFactory.notificationId("01E2E-FAIL"),
+                        ),
+                    )
+                assertEquals(0, answerStatus.flags and Notification.FLAG_ONGOING_EVENT)
+            } finally {
+                db.close()
+            }
+        }
     }
 }

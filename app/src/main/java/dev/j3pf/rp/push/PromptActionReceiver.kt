@@ -148,17 +148,42 @@ class PromptActionHandler internal constructor(
         }
     }
 
-    private fun resolveSessionAndEnsureE2e(): Session? {
-        val session = secrets.current() ?: secrets.reloadIfNeeded() ?: return null
-        if (E2eContentHub.current() == null) {
-            runCatching {
-                E2eContentHub.install(secrets, secrets, secrets) {
-                    secrets.current()?.fingerprint
+    private fun resolveSessionAndEnsureE2e(
+        tag: String,
+        notifId: Int,
+        agentLabel: String,
+        promptId: String?,
+        agentId: String?,
+    ): Session? =
+        when (val recovery = ensureSessionAndE2eReady(secrets)) {
+            is SessionRecoveryResult.Ready -> {
+                if (!recovery.e2eReady) {
+                    factory.showStatus(
+                        tag = tag,
+                        notifId = notifId,
+                        agentLabel = agentLabel,
+                        text = "No se pudo preparar el cifrado E2E; abre la app",
+                        ongoing = false,
+                        contentIntent = factory.openIntent(promptId, agentId, notifId),
+                    )
+                    null
+                } else {
+                    recovery.session
                 }
             }
+            is SessionRecoveryResult.TransientError -> {
+                factory.showStatus(
+                    tag = tag,
+                    notifId = notifId,
+                    agentLabel = agentLabel,
+                    text = "Error temporal de credenciales; reintenta en la app",
+                    ongoing = false,
+                    contentIntent = factory.openIntent(promptId, agentId, notifId),
+                )
+                null
+            }
+            SessionRecoveryResult.LoggedOut -> null
         }
-        return session
-    }
 
     private fun handleMarkRead(intent: Intent) {
         val tag = intent.getStringExtra(PromptActionReceiver.EXTRA_NOTIF_TAG) ?: return
@@ -178,13 +203,19 @@ class PromptActionHandler internal constructor(
         val fallbackDanger = intent.getStringExtra(PromptActionReceiver.EXTRA_PROMPT_DANGER)
         val fallbackKind = intent.getStringExtra(PromptActionReceiver.EXTRA_PROMPT_KIND)
         val fallbackAllowFreeText = intent.getBooleanExtra(PromptActionReceiver.EXTRA_ALLOW_FREE_TEXT, false)
-        val session = resolveSessionAndEnsureE2e() ?: return
-        val storedPrompt = promptDao.get(session.relayId, promptId)?.toModel()
-        val agentId =
-            intent.getStringExtra(PromptActionReceiver.EXTRA_AGENT_ID)?.takeIf { it.isNotBlank() }
-                ?: storedPrompt?.agentId.orEmpty()
         val notifId = intent.getIntExtra(PromptActionReceiver.EXTRA_NOTIF_ID, NotificationFactory.notificationId(promptId))
         val label = intent.getStringExtra(PromptActionReceiver.EXTRA_AGENT_LABEL).orEmpty()
+        val intentAgentId = intent.getStringExtra(PromptActionReceiver.EXTRA_AGENT_ID)?.takeIf { it.isNotBlank() }
+        val session =
+            resolveSessionAndEnsureE2e(
+                tag = NotificationFactory.PROMPT_TAG,
+                notifId = notifId,
+                agentLabel = label,
+                promptId = promptId,
+                agentId = intentAgentId,
+            ) ?: return
+        val storedPrompt = promptDao.get(session.relayId, promptId)?.toModel()
+        val agentId = intentAgentId ?: storedPrompt?.agentId.orEmpty()
         if (
             isLockedAndAuthRequired(
                 context = context,
@@ -303,6 +334,8 @@ class PromptActionHandler internal constructor(
                     wireAnswer,
                     agentId = agentId.ifEmpty { null },
                     machineId = machineId,
+                    relayId = session.relayId,
+                    pushKey = session.pushKey,
                 )
             }
 
@@ -320,7 +353,14 @@ class PromptActionHandler internal constructor(
         val agentId = intent.getStringExtra(PromptActionReceiver.EXTRA_AGENT_ID) ?: return
         val notifId = intent.getIntExtra(PromptActionReceiver.EXTRA_NOTIF_ID, stableId("settled:$agentId"))
         val label = intent.getStringExtra(PromptActionReceiver.EXTRA_AGENT_LABEL).orEmpty()
-        val s = resolveSessionAndEnsureE2e() ?: return
+        val s =
+            resolveSessionAndEnsureE2e(
+                tag = NotificationFactory.SETTLED_TAG,
+                notifId = notifId,
+                agentLabel = label,
+                promptId = null,
+                agentId = agentId,
+            ) ?: return
         if (isLockedAndAuthRequired(context, relayId = s.relayId, alwaysRequireWhenSettingEnabled = true)) {
             factory.showStatus(
                 tag = NotificationFactory.SETTLED_TAG,
