@@ -48,22 +48,22 @@ interface SettingsStore {
 
     suspend fun setMeshSelectedGroup(groupId: String?)
 
-    suspend fun setMultitaskGrouping(v: String) {}
+    suspend fun setMultitaskGrouping(v: String)
 
-    suspend fun setAgentsViewMode(v: String) {}
+    suspend fun setAgentsViewMode(v: String)
 
-    suspend fun setAgentsGroupByProject(enabled: Boolean) {}
+    suspend fun setAgentsGroupByProject(enabled: Boolean)
 
-    suspend fun setShowThinkingByDefault(enabled: Boolean) {}
+    suspend fun setShowThinkingByDefault(enabled: Boolean)
 
     suspend fun setAgentPinned(
         agentId: String,
         pinned: Boolean,
-    ) {}
+    )
 
-    suspend fun setPromptSnippets(snippets: List<String>) {}
+    suspend fun setPromptSnippets(snippets: List<String>)
 
-    suspend fun setFileViewerFontScale(v: Float) {}
+    suspend fun setFileViewerFontScale(v: Float)
 
     /** Clears EVERY key (logout path, SE-05). */
     suspend fun wipe()

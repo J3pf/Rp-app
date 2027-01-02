@@ -65,6 +65,23 @@ private class InMemorySettingsStore : SettingsStore {
 
     override suspend fun setMeshSelectedGroup(groupId: String?) {}
 
+    override suspend fun setMultitaskGrouping(v: String) {}
+
+    override suspend fun setAgentsViewMode(v: String) {}
+
+    override suspend fun setAgentsGroupByProject(enabled: Boolean) {}
+
+    override suspend fun setShowThinkingByDefault(enabled: Boolean) {}
+
+    override suspend fun setAgentPinned(
+        agentId: String,
+        pinned: Boolean,
+    ) {}
+
+    override suspend fun setPromptSnippets(snippets: List<String>) {}
+
+    override suspend fun setFileViewerFontScale(v: Float) {}
+
     override suspend fun wipe() {}
 }
 
