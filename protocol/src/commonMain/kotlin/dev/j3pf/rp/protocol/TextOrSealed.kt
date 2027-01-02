@@ -2,6 +2,7 @@ package dev.j3pf.rp.protocol
 
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
@@ -11,7 +12,6 @@ import kotlinx.serialization.json.JsonEncoder
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
 
 /**
  * Campo de texto que puede viajar en claro (v1) o sellado (v2), tal como lo define PROTOCOLO-V2 §4.
@@ -45,6 +45,11 @@ sealed interface TextOrSealed {
 }
 
 object TextOrSealedSerializer : KSerializer<TextOrSealed> {
+    private val BASE64URL_RE = Regex("^[A-Za-z0-9_-]+$")
+    private const val KEY_ID_LEN = 22
+    private const val NONCE_LEN = 16
+    private const val MIN_CIPHERTEXT_LEN = 22
+
     override val descriptor: SerialDescriptor = JsonElement.serializer().descriptor
 
     override fun deserialize(decoder: Decoder): TextOrSealed {
@@ -61,13 +66,33 @@ object TextOrSealedSerializer : KSerializer<TextOrSealed> {
     }
 
     fun fromJson(element: JsonElement): TextOrSealed {
-        val primitive = element as? JsonPrimitive
-        if (primitive != null && primitive.isString) return TextOrSealed.Clear(primitive.content)
-        val obj = element as? JsonObject ?: return TextOrSealed.Clear("")
-        val keyId = (obj["k"] as? JsonPrimitive)?.contentOrNull
-        val nonce = (obj["n"] as? JsonPrimitive)?.contentOrNull
-        val ciphertext = (obj["c"] as? JsonPrimitive)?.contentOrNull
-        if (keyId == null || nonce == null || ciphertext == null) return TextOrSealed.Clear("")
+        if (element is JsonPrimitive && element.isString) {
+            return TextOrSealed.Clear(element.content)
+        }
+        val obj = element as? JsonObject
+            ?: throw SerializationException("TextOrSealed must be a JSON string or sealed object")
+        val version = obj["s"] as? JsonPrimitive
+        if (version == null || version.isString || version.content != "1") {
+            throw SerializationException("Invalid sealed text version: must be integer 1")
+        }
+        val kPrim = obj["k"] as? JsonPrimitive
+        val nPrim = obj["n"] as? JsonPrimitive
+        val cPrim = obj["c"] as? JsonPrimitive
+        if (kPrim == null || !kPrim.isString || nPrim == null || !nPrim.isString || cPrim == null || !cPrim.isString) {
+            throw SerializationException("Sealed text k, n, and c must be JSON strings")
+        }
+        val keyId = kPrim.content
+        val nonce = nPrim.content
+        val ciphertext = cPrim.content
+        if (keyId.length != KEY_ID_LEN || !BASE64URL_RE.matches(keyId)) {
+            throw SerializationException("Invalid sealed text keyId")
+        }
+        if (nonce.length != NONCE_LEN || !BASE64URL_RE.matches(nonce)) {
+            throw SerializationException("Invalid sealed text nonce")
+        }
+        if (ciphertext.length < MIN_CIPHERTEXT_LEN || !BASE64URL_RE.matches(ciphertext)) {
+            throw SerializationException("Invalid sealed text ciphertext")
+        }
         return TextOrSealed.Sealed(keyId, nonce, ciphertext)
     }
 

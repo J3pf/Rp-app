@@ -3,6 +3,7 @@ package dev.j3pf.rp.protocol
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.descriptors.PrimitiveKind
@@ -157,7 +158,11 @@ object AgentStatus {
 data class DevPort(
     val port: Int,
     val label: String? = null,
-)
+) {
+    init {
+        require(port in 1..65535) { "DevPort.port must be in 1..65535, got $port" }
+    }
+}
 
 @Serializable
 data class AgentSubagentSummary(
@@ -447,8 +452,99 @@ data class PromptOpen(
     val redacted: Boolean = false,
 )
 
-/** Cuerpo de `prompt.open` / `prompt.opened` y elementos de `openPrompts`. */
 @Serializable
+private data class PromptSurrogate(
+    val promptId: String,
+    val agentId: String,
+    val kind: String = PromptKind.SELECT,
+    val category: String = PromptCategory.DIALOG,
+    val title: String = "",
+    val message: String? = null,
+    val context: PromptContext? = null,
+    val options: List<PromptOption> = emptyList(),
+    val allowFreeText: Boolean = false,
+    val placeholder: String? = null,
+    val questions: List<QuestionDef>? = null,
+    val source: PromptSource? = null,
+    val tool: PromptTool? = null,
+    val danger: String = Danger.LOW,
+    @Serializable(with = LenientLongSerializer::class)
+    val expiresAt: Long? = null,
+    @OptIn(ExperimentalSerializationApi::class)
+    @JsonNames("createdAt")
+    @Serializable(with = LenientLongSerializer::class)
+    val openedAt: Long? = null,
+    val redacted: Boolean = false,
+) {
+    fun toPrompt(): Prompt =
+        Prompt(
+            promptId = promptId,
+            agentId = agentId,
+            kind = kind,
+            category = category,
+            title = title,
+            message = message,
+            context = context,
+            options = options,
+            allowFreeText = allowFreeText,
+            placeholder = placeholder,
+            questions = questions,
+            source = source,
+            tool = tool,
+            danger = danger,
+            expiresAt = expiresAt,
+            openedAt = openedAt,
+            redacted = redacted,
+        )
+}
+
+object PromptSerializer : KSerializer<Prompt> {
+    private val delegate = PromptSurrogate.serializer()
+    override val descriptor: SerialDescriptor = delegate.descriptor
+
+    override fun serialize(
+        encoder: Encoder,
+        value: Prompt,
+    ) {
+        delegate.serialize(
+            encoder,
+            PromptSurrogate(
+                promptId = value.promptId,
+                agentId = value.agentId,
+                kind = value.kind,
+                category = value.category,
+                title = value.title,
+                message = value.message,
+                context = value.context,
+                options = value.options,
+                allowFreeText = value.allowFreeText,
+                placeholder = value.placeholder,
+                questions = value.questions,
+                source = value.source,
+                tool = value.tool,
+                danger = value.danger,
+                expiresAt = value.expiresAt,
+                openedAt = value.openedAt,
+                redacted = value.redacted,
+            ),
+        )
+    }
+
+    override fun deserialize(decoder: Decoder): Prompt {
+        if (decoder is JsonDecoder) {
+            val el = decoder.decodeJsonElement()
+            val obj = el as? JsonObject ?: throw SerializationException("Prompt must be a JSON object")
+            if ("push" in obj || "sealedViews" in obj) {
+                throw SerializationException("Prompt must not contain leaked push or sealedViews fields")
+            }
+            return decoder.json.decodeFromJsonElement(delegate, obj).toPrompt()
+        }
+        return delegate.deserialize(decoder).toPrompt()
+    }
+}
+
+/** Cuerpo de `prompt.open` / `prompt.opened` y elementos de `openPrompts`. */
+@Serializable(with = PromptSerializer::class)
 data class Prompt(
     val promptId: String,
     val agentId: String,
@@ -481,6 +577,14 @@ data class QuestionAnswer(
     /** Texto en claro (v1) o sellado (v2, PROTOCOLO-V2 §4). */
     val text: TextOrSealed? = null,
 ) {
+    init {
+        require(questionIndex >= 0) { "QuestionAnswer.questionIndex must be >= 0, got $questionIndex" }
+        optionIds?.let { ids ->
+            require(ids.size <= 64) { "QuestionAnswer.optionIds exceeds 64 items" }
+            require(ids.all { it.length <= 256 }) { "QuestionAnswer.optionIds item exceeds 256 chars" }
+        }
+    }
+
     constructor(
         questionIndex: Int,
         optionIds: List<String>? = null,
@@ -501,6 +605,15 @@ data class Answer(
     val cancelled: Boolean? = null,
     val answers: List<QuestionAnswer>? = null,
 ) {
+    init {
+        optionIds?.let { ids ->
+            require(ids.size <= 64) { "Answer.optionIds exceeds 64 items" }
+            require(ids.all { it.length <= 256 }) { "Answer.optionIds item exceeds 256 chars" }
+        }
+        answers?.let { list ->
+            require(list.size in 1..16) { "Answer.answers must have 1..16 items, got ${list.size}" }
+        }
+    }
     constructor(
         optionIds: List<String>? = null,
         confirmed: Boolean? = null,
@@ -1081,6 +1194,7 @@ data class HostFileExportResult(
     val blobId: String,
     val name: String,
     val mime: String,
+    @Serializable(with = LenientLongSerializer::class)
     val size: Long,
     val sha256: String,
 )

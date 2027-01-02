@@ -3,9 +3,11 @@ package dev.j3pf.rp.chat
 import dev.j3pf.rp.protocol.obj
 import dev.j3pf.rp.protocol.str
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
 
 /** Resumen de una llamada a herramienta para la tarjeta plegada (bash → comando, edit/read/write → ruta). */
 fun ToolRun.summary(maxLen: Int = 120): String {
+    if (maxLen <= 0) return ""
     val a = args.obj()
     val raw =
         when (name.lowercase()) {
@@ -15,12 +17,13 @@ fun ToolRun.summary(maxLen: Int = 120): String {
             else ->
                 a
                     ?.entries
-                    ?.firstOrNull { it.value.str() != null }
+                    ?.firstOrNull { (it.value as? JsonPrimitive)?.isString == true }
                     ?.value
-                    .str()
+                    ?.let { (it as JsonPrimitive).content }
         } ?: ""
     val one = raw.replace('\n', ' ').trim()
-    return if (one.length > maxLen) one.take(maxLen - 1) + "…" else one
+    if (one.length <= maxLen) return one
+    return if (maxLen == 1) one.take(1) else one.take(maxLen - 1) + "…"
 }
 
 /** Par (antes, después) de un `edit` para pintar un diff; `null` si no se puede deducir. */

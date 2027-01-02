@@ -32,7 +32,7 @@ class TextOrSealedTest {
     @Test
     fun `a sealed field on the wire is readable by the model even without a resolver`() {
         val body =
-            """{"agentId":"m:s","clientMsgId":"c1","text":{"s":1,"k":"qLNV4haRjb3tLsm-JOmlOP","n":"c69doD8UT9YLwPid","c":"TXbs"}}"""
+            """{"agentId":"m:s","clientMsgId":"c1","text":{"s":1,"k":"qLNV4haRjb3tLsm-JOmlOP","n":"c69doD8UT9YLwPid","c":"TXbsXcn2ZbJ_g03e_pjYxrShu_52QJts2a1cFi-qP13USGGIOCw"}}"""
         val decoded = RpJson.decodeFromString(UserMessage.serializer(), body)
         assertTrue(decoded.text is TextOrSealed.Sealed)
     }

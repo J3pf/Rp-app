@@ -1,3 +1,5 @@
+@file:JvmName("DecodeLoggingJvmKt")
+
 package dev.j3pf.rp.protocol
 
 import kotlinx.serialization.json.JsonElement
@@ -8,5 +10,7 @@ internal actual fun logDecodeFailure(
     item: JsonElement,
     error: Exception,
 ) {
-    Logger.getLogger("RpProtocol").log(Level.WARNING, "Error al decodificar elemento tolerante, omitiendo: $item", error)
+    val summary = summarizeDecodeElement(item)
+    val errType = error::class.simpleName ?: "Exception"
+    Logger.getLogger("RpProtocol").log(Level.WARNING, "Failed to decode tolerant element ($summary): $errType")
 }

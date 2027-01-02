@@ -57,15 +57,24 @@ object ChatReducer {
         var s = state
         if (event.epoch != null && event.epoch != s.epoch) {
             s =
-                s.copy(
-                    epoch = event.epoch,
-                    lastSeq = 0,
-                    streaming = null,
-                    working = false,
-                    needsResync = false,
-                    todos = emptyList(),
-                    subagents = emptyMap(),
-                )
+                if (s.epoch == null) {
+                    s.copy(epoch = event.epoch)
+                } else {
+                    s.copy(
+                        epoch = event.epoch,
+                        lastSeq = 0,
+                        streaming = null,
+                        working = false,
+                        needsResync = false,
+                        model = null,
+                        contextTokens = null,
+                        contextWindow = null,
+                        contextPercent = null,
+                        terminalWait = null,
+                        todos = emptyList(),
+                        subagents = emptyMap(),
+                    )
+                }
         }
         if (event.seq in 1..s.lastSeq) return s // duplicado o antiguo
         if (event.seq > s.lastSeq + 1 && s.lastSeq > 0) s = s.copy(needsResync = true)
@@ -105,10 +114,12 @@ object ChatReducer {
                 }
             }
         val items = ArrayList<ChatItem>(preservedPending.size + entries.size)
-        val itemKeys = HashSet<String>(preservedPending.size + entries.size)
+        val keyToIndex = HashMap<String, Int>(preservedPending.size + entries.size)
+        var pendingCount = 0
         for (pending in preservedPending) {
+            keyToIndex[pending.key] = items.size
             items.add(pending)
-            itemKeys.add(pending.key)
+            pendingCount++
         }
         val tools = LinkedHashMap<String, ToolRun>()
         val localSent = LinkedHashSet<String>()
@@ -116,22 +127,24 @@ object ChatReducer {
             localSent.addAll(state.localSent)
         }
         val subagents = if (epochChanged) emptyMap() else state.subagents
-        var model = state.model
-        var contextTokens = state.contextTokens
-        var contextWindow = state.contextWindow
-        var contextPercent = state.contextPercent
+        var model = if (epochChanged) null else state.model
+        var contextTokens = if (epochChanged) null else state.contextTokens
+        var contextWindow = if (epochChanged) null else state.contextWindow
+        var contextPercent = if (epochChanged) null else state.contextPercent
 
         entries.forEachIndexed { index, entry ->
             val msg = entry.msg ?: JsonObject(emptyMap())
-            val entryKey = if (entry.eid.isNotBlank()) "eid${entry.eid}" else "eid:idx:$index"
+            val entryKey = if (entry.eid.isNotBlank()) "eid${entry.eid}" else "eid:anon:${entry.kind}:${entry.at}:$index"
             when (entry.kind) {
                 EntryKind.USER -> {
-                    applyUserEntryInto(items, itemKeys, localSent, msg, entryKey, entry.at, previousAttachmentsByKey)
+                    if (applyUserEntryInto(items, keyToIndex, localSent, msg, entryKey, entry.at, previousAttachmentsByKey, pendingCount > 0)) {
+                        pendingCount = (pendingCount - 1).coerceAtLeast(0)
+                    }
                 }
 
                 EntryKind.ASSISTANT -> {
                     val item = assistantFrom(msg, keyOf(msg, "assistant", entryKey), entry.at)
-                    upsertInto(items, itemKeys, item)
+                    upsertInto(items, keyToIndex, item)
                     addCallsInto(tools, item, 0L)
                     extractContextUsageValues(contextWindow, msg)?.let { (tokens, window, pct) ->
                         contextTokens = tokens
@@ -147,13 +160,13 @@ object ChatReducer {
                 EntryKind.BASH -> {
                     val cmd = msg.str("command") ?: ""
                     val out = msg.str("output") ?: extractText(msg["content"]) ?: ""
-                    upsertInto(items, itemKeys, SystemNote(entryKey, NoteKind.BASH, "\$ $cmd", detail = out.ifEmpty { null }))
+                    upsertInto(items, keyToIndex, SystemNote(entryKey, NoteKind.BASH, "\$ $cmd", detail = out.ifEmpty { null }))
                 }
 
                 EntryKind.COMPACTION -> {
                     upsertInto(
                         items,
-                        itemKeys,
+                        keyToIndex,
                         SystemNote(
                             entryKey,
                             NoteKind.COMPACTION,
@@ -166,7 +179,7 @@ object ChatReducer {
                 EntryKind.BRANCH_SUMMARY -> {
                     upsertInto(
                         items,
-                        itemKeys,
+                        keyToIndex,
                         SystemNote(
                             entryKey,
                             NoteKind.BRANCH_SUMMARY,
@@ -179,7 +192,7 @@ object ChatReducer {
                 EntryKind.MODEL_CHANGE -> {
                     val label = modelLabel(msg.obj("model")) ?: msg.str("modelId") ?: msg.str("model")
                     if (label != null) model = label
-                    upsertInto(items, itemKeys, SystemNote(entryKey, NoteKind.MODEL_CHANGE, "Modelo: ${label ?: "?"}"))
+                    upsertInto(items, keyToIndex, SystemNote(entryKey, NoteKind.MODEL_CHANGE, "Modelo: ${label ?: "?"}"))
                 }
 
                 else -> {
@@ -188,7 +201,7 @@ object ChatReducer {
                     if (!text.isNullOrBlank()) {
                         upsertInto(
                             items,
-                            itemKeys,
+                            keyToIndex,
                             SystemNote(
                                 entryKey,
                                 if (isErrorNote) NoteKind.ERROR else NoteKind.CUSTOM,
@@ -226,10 +239,11 @@ object ChatReducer {
             for (entry in tools.entries) {
                 subagents[entry.key]?.let { entry.setValue(entry.value.copy(subagent = it)) }
             }
+            val inlineToolCallIds = collectInlineToolCallIds(orderedItems)
             for (info in subagents.values) {
                 val subKey = "subagent:${info.taskId}"
-                if (subKey !in itemKeys) {
-                    val hasTool = info.taskId in tools || hasInlineToolCall(orderedItems, info.taskId)
+                if (subKey !in keyToIndex) {
+                    val hasTool = info.taskId in tools || info.taskId in inlineToolCallIds
                     if (state.hasMoreOlder && info.status != "running" && !hasTool) {
                         continue
                     }
@@ -239,16 +253,16 @@ object ChatReducer {
                     } else {
                         orderedItems.add(card)
                     }
-                    itemKeys.add(subKey)
+                    keyToIndex[subKey] = orderedItems.lastIndex
                 }
             }
         }
 
         if (preservedPrompts.isNotEmpty()) {
             for (card in preservedPrompts) {
-                if (card.key !in itemKeys) {
+                if (card.key !in keyToIndex) {
+                    keyToIndex[card.key] = orderedItems.size
                     orderedItems.add(card)
-                    itemKeys.add(card.key)
                 }
             }
         }
@@ -262,6 +276,7 @@ object ChatReducer {
             contextTokens = contextTokens,
             contextWindow = contextWindow,
             contextPercent = contextPercent,
+            terminalWait = if (epochChanged) null else state.terminalWait,
             todos = if (epochChanged) emptyList() else state.todos,
             subagents = subagents,
             localSent = localSent,
@@ -318,14 +333,15 @@ object ChatReducer {
                 val withoutOpen = s.items.filterNot { it is PromptCard && !it.resolved }
                 withoutOpen + openPromptCards
             }
+        val propagateEarlier = !updatePagination && h.hasEarlierHistory && !h.historyBefore.isNullOrBlank() && s.historyBefore == null
         return s.copy(
             items = finalItems,
             needsResync = false,
             hasMoreOlder = if (updatePagination) h.hasMoreOlder else s.hasMoreOlder,
             oldestSeq = if (updatePagination) h.oldestSeq else s.oldestSeq,
             oldestEntryIndex = if (updatePagination) h.oldestEntryIndex else s.oldestEntryIndex,
-            hasEarlierHistory = if (updatePagination) h.hasEarlierHistory else s.hasEarlierHistory,
-            historyBefore = if (updatePagination) h.historyBefore else s.historyBefore,
+            hasEarlierHistory = if (updatePagination) h.hasEarlierHistory else if (propagateEarlier) true else s.hasEarlierHistory,
+            historyBefore = if (updatePagination) h.historyBefore else if (propagateEarlier) h.historyBefore else s.historyBefore,
         )
     }
 
@@ -390,20 +406,37 @@ object ChatReducer {
                     }
                 }
             }
+        val finalMergedItems =
+            if (!page.hasMoreOlder && mergedSubagents.isNotEmpty()) {
+                val materialized = ArrayList<ChatItem>(mergedItems)
+                val presentKeys = materialized.mapTo(HashSet(materialized.size)) { it.key }
+                val allInlineToolCallIds = collectInlineToolCallIds(materialized)
+                for (info in mergedSubagents.values) {
+                    val subKey = "subagent:${info.taskId}"
+                    if (subKey !in presentKeys && info.taskId !in mergedTools && info.taskId !in allInlineToolCallIds) {
+                        insertSubagentCardChronologicallyInto(materialized, SubagentCardItem(subKey, info))
+                        presentKeys.add(subKey)
+                    }
+                }
+                materialized
+            } else {
+                mergedItems
+            }
+        val transitioningOffLocalPages = state.hasMoreOlder && !page.hasMoreOlder
         val nextHasEarlierHistory =
-            if (page.hasMoreOlder) {
+            if (page.hasMoreOlder || (transitioningOffLocalPages && !page.hasEarlierHistory && page.historyBefore == null)) {
                 state.hasEarlierHistory || page.hasEarlierHistory
             } else {
                 page.hasEarlierHistory
             }
         val nextHistoryBefore =
-            if (page.hasMoreOlder) {
+            if (page.hasMoreOlder || (transitioningOffLocalPages && page.historyBefore == null)) {
                 page.historyBefore ?: state.historyBefore
             } else {
                 page.historyBefore
             }
         return state.copy(
-            items = mergedItems,
+            items = finalMergedItems,
             tools = mergedTools,
             subagents = mergedSubagents,
             hasMoreOlder = page.hasMoreOlder,
@@ -502,9 +535,10 @@ object ChatReducer {
                     item
                 }
             }
+        val hasActiveWork = state.streaming != null || state.tools.values.any { it.status == ToolStatus.RUNNING }
         val nextWorking =
             if (isFailure) {
-                nextItems.any { it is UserMsg && (it.key.startsWith("local:") || it.key.startsWith("ack:")) && !it.failed }
+                hasActiveWork || nextItems.any { it is UserMsg && (it.key.startsWith("local:") || it.key.startsWith("ack:")) && !it.failed }
             } else {
                 state.working
             }
@@ -529,9 +563,10 @@ object ChatReducer {
                     item
                 }
             }
+        val hasActiveWork = state.streaming != null || state.tools.values.any { it.status == ToolStatus.RUNNING }
         val hasOtherPending = nextItems.any { it is UserMsg && (it.key.startsWith("local:") || it.key.startsWith("ack:")) && !it.failed }
         val nextLocalSent = pruneLocalSent(state.localSent, nextItems, failedTexts)
-        return state.copy(items = nextItems, working = hasOtherPending, localSent = nextLocalSent)
+        return state.copy(items = nextItems, working = hasActiveWork || hasOtherPending, localSent = nextLocalSent)
     }
 
     /** Vence burbujas optimistas que no recibieron confirmación tras [timeoutMs]. */
@@ -553,9 +588,10 @@ object ChatReducer {
                 }
             }
         if (!modified) return state
+        val hasActiveWork = state.streaming != null || state.tools.values.any { it.status == ToolStatus.RUNNING }
         val hasOtherPending = nextItems.any { it is UserMsg && (it.key.startsWith("local:") || it.key.startsWith("ack:")) && !it.failed }
         val nextLocalSent = pruneLocalSent(state.localSent, nextItems, expiredTexts)
-        return state.copy(items = nextItems, working = hasOtherPending, localSent = nextLocalSent)
+        return state.copy(items = nextItems, working = hasActiveWork || hasOtherPending, localSent = nextLocalSent)
     }
 
     /** Elimina un mensaje local / optimista (p. ej. para reintentar el envío tras fallo). */
@@ -574,9 +610,10 @@ object ChatReducer {
                 }
                 match
             }
+        val hasActiveWork = state.streaming != null || state.tools.values.any { it.status == ToolStatus.RUNNING }
         val hasPending = nextItems.any { it is UserMsg && (it.key.startsWith("local:") || it.key.startsWith("ack:")) && !it.failed }
         val nextLocalSent = pruneLocalSent(state.localSent, nextItems, removedTexts)
-        return state.copy(items = nextItems, working = hasPending, localSent = nextLocalSent)
+        return state.copy(items = nextItems, working = hasActiveWork || hasPending, localSent = nextLocalSent)
     }
 
     private fun pruneLocalSent(
@@ -822,7 +859,12 @@ object ChatReducer {
 
                 "toolcall" -> {
                     val prev = blocks[idx] as? Block.ToolCall ?: Block.ToolCall(null, null)
-                    val raw = prev.rawArgs + delta
+                    val raw =
+                        if (prev.rawArgs.length > MAX_PARTIAL_PARSE_LEN) {
+                            prev.rawArgs
+                        } else {
+                            prev.rawArgs + delta
+                        }
                     prev.copy(
                         toolCallId = e.str("toolCallId") ?: prev.toolCallId,
                         name = e.str("name") ?: e.str("toolName") ?: prev.name,
@@ -1109,19 +1151,32 @@ object ChatReducer {
 
         val toolsList = (e.arr("tools") ?: (e["tools"] as? JsonArray))?.mapNotNull { it.str() } ?: emptyList()
 
+        val resolvedStatus = e.str("status") ?: prev?.status ?: "running"
+        val resolvedStartedAt = e.lenientLong("startedAt") ?: prev?.startedAt ?: now
+        val resolvedEndedAt = e.lenientLong("endedAt") ?: prev?.endedAt
+        val resolvedDurationMs =
+            e.lenientLong("durationMs")
+                ?: if (resolvedStatus != "running") {
+                    when {
+                        resolvedEndedAt != null && resolvedEndedAt >= resolvedStartedAt -> resolvedEndedAt - resolvedStartedAt
+                        now > 0L && now >= resolvedStartedAt -> now - resolvedStartedAt
+                        else -> prev?.durationMs
+                    }
+                } else {
+                    prev?.durationMs
+                }
+
         val info =
             SubagentInfo(
                 taskId = taskId,
                 agent = e.str("agent") ?: prev?.agent ?: "subagent",
                 label = e.str("label") ?: prev?.label,
-                status = e.str("status") ?: prev?.status ?: "running",
+                status = resolvedStatus,
                 model = e.str("model") ?: prev?.model,
                 thinking = e.str("thinking") ?: prev?.thinking,
-                startedAt = e.lenientLong("startedAt") ?: prev?.startedAt ?: now,
-                endedAt = e.lenientLong("endedAt") ?: prev?.endedAt,
-                durationMs =
-                    e.lenientLong("durationMs") ?: prev?.durationMs
-                        ?: (if (prev?.startedAt != null && now >= prev.startedAt) now - prev.startedAt else null),
+                startedAt = resolvedStartedAt,
+                endedAt = resolvedEndedAt,
+                durationMs = resolvedDurationMs,
                 turns = e.int("turns") ?: prev?.turns ?: 0,
                 toolCalls = e.int("toolCalls") ?: prev?.toolCalls ?: 0,
                 tokens = tokenUsage,
@@ -1240,29 +1295,28 @@ object ChatReducer {
 
     private fun upsertInto(
         items: MutableList<ChatItem>,
-        itemKeys: MutableSet<String>,
+        keyToIndex: MutableMap<String, Int>,
         item: ChatItem,
     ) {
-        if (item.key in itemKeys) {
-            val i = items.indexOfFirst { it.key == item.key }
-            if (i >= 0) {
-                items[i] = item
-                return
-            }
+        val existingIdx = keyToIndex[item.key]
+        if (existingIdx != null && existingIdx < items.size && items[existingIdx].key == item.key) {
+            items[existingIdx] = item
+            return
         }
+        keyToIndex[item.key] = items.size
         items.add(item)
-        itemKeys.add(item.key)
     }
 
     private fun applyUserEntryInto(
         items: MutableList<ChatItem>,
-        itemKeys: MutableSet<String>,
+        keyToIndex: MutableMap<String, Int>,
         localSent: MutableSet<String>,
         msg: JsonObject,
         fallback: String,
         at: Long,
         previousAttachmentsByKey: Map<String, List<AttachmentRef>> = emptyMap(),
-    ) {
+        hasPending: Boolean = true,
+    ): Boolean {
         val parsed = parseUserContent(msg["content"])
         val text = parsed.text
         val images = parsed.images
@@ -1270,18 +1324,22 @@ object ChatReducer {
         val trimmed = text.trim()
         val cId = msg.str("clientMsgId")
         val localIdx =
-            items.indexOfFirst {
-                if (it !is UserMsg || (!it.key.startsWith("local:") && !it.key.startsWith("ack:"))) {
-                    false
-                } else if (cId != null && (it.clientMsgId == cId || it.key == "local:$cId" || it.key == "ack:$cId")) {
-                    true
-                } else if (it.failed || (cId != null && it.clientMsgId != null)) {
-                    false
-                } else {
-                    val localText = it.text.trim()
-                    matchesLocalText(trimmed, localText) ||
-                        (trimmed.isBlank() && images > 0 && it.imageCount == images) ||
-                        (trimmed.isBlank() && hasMobileAttachment && it.attachments.isNotEmpty())
+            if (!hasPending) {
+                -1
+            } else {
+                items.indexOfFirst {
+                    if (it !is UserMsg || (!it.key.startsWith("local:") && !it.key.startsWith("ack:"))) {
+                        false
+                    } else if (cId != null && (it.clientMsgId == cId || it.key == "local:$cId" || it.key == "ack:$cId")) {
+                        true
+                    } else if (it.failed || (cId != null && it.clientMsgId != null)) {
+                        false
+                    } else {
+                        val localText = it.text.trim()
+                        matchesLocalText(trimmed, localText) ||
+                            (trimmed.isBlank() && images > 0 && it.imageCount == images) ||
+                            (trimmed.isBlank() && hasMobileAttachment && it.attachments.isNotEmpty())
+                    }
                 }
             }
         val prevLocal = if (localIdx >= 0) items[localIdx] as? UserMsg else null
@@ -1293,7 +1351,7 @@ object ChatReducer {
                 origin == "rp" ||
                 origin == "mobile" ||
                 localSent.any { matchesLocalText(trimmed, it) } ||
-                (cId != null && items.any { it is UserMsg && (it.clientMsgId == cId || it.key == "local:$cId" || it.key == "ack:$cId") })
+                (cId != null && hasPending && items.any { it is UserMsg && (it.clientMsgId == cId || it.key == "local:$cId" || it.key == "ack:$cId") })
         val itemKey = keyOf(msg, "user", fallback)
         val fallbackAttachments =
             prevLocal?.attachments?.takeIf { it.isNotEmpty() }
@@ -1318,26 +1376,31 @@ object ChatReducer {
                 method = prevLocal?.method ?: DeliveryMethod.AUTO,
                 asCommand = prevLocal?.asCommand ?: false,
             )
-        if (item.key in itemKeys) {
+        val existingIdx = keyToIndex[item.key]
+        if (existingIdx != null && existingIdx < items.size && items[existingIdx].key == item.key) {
             if (item.attachments.isNotEmpty()) {
-                val existingIdx = items.indexOfFirst { it.key == item.key }
-                val existing = if (existingIdx >= 0) items[existingIdx] as? UserMsg else null
+                val existing = items[existingIdx] as? UserMsg
                 if (existing != null && item.attachments.size > existing.attachments.size) {
                     items[existingIdx] =
                         existing.copy(attachments = item.attachments, imageCount = maxOf(existing.imageCount, item.imageCount))
                 }
             }
-            return
+            return false
         }
-        if (localIdx >= 0) {
+        val matchedPending = localIdx >= 0
+        if (matchedPending) {
             val removed = items.removeAt(localIdx)
-            itemKeys.remove(removed.key)
+            keyToIndex.remove(removed.key)
+            for (i in localIdx until items.size) {
+                keyToIndex[items[i].key] = i
+            }
         }
+        keyToIndex[item.key] = items.size
         items.add(item)
-        itemKeys.add(item.key)
         val prevTrimmed = prevLocal?.text?.trim().orEmpty()
         if (trimmed.isNotBlank()) localSent.remove(trimmed)
         if (prevTrimmed.isNotBlank()) localSent.remove(prevTrimmed)
+        return matchedPending
     }
 
     private val MOBILE_ATTACHMENT_RE =

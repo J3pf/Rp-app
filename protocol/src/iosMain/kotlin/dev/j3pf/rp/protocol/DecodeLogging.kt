@@ -8,5 +8,7 @@ internal actual fun logDecodeFailure(
     item: JsonElement,
     error: Exception,
 ) {
-    NSLog("%@", "Error al decodificar elemento tolerante, omitiendo: $item\n$error")
+    val summary = summarizeDecodeElement(item)
+    val errType = error::class.simpleName ?: "Exception"
+    NSLog("%@", "Failed to decode tolerant element ($summary): $errType")
 }

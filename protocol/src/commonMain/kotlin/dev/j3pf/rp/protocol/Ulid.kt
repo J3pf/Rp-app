@@ -10,10 +10,10 @@ object Ulid {
 
     fun new(timeMs: Long = Clock.System.now().toEpochMilliseconds()): String {
         val out = CharArray(26)
-        var t = timeMs
+        var t = timeMs.coerceAtLeast(0L)
         for (i in 9 downTo 0) {
             out[i] = ALPHABET[(t and 31).toInt()]
-            t = t shr 5
+            t = t ushr 5
         }
         val bytes = platformRandomBytes(10)
         // 80 random bits -> 16 5-bit characters
@@ -31,5 +31,5 @@ object Ulid {
         return out.concatToString()
     }
 
-    fun isValid(s: String): Boolean = s.length == 26 && s.all { it in ALPHABET }
+    fun isValid(s: String): Boolean = s.length == 26 && s[0] in '0'..'7' && s.all { it in ALPHABET }
 }

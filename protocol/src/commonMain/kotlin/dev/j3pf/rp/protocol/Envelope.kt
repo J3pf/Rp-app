@@ -1,6 +1,7 @@
 package dev.j3pf.rp.protocol
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -8,6 +9,9 @@ import kotlinx.serialization.json.encodeToJsonElement
 import kotlin.time.Clock
 
 const val PROTOCOL_VERSION = 1
+const val MAX_FRAME_BYTES = 1024 * 1024
+private const val MAX_ENVELOPE_TYPE_LENGTH = 64
+private const val MAX_ENVELOPE_ID_LENGTH = 128
 
 /** Códigos de cierre propios del WebSocket (PROTOCOLO §1). */
 object CloseCodes {
@@ -40,7 +44,22 @@ data class Envelope(
 
     companion object {
         fun parse(text: String): Envelope {
+            if (text.encodeToByteArray().size > MAX_FRAME_BYTES) {
+                throw SerializationException("Envelope exceeds max frame size ($MAX_FRAME_BYTES bytes)")
+            }
             val envelope = RpJson.decodeFromString(serializer(), text)
+            if (envelope.v < 1) {
+                throw SerializationException("Invalid envelope version: ${envelope.v}")
+            }
+            if (envelope.t.isEmpty() || envelope.t.length > MAX_ENVELOPE_TYPE_LENGTH) {
+                throw SerializationException("Invalid envelope type length: ${envelope.t.length}")
+            }
+            if (envelope.id != null && (envelope.id.isEmpty() || envelope.id.length > MAX_ENVELOPE_ID_LENGTH)) {
+                throw SerializationException("Invalid envelope id length: ${envelope.id.length}")
+            }
+            if (envelope.re != null && (envelope.re.isEmpty() || envelope.re.length > MAX_ENVELOPE_ID_LENGTH)) {
+                throw SerializationException("Invalid envelope re length: ${envelope.re.length}")
+            }
             val body = envelope.d as? JsonObject ?: return envelope
             val opened = ContentCodec.resolve(envelope.t, body, envelope.id)
             return if (opened === body) envelope else envelope.copy(d = opened)
@@ -68,6 +87,7 @@ data class Envelope(
 data class ErrorBody(
     val code: String,
     val message: String = "",
+    val reason: String? = null,
 )
 
 object ErrorCodes {

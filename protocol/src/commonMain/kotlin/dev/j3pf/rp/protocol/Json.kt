@@ -192,6 +192,7 @@ open class TolerantListSerializer<T>(
         }
         val jsonElement = decoder.decodeJsonElement()
         if (jsonElement !is JsonArray) {
+            logDecodeFailure(jsonElement, SerializationException("Expected JsonArray"))
             return emptyList()
         }
         val result = ArrayList<T>(jsonElement.size)

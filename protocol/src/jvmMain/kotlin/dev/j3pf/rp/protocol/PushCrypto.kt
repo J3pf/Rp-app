@@ -48,6 +48,7 @@ object PushCrypto {
         nonce: ByteArray,
         plaintext: String,
     ): String {
+        require(nonce.size == 12) { "AES-GCM nonce must be 12 bytes, got ${nonce.size}" }
         val spec = keySpec(pushKeyB64)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, spec, GCMParameterSpec(TAG_BITS, nonce))

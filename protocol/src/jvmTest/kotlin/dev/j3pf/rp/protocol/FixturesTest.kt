@@ -97,6 +97,13 @@ class FixturesTest {
                     MsgType.HOST_GENTLE_BOTS_RESULT -> env.body<HostGentleBotsResult>()
                     MsgType.HOST_AGY_CATALOG_RESULT -> env.body<HostAgyCatalogResult>()
                     MsgType.HOST_AGY_ARTIFACTS_RESULT -> env.body<HostAgyArtifactsResult>()
+                    MsgType.AGENT_ARCHIVED_LIST -> env.body<AgentArchivedList>()
+                    MsgType.ERROR -> env.body<ErrorBody>()
+                    MsgType.HOST_GIT_DIFF_RESULT -> env.body<HostGitDiffResult>()
+                    MsgType.HOST_GIT_DISCARD_RESULT -> env.body<HostGitDiscardResult>()
+                    MsgType.HOST_HERDR_LAYOUT_RESULT -> env.body<HerdrLayout>()
+                    MsgType.HOST_SPAWNED -> env.body<HostSpawned>()
+                    MsgType.TERMINAL_WAIT -> env.body<TerminalWait>()
                     MsgType.MESH_SNAPSHOT, MsgType.MESH_UPDATE -> env.body<MeshSnapshot>()
                     MsgType.MESH_COMM -> env.body<MeshCommEvent>()
                     else -> Unit // mensajes del lado plugin/host que la app no consume
@@ -253,12 +260,35 @@ class FixturesTest {
                     }
                 }
 
-            val expectedBody = (originalJson as JsonObject)["d"]
-            assertEquals(
-                canonical(expectedBody),
-                canonical(reEncodedBody),
-                "El cuerpo re-codificado de ${f.name} debe coincidir exactamente con el fixture original",
-            )
+            val expectedBody = canonical((originalJson as JsonObject)["d"])
+            val actualBody = canonical(reEncodedBody)
+            if (env.t == MsgType.USER_MESSAGE && expectedBody is JsonObject && actualBody is JsonObject) {
+                val userMsgDefaults =
+                    mapOf(
+                        "attachments" to JsonArray(emptyList()),
+                        "delivery" to kotlinx.serialization.json.JsonPrimitive(Delivery.AUTO),
+                        "method" to kotlinx.serialization.json.JsonPrimitive(DeliveryMethod.AUTO),
+                        "asCommand" to kotlinx.serialization.json.JsonPrimitive(false),
+                    )
+                for ((k, v) in expectedBody) {
+                    assertEquals(v, actualBody[k], "Key '$k' in ${f.name} must match fixture")
+                }
+                for ((k, v) in actualBody) {
+                    if (k !in expectedBody) {
+                        assertEquals(
+                            userMsgDefaults[k],
+                            v,
+                            "Extra re-encoded key '$k' in ${f.name} must equal canonical default",
+                        )
+                    }
+                }
+            } else {
+                assertEquals(
+                    expectedBody,
+                    actualBody,
+                    "El cuerpo re-codificado de ${f.name} debe coincidir exactamente con el fixture original",
+                )
+            }
         }
     }
 
@@ -587,6 +617,34 @@ class FixturesTest {
         assertFailsWith<IllegalArgumentException> {
             Envelope.parse(fixture("relay/up__agent.control.result__agy-bad-mode.invalid.json")).body<AgentControlResult>()
         }
+        assertFailsWith<SerializationException> {
+            Envelope.parse(fixture("relay/appDown__prompt.opened__leaked-push.invalid.json")).body<Prompt>()
+        }
+        assertFailsWith<SerializationException> {
+            Envelope.parse(fixture("relay/appDown__prompt.opened__leaked-sealed-views.invalid.json")).body<Prompt>()
+        }
+        assertFailsWith<IllegalArgumentException> {
+            Envelope.parse(fixture("relay/up__agent.control.result__profile-save-bad-status.invalid.json")).body<AgentControlResult>()
+        }
+        val badPortEnv = Envelope.parse(fixture("relay/appDown__agents.update__dev_ports-invalido.invalid.json"))
+        val badPortAgentJson = (badPortEnv.d as JsonObject)["upsert"]!!.jsonArray.single()
+        assertFailsWith<IllegalArgumentException> {
+            RpJson.decodeFromJsonElement(AgentSummary.serializer(), badPortAgentJson)
+        }
+        assertTrue(badPortEnv.body<AgentsUpdate>().upsert.isEmpty())
+
+        // Verify synced push-vector.json against JVM PushCrypto
+        val pushVector = RpJson.parseToJsonElement(fixture("relay/push-vector.json")).jsonObject
+        val decrypted =
+            PushCrypto.decrypt(
+                pushKeyB64 = pushVector["key"]!!.let { (it as kotlinx.serialization.json.JsonPrimitive).content },
+                nonceB64 = pushVector["nonce"]!!.let { (it as kotlinx.serialization.json.JsonPrimitive).content },
+                cipherB64 = pushVector["ciphertext"]!!.let { (it as kotlinx.serialization.json.JsonPrimitive).content },
+            )
+        assertEquals(
+            pushVector["plaintext"]!!.let { (it as kotlinx.serialization.json.JsonPrimitive).content },
+            decrypted,
+        )
     }
 
     @Test

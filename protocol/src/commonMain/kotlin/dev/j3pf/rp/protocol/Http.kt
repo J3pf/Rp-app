@@ -48,12 +48,20 @@ data class MachinePatch(
     val quietHours: QuietHours? = null,
 )
 
+private val QUIET_HOURS_TIME_RE = Regex("^([01]\\d|2[0-3]):[0-5]\\d$")
+
 @Serializable
 data class QuietHours(
     val from: String,
     val to: String,
     val tz: String? = null,
-)
+) {
+    init {
+        require(QUIET_HOURS_TIME_RE.matches(from)) { "Invalid QuietHours.from: $from" }
+        require(QUIET_HOURS_TIME_RE.matches(to)) { "Invalid QuietHours.to: $to" }
+        tz?.let { require(it.length <= 64) { "QuietHours.tz exceeds 64 chars" } }
+    }
+}
 
 @Serializable
 data class MachinePrefs(
@@ -429,6 +437,33 @@ data class HostMemoryResult(
     val error: String? = null,
 )
 
+object HostGentleSessionActions {
+    const val LIST = "list"
+    const val WAKE = "wake"
+    const val HIBERNATE = "hibernate"
+    const val CLOSE = "close"
+    const val UNDO = "undo"
+    const val DETAILS = "details"
+    const val GET_CLOSE_ASLEEP = "get_close_asleep"
+    const val SET_CLOSE_ASLEEP = "set_close_asleep"
+    const val HOLD = "hold"
+    const val RESTART_IF_IDLE = "restart_if_idle"
+
+    val VALID =
+        setOf(
+            LIST,
+            WAKE,
+            HIBERNATE,
+            CLOSE,
+            UNDO,
+            DETAILS,
+            GET_CLOSE_ASLEEP,
+            SET_CLOSE_ASLEEP,
+            HOLD,
+            RESTART_IF_IDLE,
+        )
+}
+
 @Serializable
 data class HostGentleSessionsRequest(
     val machineId: String,
@@ -439,7 +474,13 @@ data class HostGentleSessionsRequest(
     val subagentId: String? = null,
     val cwd: String? = null,
     val resume: String? = null,
-)
+) {
+    init {
+        require(action in HostGentleSessionActions.VALID) { "Invalid host.gentle_sessions action: $action" }
+        undoSeconds?.let { require(it in 1..600) { "undoSeconds must be in 1..600, got $it" } }
+        seconds?.let { require(it in 0..604_800) { "seconds must be in 0..604800, got $it" } }
+    }
+}
 
 @Serializable
 data class HostGentleSessionTodo(
@@ -478,6 +519,7 @@ data class HostGentleSessionItem(
     val title: String = "",
     val cwd: String? = null,
     val state: String? = null,
+    @Serializable(with = LenientLongSerializer::class)
     val since: Long? = null,
     val error: String? = null,
     val hibernated: Boolean = false,
@@ -564,6 +606,7 @@ data class HostGentleBotAssignment(
 data class HostGentleBotReply(
     val id: String = "",
     val text: String = "",
+    @Serializable(with = LenientLongSerializer::class)
     val createdAt: Long? = null,
 )
 
@@ -745,8 +788,11 @@ data class GentleJobItem(
     val id: String,
     val label: String = "",
     val status: String = "running",
+    @Serializable(with = LenientLongSerializer::class)
     val startedAt: Long? = null,
+    @Serializable(with = LenientLongSerializer::class)
     val elapsedMs: Long? = null,
+    @Serializable(with = LenientLongSerializer::class)
     val finishedAt: Long? = null,
     val exitCode: Int? = null,
 )
@@ -888,7 +934,15 @@ data class GentleProfileSaveResult(
     val profile: String? = null,
     val status: String = "",
     val notes: List<GentleProfileNote> = emptyList(),
-)
+) {
+    init {
+        if (status.isNotEmpty()) {
+            require(status in setOf("saved", "stale", "not_saved")) {
+                "Invalid GentleProfileSaveResult.status: $status"
+            }
+        }
+    }
+}
 
 @Serializable
 data class AgentModelsState(
@@ -922,6 +976,9 @@ data class AgyControlState(
     init {
         if (effort != null) {
             require(effort in AgyEffortLevels.VALID) { "Invalid AGY effort: $effort" }
+        }
+        require(availableEfforts.all { it in AgyEffortLevels.VALID }) {
+            "Invalid AGY availableEfforts: $availableEfforts"
         }
         if (mode != null) {
             require(mode in AgyExecutionModes.VALID) { "Invalid AGY mode: $mode" }
@@ -959,7 +1016,9 @@ data class HostAgyCatalogResult(
 data class HostAgyArtifact(
     val name: String,
     val path: String,
+    @Serializable(with = LenientLongSerializer::class)
     val size: Long = 0L,
+    @Serializable(with = LenientLongSerializer::class)
     val mtimeMs: Long = 0L,
     val kind: String = "other",
 )
@@ -1012,10 +1071,20 @@ data class AgentControlResult(
  */
 fun isManagedWorktreePath(cwd: String?): Boolean {
     if (cwd.isNullOrBlank()) return false
+    if (cwd.any { ch -> ch.code == 0 || ch.isISOControl() }) return false
     val normalized = cwd.trim().replace('\\', '/').trimEnd('/')
+    val isAbsoluteUnix = normalized.startsWith("/")
+    val isAbsoluteWindows =
+        normalized.length >= 3 &&
+            (normalized[0] in 'A'..'Z' || normalized[0] in 'a'..'z') &&
+            normalized[1] == ':' &&
+            normalized[2] == '/'
+    if (!isAbsoluteUnix && !isAbsoluteWindows) return false
     val parts = normalized.split('/').filter { it.isNotEmpty() }
+    if (parts.any { it == "." || it == ".." }) return false
     val idx = parts.lastIndexOf(".rp-worktrees")
-    if (idx <= 0 || idx != parts.lastIndex - 1) return false
+    val minIdx = if (isAbsoluteWindows) 2 else 1
+    if (idx < minIdx || idx != parts.lastIndex - 1) return false
     val child = parts.last()
     return child.isNotEmpty() && child != "." && child != ".."
 }
@@ -1023,8 +1092,8 @@ fun isManagedWorktreePath(cwd: String?): Boolean {
 private fun extractHttpHost(url: String): String? {
     val afterScheme =
         when {
-            url.startsWith("https://") -> url.removePrefix("https://")
-            url.startsWith("http://") -> url.removePrefix("http://")
+            url.startsWith("https://", ignoreCase = true) -> url.substring(8)
+            url.startsWith("http://", ignoreCase = true) -> url.substring(7)
             else -> return null
         }
     val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
@@ -1073,7 +1142,7 @@ private fun extractOrigin(url: String): String? {
     val normalizedAuthority = authority.lowercase()
     val defaultPortSuffix = if (scheme == "https") ":443" else ":80"
     val canonicalAuthority =
-        if (normalizedAuthority.endsWith(defaultPortSuffix) && !normalizedAuthority.endsWith("]$defaultPortSuffix")) {
+        if (normalizedAuthority.endsWith(defaultPortSuffix)) {
             normalizedAuthority.removeSuffix(defaultPortSuffix)
         } else {
             normalizedAuthority
@@ -1127,10 +1196,10 @@ fun resolvePreviewUrl(
 
     if (isAbsRaw) {
         val rawOrigin = extractOrigin(rawUrl) ?: return null
+        if (!isSafePreviewPath(rawUrlPath)) return null
         if (isLoopbackHttpUrl(rawUrl) && baseAllowed && !isLoopbackHttpUrl(base)) {
             return base + rawPath
         }
-        if (!isSafePreviewPath(rawUrlPath)) return null
         if (rawUrl.startsWith("http://", ignoreCase = true) && !isLocalOrPrivateHttpUrl(rawUrl)) {
             return null
         }

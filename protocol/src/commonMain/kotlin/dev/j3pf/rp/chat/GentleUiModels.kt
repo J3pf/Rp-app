@@ -414,11 +414,10 @@ fun buildChecklistToggleEvent(
                     }
                 }
             }
-        } ?: buildJsonObject {
-            put(
-                "items",
+        } ?: run {
+            fun encodeChecklistItems(list: List<ChecklistItem>): JsonArray =
                 buildJsonArray {
-                    for (item in items) {
+                    for (item in list) {
                         val done = overrides[item.id] ?: (item.status == "done")
                         add(
                             buildJsonObject {
@@ -426,11 +425,16 @@ fun buildChecklistToggleEvent(
                                 put("label", item.label)
                                 put("done", done)
                                 put("status", if (done) "done" else "pending")
+                                if (item.children.isNotEmpty()) {
+                                    put("items", encodeChecklistItems(item.children))
+                                }
                             },
                         )
                     }
-                },
-            )
+                }
+            buildJsonObject {
+                put("items", encodeChecklistItems(items))
+            }
         }
 
     val changes =
@@ -608,16 +612,16 @@ fun buildReviewDecisionsEvent(
                         put(
                             k,
                             buildJsonArray {
-                                for (fEl in v) {
+                                v.forEachIndexed { fileIdx, fEl ->
                                     val fObj = fEl as? JsonObject
                                     if (fObj == null) {
                                         add(fEl)
-                                        continue
+                                        return@forEachIndexed
                                     }
                                     val rawHunks = fObj.gArr("hunks")
                                     if (rawHunks == null) {
                                         add(fObj)
-                                        continue
+                                        return@forEachIndexed
                                     }
                                     add(
                                         buildJsonObject {
@@ -633,7 +637,7 @@ fun buildReviewDecisionsEvent(
                                                             add(hEl)
                                                             return@forEachIndexed
                                                         }
-                                                        val hid = hObj.gStr("id") ?: "hunk-$idx"
+                                                        val hid = hObj.gStr("id") ?: "file-$fileIdx-hunk-$idx"
                                                         val hasDec = decisions.containsKey(hid)
                                                         val dec = decisions[hid]
                                                         val cmt = comments[hid]?.trim()?.takeIf { it.isNotEmpty() }
@@ -746,7 +750,7 @@ fun buildFormSubmitEvent(
                             },
                         )
                     }
-                    lowerType == "number" && raw.toDoubleOrNull() != null -> {
+                    lowerType == "number" && raw.toDoubleOrNull()?.isFinite() == true -> {
                         put(field.id, raw.toDouble())
                     }
                     else -> {
@@ -974,9 +978,9 @@ private fun parseKanban(spec: JsonObject): GentleUiSpec {
 private fun parseReview(spec: JsonObject): GentleUiSpec {
     val rawFiles = spec.gArr("files") ?: return GentleUiSpec.Generic(summary = spec.gStr("summary"))
     val files =
-        rawFiles.mapNotNull { el ->
-            val f = el as? JsonObject ?: return@mapNotNull null
-            val path = f.gStr("path") ?: return@mapNotNull null
+        rawFiles.mapIndexedNotNull { fileIdx, el ->
+            val f = el as? JsonObject ?: return@mapIndexedNotNull null
+            val path = f.gStr("path") ?: return@mapIndexedNotNull null
             val status = f.gStr("status")?.lowercase() ?: "modified"
             val hunks =
                 f.gArr("hunks").orEmpty().mapIndexedNotNull { idx, hEl ->
@@ -1007,7 +1011,7 @@ private fun parseReview(spec: JsonObject): GentleUiSpec {
                         }
                     if (lines.isEmpty()) return@mapIndexedNotNull null
                     ReviewHunk(
-                        id = h.gStr("id") ?: "hunk-$idx",
+                        id = h.gStr("id") ?: "file-$fileIdx-hunk-$idx",
                         header = h.gStr("header"),
                         oldStart = h.gInt("oldStart"),
                         newStart = h.gInt("newStart"),
@@ -1034,7 +1038,7 @@ private fun parseReview(spec: JsonObject): GentleUiSpec {
                             ?.map { ReviewLine("add", it) }
                             .orEmpty()
                     val combined = delLines + addLines
-                    if (combined.isNotEmpty()) listOf(ReviewHunk(id = "hunk-0", lines = combined)) else emptyList()
+                    if (combined.isNotEmpty()) listOf(ReviewHunk(id = "file-$fileIdx-hunk-0", lines = combined)) else emptyList()
                 } else {
                     hunks
                 }

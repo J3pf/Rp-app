@@ -229,7 +229,12 @@ class AnswerWorkerTest {
             assertEquals(0, server.requestCount)
 
             // Already-sealed free text -> sends sealed payload cleanly even after process restart without RAM key.
-            val sealed = dev.j3pf.rp.protocol.TextOrSealed.Sealed("k1", "n1", "c1")
+            val sealed =
+                dev.j3pf.rp.protocol.TextOrSealed.Sealed(
+                    "qLNV4haRjb3tLsm-JOmlOP",
+                    "c69doD8UT9YLwPid",
+                    "TXbsXcn2ZbJ_g03e_pjYxrShu_52QJts2a1cFi-qP13USGGIOCw",
+                )
             val sealedData =
                 Data
                     .Builder()
