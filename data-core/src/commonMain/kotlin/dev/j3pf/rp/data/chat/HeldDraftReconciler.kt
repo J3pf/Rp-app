@@ -6,6 +6,8 @@ import dev.j3pf.rp.data.ports.HeldDraftRecord
 import dev.j3pf.rp.data.ports.HeldDraftStore
 import dev.j3pf.rp.data.repo.SendResult
 import dev.j3pf.rp.protocol.UserMessageAck
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 object HeldDraftNotices {
     const val DELIVERY_FAILED = "No se pudo entregar el mensaje"
@@ -23,18 +25,23 @@ data class HeldDraftReconcileResult(
  * Send-hold and reconnect reconciliation coordinator (`HeldDraft`).
  *
  * Guarantees:
- * - Snapshots matching confirmed user messages + currently held drafts before send.
- * - On synchronous failure or async rejected ack, removes the held record and returns the
- *   text to prepend back into the composer with [HeldDraftNotices.DELIVERY_FAILED]. Never
- *   auto-resends.
+ * - Snapshots matching confirmed user messages + currently active (non-lost) held drafts before send.
+ * - On synchronous failure or async rejected ack, removes the held record, re-anchors subsequent
+ *   matching held baselines, and returns the text to prepend back into the composer with
+ *   [HeldDraftNotices.DELIVERY_FAILED]. Never auto-resends.
  * - On transport drop (`SendResult.Queued` / disconnect), marks held records `lost = true`.
- * - On post-reconnect `agent.history` snapshot arrival, drops silently when server-confirmed
- *   matching count exceeds `baselineUserMsgCount`, otherwise restores with
+ * - On post-reconnect `agent.history` snapshot arrival, defers records still present in
+ *   `pendingOutboxClientMsgIds` before count-matching; otherwise drops silently when
+ *   server-confirmed matching count exceeds `baselineUserMsgCount`, or restores with
  *   [HeldDraftNotices.UNCONFIRMED_RESTORED].
+ * - Serializes all state transitions via [Mutex] so concurrent sends, acks, and history
+ *   reconciliations cannot interleave.
  */
 class HeldDraftReconciler(
     private val store: HeldDraftStore,
 ) {
+    private val lock = Mutex()
+
     suspend fun holdBeforeSend(
         relayId: String,
         agentId: String,
@@ -42,118 +49,146 @@ class HeldDraftReconciler(
         text: String,
         visibleItems: List<ChatItem>,
         now: Long,
-    ): HeldDraftRecord? {
-        val trimmed = text.trim()
-        if (trimmed.isEmpty()) return null
-        val existingHeld = store.list(relayId, agentId)
-        val baseline =
-            countConfirmedMatchingUserMessages(visibleItems, trimmed) +
-                existingHeld.count { it.text.trim() == trimmed }
-        val record =
-            HeldDraftRecord(
-                relayId = relayId,
-                agentId = agentId,
-                clientMsgId = clientMsgId,
-                text = text,
-                baselineUserMsgCount = baseline,
-                createdAt = now,
-                lost = false,
-            )
-        store.put(record)
-        return record
-    }
+    ): HeldDraftRecord? =
+        lock.withLock {
+            val trimmed = text.trim()
+            if (trimmed.isEmpty()) return@withLock null
+            val existingHeld = store.list(relayId, agentId)
+            val baseline =
+                countConfirmedMatchingUserMessages(visibleItems, trimmed) +
+                    existingHeld.count { !it.lost && it.text.trim() == trimmed }
+            val record =
+                HeldDraftRecord(
+                    relayId = relayId,
+                    agentId = agentId,
+                    clientMsgId = clientMsgId,
+                    text = text,
+                    baselineUserMsgCount = baseline,
+                    createdAt = now,
+                    lost = false,
+                )
+            store.put(record)
+            record
+        }
 
     suspend fun onSendResult(
         clientMsgId: String,
         result: SendResult,
-    ): HeldDraftReconcileResult {
-        val record = store.get(clientMsgId) ?: return HeldDraftReconcileResult()
-        return when (result) {
-            is SendResult.Delivered -> {
-                store.delete(clientMsgId)
-                if (result.ack?.isFailure == true) {
+    ): HeldDraftReconcileResult =
+        lock.withLock {
+            val record = store.get(clientMsgId) ?: return@withLock HeldDraftReconcileResult()
+            when (result) {
+                is SendResult.Delivered -> {
+                    if (result.ack?.isFailure == true) {
+                        deleteFailedRecordLocked(record)
+                        HeldDraftReconcileResult(
+                            restoredTexts = listOf(record.text),
+                            notice = HeldDraftNotices.DELIVERY_FAILED,
+                        )
+                    } else {
+                        store.delete(clientMsgId)
+                        HeldDraftReconcileResult()
+                    }
+                }
+
+                is SendResult.Failed -> {
+                    deleteFailedRecordLocked(record)
                     HeldDraftReconcileResult(
                         restoredTexts = listOf(record.text),
                         notice = HeldDraftNotices.DELIVERY_FAILED,
                     )
-                } else {
+                }
+
+                SendResult.Queued -> {
+                    store.markLost(clientMsgId, lost = true)
                     HeldDraftReconcileResult()
                 }
             }
+        }
 
-            is SendResult.Failed -> {
-                store.delete(clientMsgId)
+    suspend fun onAsyncAck(ack: UserMessageAck): HeldDraftReconcileResult =
+        lock.withLock {
+            val record = store.get(ack.clientMsgId) ?: return@withLock HeldDraftReconcileResult()
+            if (ack.isFailure) {
+                deleteFailedRecordLocked(record)
                 HeldDraftReconcileResult(
                     restoredTexts = listOf(record.text),
                     notice = HeldDraftNotices.DELIVERY_FAILED,
                 )
-            }
-
-            SendResult.Queued -> {
-                store.markLost(clientMsgId, lost = true)
+            } else {
+                store.delete(ack.clientMsgId)
                 HeldDraftReconcileResult()
             }
         }
-    }
-
-    suspend fun onAsyncAck(ack: UserMessageAck): HeldDraftReconcileResult {
-        val record = store.get(ack.clientMsgId) ?: return HeldDraftReconcileResult()
-        store.delete(ack.clientMsgId)
-        return if (ack.isFailure) {
-            HeldDraftReconcileResult(
-                restoredTexts = listOf(record.text),
-                notice = HeldDraftNotices.DELIVERY_FAILED,
-            )
-        } else {
-            HeldDraftReconcileResult()
-        }
-    }
 
     suspend fun markTransportDropped(
         relayId: String,
         agentId: String,
-    ) {
+    ) = lock.withLock {
         store.markAllLost(relayId, agentId)
     }
 
-    suspend fun markAllLostForRelay(relayId: String) {
-        store.markAllLostForRelay(relayId)
-    }
+    suspend fun markAllLostForRelay(relayId: String) =
+        lock.withLock {
+            store.markAllLostForRelay(relayId)
+        }
 
-    suspend fun markAllLost() {
-        store.markAllLost()
-    }
+    suspend fun markAllLost() =
+        lock.withLock {
+            store.markAllLost()
+        }
 
     suspend fun reconcileOnHistorySnapshot(
         relayId: String,
         agentId: String,
         snapshotItems: List<ChatItem>,
         pendingOutboxClientMsgIds: Set<String> = emptySet(),
-    ): HeldDraftReconcileResult {
-        val lostRecords =
-            store
-                .list(relayId, agentId)
-                .filter { it.lost }
-                .sortedBy { it.createdAt }
-        if (lostRecords.isEmpty()) return HeldDraftReconcileResult()
+    ): HeldDraftReconcileResult =
+        lock.withLock {
+            val lostRecords =
+                store
+                    .list(relayId, agentId)
+                    .filter { it.lost }
+                    .sortedBy { it.createdAt }
+            if (lostRecords.isEmpty()) return@withLock HeldDraftReconcileResult()
 
-        val restored = mutableListOf<String>()
-        for (record in lostRecords) {
-            val confirmedCount = countConfirmedMatchingUserMessages(snapshotItems, record.text)
-            if (confirmedCount > record.baselineUserMsgCount) {
-                store.delete(record.clientMsgId)
-            } else if (record.clientMsgId !in pendingOutboxClientMsgIds) {
-                store.delete(record.clientMsgId)
-                restored += record.text
+            val restored = mutableListOf<String>()
+            for (record in lostRecords) {
+                if (record.clientMsgId in pendingOutboxClientMsgIds) {
+                    continue
+                }
+                val confirmedCount = countConfirmedMatchingUserMessages(snapshotItems, record.text)
+                if (confirmedCount > record.baselineUserMsgCount) {
+                    store.delete(record.clientMsgId)
+                } else {
+                    store.delete(record.clientMsgId)
+                    restored += record.text
+                }
+            }
+            if (restored.isNotEmpty()) {
+                HeldDraftReconcileResult(
+                    restoredTexts = restored,
+                    notice = HeldDraftNotices.UNCONFIRMED_RESTORED,
+                )
+            } else {
+                HeldDraftReconcileResult()
             }
         }
-        return if (restored.isNotEmpty()) {
-            HeldDraftReconcileResult(
-                restoredTexts = restored,
-                notice = HeldDraftNotices.UNCONFIRMED_RESTORED,
-            )
-        } else {
-            HeldDraftReconcileResult()
+
+    private suspend fun deleteFailedRecordLocked(record: HeldDraftRecord) {
+        store.delete(record.clientMsgId)
+        if (record.lost) return
+        val target = record.text.trim()
+        val remaining = store.list(record.relayId, record.agentId)
+        for (other in remaining) {
+            if (
+                other.clientMsgId != record.clientMsgId &&
+                other.text.trim() == target &&
+                other.createdAt >= record.createdAt &&
+                other.baselineUserMsgCount > record.baselineUserMsgCount
+            ) {
+                store.put(other.copy(baselineUserMsgCount = other.baselineUserMsgCount - 1))
+            }
         }
     }
 

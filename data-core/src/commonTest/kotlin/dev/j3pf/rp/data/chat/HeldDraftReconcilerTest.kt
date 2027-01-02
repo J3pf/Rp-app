@@ -278,4 +278,76 @@ class HeldDraftReconcilerTest {
             assertEquals(95L, reloaded.lastSeenDoneSeq)
             assertEquals(5000L, reloaded.lastSeenAt)
         }
+
+    @Test
+    fun reconcileDefersPendingOutboxIdsBeforeCountMatching() =
+        runTest {
+            val store = InMemoryHeldDraftStore()
+            val reconciler = HeldDraftReconciler(store)
+
+            reconciler.holdBeforeSend("r1", "m1:a1", "cm-pending", "continue", emptyList(), 100L)
+            reconciler.onSendResult("cm-pending", SendResult.Queued)
+
+            // Even though confirmedCount (1) > baseline (0), cm-pending is still queued in outbox
+            // and MUST NOT be deleted prematurely before outbox flush completes.
+            val res =
+                reconciler.reconcileOnHistorySnapshot(
+                    relayId = "r1",
+                    agentId = "m1:a1",
+                    snapshotItems = listOf(UserMsg(key = "ev:1", text = "continue", at = 50L)),
+                    pendingOutboxClientMsgIds = setOf("cm-pending"),
+                )
+            assertFalse(res.hasRestored)
+            assertTrue(
+                store.get("cm-pending") != null,
+                "Pending outbox record must not be deleted by count matching while still in outbox",
+            )
+        }
+
+    @Test
+    fun holdBeforeSendExcludesLostRecordsAndReanchorsWhenEarlierDraftFails() =
+        runTest {
+            val store = InMemoryHeldDraftStore()
+            val reconciler = HeldDraftReconciler(store)
+
+            // Part A: An already-lost record must not inflate the baseline of a subsequent send.
+            reconciler.holdBeforeSend("r1", "m1:a1", "cm-lost", "ping", emptyList(), 10L)
+            reconciler.onSendResult("cm-lost", SendResult.Queued)
+            val second = reconciler.holdBeforeSend("r1", "m1:a1", "cm-new", "ping", emptyList(), 20L)
+            assertEquals(0, second?.baselineUserMsgCount, "Already-lost records must be excluded from baseline")
+
+            // Part B: Two concurrent in-flight sends with identical text; first fails synchronously,
+            // so second must be re-anchored down from 1 to 0.
+            store.clearAll()
+            reconciler.holdBeforeSend("r1", "m1:a1", "cm-1", "go", emptyList(), 100L)
+            val held2 = reconciler.holdBeforeSend("r1", "m1:a1", "cm-2", "go", emptyList(), 110L)
+            assertEquals(1, held2?.baselineUserMsgCount)
+
+            val failRes = reconciler.onSendResult("cm-1", SendResult.Failed("network_error"))
+            assertEquals(listOf("go"), failRes.restoredTexts)
+            assertEquals(
+                0,
+                store.get("cm-2")?.baselineUserMsgCount,
+                "Remaining held draft baseline must re-anchor when an earlier in-flight draft fails",
+            )
+
+            // If cm-2 then drops and actually reached server (1 confirmed "go"), it drops silently.
+            reconciler.markTransportDropped("r1", "m1:a1")
+            val reconcileRes =
+                reconciler.reconcileOnHistorySnapshot(
+                    relayId = "r1",
+                    agentId = "m1:a1",
+                    snapshotItems = listOf(UserMsg(key = "ev:9", text = "go", at = 120L)),
+                )
+            assertFalse(reconcileRes.hasRestored)
+            assertNull(store.get("cm-2"))
+
+            // Part C: Async rejected ack also re-anchors subsequent matching held draft baseline.
+            reconciler.holdBeforeSend("r1", "m1:a1", "cm-a1", "retry", emptyList(), 200L)
+            reconciler.holdBeforeSend("r1", "m1:a1", "cm-a2", "retry", emptyList(), 200L)
+            assertEquals(1, store.get("cm-a2")?.baselineUserMsgCount)
+            val asyncRej = reconciler.onAsyncAck(UserMessageAck(clientMsgId = "cm-a1", disposition = "rejected"))
+            assertEquals(listOf("retry"), asyncRej.restoredTexts)
+            assertEquals(0, store.get("cm-a2")?.baselineUserMsgCount)
+        }
 }

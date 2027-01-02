@@ -125,7 +125,8 @@ class FakeSettingsStore(
     }
 
     override suspend fun setChatFontScale(v: Float) {
-        flow.value = flow.value.copy(chatFontScale = v)
+        val safe = (v.takeIf { it.isFinite() } ?: 1.0f).coerceIn(0.80f, 1.45f)
+        flow.value = flow.value.copy(chatFontScale = safe)
     }
 
     override suspend fun setChatMessageSpacing(v: String) {
@@ -138,6 +139,47 @@ class FakeSettingsStore(
 
     override suspend fun setMeshSelectedGroup(groupId: String?) {
         flow.value = flow.value.copy(selectedMeshGroup = groupId)
+    }
+
+    override suspend fun setMultitaskGrouping(v: String) {
+        flow.value = flow.value.copy(multitaskGrouping = v)
+    }
+
+    override suspend fun setAgentsViewMode(v: String) {
+        flow.value = flow.value.copy(agentsViewMode = v)
+    }
+
+    override suspend fun setAgentsGroupByProject(enabled: Boolean) {
+        flow.value = flow.value.copy(agentsGroupByProject = enabled)
+    }
+
+    override suspend fun setShowThinkingByDefault(enabled: Boolean) {
+        flow.value = flow.value.copy(showThinkingByDefault = enabled)
+    }
+
+    override suspend fun setAgentPinned(
+        agentId: String,
+        pinned: Boolean,
+    ) {
+        val cur = flow.value.pinnedAgents
+        flow.value = flow.value.copy(pinnedAgents = if (pinned) cur + agentId else cur - agentId)
+    }
+
+    override suspend fun setPromptSnippets(snippets: List<String>) {
+        val cleaned =
+            snippets
+                .map { s -> s.trim().take(500) }
+                .filter { s -> s.isNotEmpty() }
+                .distinct()
+                .take(30)
+        flow.value = flow.value.copy(promptSnippets = cleaned)
+    }
+
+    override suspend fun setFileViewerFontScale(v: Float) {
+        val safe =
+            (v.takeIf { it.isFinite() } ?: AppSettings.DEFAULT_FILE_VIEWER_FONT_SCALE)
+                .coerceIn(AppSettings.MIN_FILE_VIEWER_FONT_SCALE, AppSettings.MAX_FILE_VIEWER_FONT_SCALE)
+        flow.value = flow.value.copy(fileViewerFontScale = safe)
     }
 
     override suspend fun wipe() {

@@ -48,7 +48,8 @@ fun MachineEntity.toModel() =
             },
     )
 
-private val TAB_CONTEXT_META_REGEX = Regex("@\\d+/\\d+(?=\\|)")
+private val HERDR_TAB_META_HEADER_REGEX =
+    Regex("^(?:#(\\d{1,6}))?(~done)?(?:@(\\d+)/(\\d+))?\\|(.*)$")
 
 fun AgentSummary.toEntity(relayId: String): AgentEntity {
     val rawTab = herdr?.tabId
@@ -56,12 +57,25 @@ fun AgentSummary.toEntity(relayId: String): AgentEntity {
         if (contextTokens != null && contextWindow != null && contextWindow!! > 0) {
             when {
                 rawTab == null -> "@$contextTokens/$contextWindow|"
-                rawTab.contains('|') -> {
-                    val stripped = rawTab.replace(TAB_CONTEXT_META_REGEX, "")
-                    val pipeIdx = stripped.indexOf('|')
-                    "${stripped.substring(0, pipeIdx)}@$contextTokens/$contextWindow${stripped.substring(pipeIdx)}"
+                else -> {
+                    val match = HERDR_TAB_META_HEADER_REGEX.matchEntire(rawTab)
+                    val hasMetaHeader =
+                        match != null &&
+                            (
+                                match.groupValues[1].isNotEmpty() ||
+                                    match.groupValues[2].isNotEmpty() ||
+                                    match.groupValues[3].isNotEmpty()
+                            )
+                    if (hasMetaHeader) {
+                        val orderNum = match.groupValues[1]
+                        val orderPrefix = if (orderNum.isNotEmpty()) "#$orderNum" else ""
+                        val donePrefix = match.groupValues[2]
+                        val cleanTab = match.groupValues[5]
+                        "$orderPrefix$donePrefix@$contextTokens/$contextWindow|$cleanTab"
+                    } else {
+                        "@$contextTokens/$contextWindow|$rawTab"
+                    }
                 }
-                else -> "@$contextTokens/$contextWindow|$rawTab"
             }
         } else {
             rawTab
@@ -76,7 +90,16 @@ fun AgentSummary.toEntity(relayId: String): AgentEntity {
         sessionName = sessionName,
         cwd = cwd,
         gitBranch = gitBranch,
-        model = model?.label?.ifEmpty { null },
+        model =
+            model?.let { m ->
+                val encoded =
+                    if (!m.provider.isNullOrEmpty() && !m.id.isNullOrEmpty()) {
+                        "${m.provider}/${m.id}"
+                    } else {
+                        m.label
+                    }
+                encoded.ifEmpty { null }
+            },
         status = status,
         online = online,
         lastSeenAt = lastSeenAt,
@@ -112,7 +135,18 @@ fun AgentEntity.toModel(openPrompts: Int = 0): AgentSummary {
         sessionName = sessionName,
         cwd = cwd,
         gitBranch = gitBranch,
-        model = model?.let { ModelInfo(id = it) },
+        model =
+            model?.takeIf { it.isNotEmpty() }?.let { raw ->
+                val slash = raw.indexOf('/')
+                if (slash > 0 && slash < raw.lastIndex) {
+                    ModelInfo(
+                        provider = raw.substring(0, slash),
+                        id = raw.substring(slash + 1),
+                    )
+                } else {
+                    ModelInfo(id = raw)
+                }
+            },
         status = effectiveStatus,
         online = online,
         lastSeenAt = lastSeenAt,
@@ -153,3 +187,5 @@ fun Prompt.toEntity(
 )
 
 fun PromptEntity.toModel(): Prompt = RpJson.decodeFromString(Prompt.serializer(), json)
+
+fun PromptEntity.toModelOrNull(): Prompt? = runCatching { RpJson.decodeFromString(Prompt.serializer(), json) }.getOrNull()

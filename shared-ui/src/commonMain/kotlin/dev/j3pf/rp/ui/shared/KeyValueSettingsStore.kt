@@ -1,5 +1,6 @@
 package dev.j3pf.rp.ui.shared
 
+import dev.j3pf.rp.client.ws.RelayLock
 import dev.j3pf.rp.data.ports.SettingsStore
 import dev.j3pf.rp.data.repo.AppSettings
 import dev.j3pf.rp.data.secure.InMemorySecretKeyValueBacking
@@ -15,13 +16,14 @@ import kotlinx.serialization.builtins.serializer
 
 /**
  * Multiplatform [SettingsStore] backed by [SecretKeyValueBacking] (in-memory for tests/JVM or
- * `NSUserDefaults` on iOS) using the canonical 19 [SettingsKeys] names.
+ * `NSUserDefaults` on iOS) using the canonical [SettingsKeys] names.
  */
 class KeyValueSettingsStore(
     private val backing: SecretKeyValueBacking = InMemorySecretKeyValueBacking(),
     private val onMutedAgentsChanged: (Set<String>) -> Unit = {},
     private val onCriticalAlwaysChanged: (Boolean) -> Unit = {},
 ) : SettingsStore {
+    private val lock = RelayLock()
     private val _state = MutableStateFlow(load())
     val state: StateFlow<AppSettings> = _state.asStateFlow()
     override val settings: StateFlow<AppSettings> = state
@@ -75,9 +77,13 @@ class KeyValueSettingsStore(
         agentId: String,
         muted: Boolean,
     ) {
-        val next = if (muted) _state.value.mutedAgents + agentId else _state.value.mutedAgents - agentId
-        backing.putString(SettingsKeys.K_MUTED_AGENTS, next.joinToString(","))
-        _state.value = _state.value.copy(mutedAgents = next)
+        val next =
+            lock.withLock {
+                val updated = if (muted) _state.value.mutedAgents + agentId else _state.value.mutedAgents - agentId
+                backing.putString(SettingsKeys.K_MUTED_AGENTS, encodeStringSet(updated))
+                _state.value = _state.value.copy(mutedAgents = updated)
+                updated
+            }
         onMutedAgentsChanged(next)
     }
 
@@ -86,12 +92,14 @@ class KeyValueSettingsStore(
     }
 
     override suspend fun setChatFontScale(v: Float) {
-        val clamped = v.coerceIn(0.80f, 1.45f)
+        val clamped = (v.takeIf { it.isFinite() } ?: 1.0f).coerceIn(0.80f, 1.45f)
         update(SettingsKeys.K_CHAT_FONT_SCALE, clamped.toString()) { copy(chatFontScale = clamped) }
     }
 
     override suspend fun setFileViewerFontScale(v: Float) {
-        val clamped = v.coerceIn(AppSettings.MIN_FILE_VIEWER_FONT_SCALE, AppSettings.MAX_FILE_VIEWER_FONT_SCALE)
+        val clamped =
+            (v.takeIf { it.isFinite() } ?: AppSettings.DEFAULT_FILE_VIEWER_FONT_SCALE)
+                .coerceIn(AppSettings.MIN_FILE_VIEWER_FONT_SCALE, AppSettings.MAX_FILE_VIEWER_FONT_SCALE)
         update(SettingsKeys.K_FILE_VIEWER_FONT_SCALE, clamped.toString()) { copy(fileViewerFontScale = clamped) }
     }
 
@@ -119,9 +127,11 @@ class KeyValueSettingsStore(
         agentId: String,
         pinned: Boolean,
     ) {
-        val next = if (pinned) _state.value.pinnedAgents + agentId else _state.value.pinnedAgents - agentId
-        backing.putString(SettingsKeys.K_PINNED_AGENTS, next.joinToString(","))
-        _state.value = _state.value.copy(pinnedAgents = next)
+        lock.withLock {
+            val next = if (pinned) _state.value.pinnedAgents + agentId else _state.value.pinnedAgents - agentId
+            backing.putString(SettingsKeys.K_PINNED_AGENTS, encodeStringSet(next))
+            _state.value = _state.value.copy(pinnedAgents = next)
+        }
     }
 
     override suspend fun setPromptSnippets(snippets: List<String>) {
@@ -131,34 +141,40 @@ class KeyValueSettingsStore(
                 .filter { s -> s.isNotEmpty() }
                 .distinct()
                 .take(30)
-        backing.putString(
-            SettingsKeys.K_PROMPT_SNIPPETS,
-            RpJson.encodeToString(ListSerializer(String.serializer()), cleaned),
-        )
-        _state.value = _state.value.copy(promptSnippets = cleaned)
+        val encoded = RpJson.encodeToString(ListSerializer(String.serializer()), cleaned)
+        lock.withLock {
+            backing.putString(SettingsKeys.K_PROMPT_SNIPPETS, encoded)
+            _state.value = _state.value.copy(promptSnippets = cleaned)
+        }
     }
 
     override suspend fun setMeshSelectedMachine(machineId: String?) {
-        if (machineId == null) {
-            backing.remove(SettingsKeys.K_MESH_SELECTED_MACHINE)
-        } else {
-            backing.putString(SettingsKeys.K_MESH_SELECTED_MACHINE, machineId)
+        lock.withLock {
+            if (machineId == null) {
+                backing.remove(SettingsKeys.K_MESH_SELECTED_MACHINE)
+            } else {
+                backing.putString(SettingsKeys.K_MESH_SELECTED_MACHINE, machineId)
+            }
+            _state.value = _state.value.copy(selectedMeshMachine = machineId)
         }
-        _state.value = _state.value.copy(selectedMeshMachine = machineId)
     }
 
     override suspend fun setMeshSelectedGroup(groupId: String?) {
-        if (groupId == null) {
-            backing.remove(SettingsKeys.K_MESH_SELECTED_GROUP)
-        } else {
-            backing.putString(SettingsKeys.K_MESH_SELECTED_GROUP, groupId)
+        lock.withLock {
+            if (groupId == null) {
+                backing.remove(SettingsKeys.K_MESH_SELECTED_GROUP)
+            } else {
+                backing.putString(SettingsKeys.K_MESH_SELECTED_GROUP, groupId)
+            }
+            _state.value = _state.value.copy(selectedMeshGroup = groupId)
         }
-        _state.value = _state.value.copy(selectedMeshGroup = groupId)
     }
 
     override suspend fun wipe() {
-        SettingsKeys.ALL_NAMES.forEach { backing.remove(it) }
-        _state.value = AppSettings()
+        lock.withLock {
+            SettingsKeys.ALL_NAMES.forEach { backing.remove(it) }
+            _state.value = AppSettings()
+        }
         onMutedAgentsChanged(emptySet())
         onCriticalAlwaysChanged(true)
     }
@@ -168,8 +184,27 @@ class KeyValueSettingsStore(
         rawValue: String,
         transform: AppSettings.() -> AppSettings,
     ) {
-        backing.putString(key, rawValue)
-        _state.value = _state.value.transform()
+        lock.withLock {
+            backing.putString(key, rawValue)
+            _state.value = _state.value.transform()
+        }
+    }
+
+    private fun encodeStringSet(values: Set<String>): String = RpJson.encodeToString(ListSerializer(String.serializer()), values.toList())
+
+    private fun decodeStringSet(raw: String?): Set<String> {
+        if (raw.isNullOrBlank()) return emptySet()
+        val trimmed = raw.trim()
+        if (trimmed.startsWith("[")) {
+            val parsed =
+                runCatching {
+                    RpJson.decodeFromString(ListSerializer(String.serializer()), trimmed)
+                }.getOrNull()
+            if (parsed != null) {
+                return parsed.filter { it.isNotEmpty() }.toSet()
+            }
+        }
+        return raw.split(",").filter { it.isNotBlank() }.toSet()
     }
 
     private fun load(): AppSettings {
@@ -177,17 +212,17 @@ class KeyValueSettingsStore(
             backing.getString(SettingsKeys.K_NOTIFY_PREFS)?.let {
                 runCatching { RpJson.decodeFromString(NotifyPrefs.serializer(), it) }.getOrNull()
             } ?: NotifyPrefs()
-        val mutedRaw = backing.getString(SettingsKeys.K_MUTED_AGENTS).orEmpty()
-        val mutedSet = if (mutedRaw.isBlank()) emptySet() else mutedRaw.split(",").filter { it.isNotBlank() }.toSet()
-        val pinnedRaw = backing.getString(SettingsKeys.K_PINNED_AGENTS).orEmpty()
-        val pinnedSet = if (pinnedRaw.isBlank()) emptySet() else pinnedRaw.split(",").filter { it.isNotBlank() }.toSet()
+        val mutedSet = decodeStringSet(backing.getString(SettingsKeys.K_MUTED_AGENTS))
+        val pinnedSet = decodeStringSet(backing.getString(SettingsKeys.K_PINNED_AGENTS))
         val snippets =
             backing.getString(SettingsKeys.K_PROMPT_SNIPPETS)?.let { raw ->
                 runCatching { RpJson.decodeFromString(ListSerializer(String.serializer()), raw) }.getOrNull()
             } ?: AppSettings.DEFAULT_PROMPT_SNIPPETS
-        val scale = backing.getString(SettingsKeys.K_CHAT_FONT_SCALE)?.toFloatOrNull() ?: 1.0f
+        val scale =
+            backing.getString(SettingsKeys.K_CHAT_FONT_SCALE)?.toFloatOrNull()?.takeIf { it.isFinite() }
+                ?: 1.0f
         val fileViewerScale =
-            backing.getString(SettingsKeys.K_FILE_VIEWER_FONT_SCALE)?.toFloatOrNull()
+            backing.getString(SettingsKeys.K_FILE_VIEWER_FONT_SCALE)?.toFloatOrNull()?.takeIf { it.isFinite() }
                 ?: AppSettings.DEFAULT_FILE_VIEWER_FONT_SCALE
         return AppSettings(
             selectedContext = backing.getString(SettingsKeys.K_SELECTED_CONTEXT) ?: AppSettings.ALL,

@@ -20,20 +20,44 @@ interface MachineDao {
     @Query("SELECT * FROM machines WHERE relayId = :relayId")
     suspend fun all(relayId: String): List<MachineEntity>
 
+    @Query("SELECT machineId FROM machines WHERE relayId = :relayId")
+    suspend fun listIds(relayId: String): List<String>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(items: List<MachineEntity>)
 
     @Query("DELETE FROM machines WHERE relayId = :relayId AND machineId IN (:ids)")
-    suspend fun delete(
+    suspend fun deleteChunk(
         relayId: String,
         ids: List<String>,
     )
 
-    @Query("DELETE FROM machines WHERE relayId = :relayId AND machineId NOT IN (:keep)")
+    @Transaction
+    suspend fun delete(
+        relayId: String,
+        ids: List<String>,
+    ) {
+        if (ids.isEmpty()) return
+        ids.distinct().chunked(SQLITE_BIND_CHUNK_SIZE).forEach { chunk ->
+            deleteChunk(relayId, chunk)
+        }
+    }
+
+    @Transaction
     suspend fun deleteNotIn(
         relayId: String,
         keep: List<String>,
-    )
+    ) {
+        if (keep.isEmpty()) {
+            clear(relayId)
+            return
+        }
+        val keepSet = keep.toHashSet()
+        val stale = listIds(relayId).filterNot { it in keepSet }
+        if (stale.isNotEmpty()) {
+            delete(relayId, stale)
+        }
+    }
 
     @Transaction
     suspend fun syncWelcome(
@@ -41,12 +65,15 @@ interface MachineDao {
         items: List<MachineEntity>,
         keep: List<String>,
     ) {
-        upsert(items)
+        if (items.isNotEmpty()) upsert(items)
         deleteNotIn(relayId, keep)
     }
 
     @Query("DELETE FROM machines WHERE relayId = :relayId")
     suspend fun clear(relayId: String)
+
+    @Query("DELETE FROM machines")
+    suspend fun clearAll()
 }
 
 @Dao
@@ -74,25 +101,59 @@ interface AgentDao {
     ): AgentEntity?
 
     @Query("SELECT * FROM agents WHERE relayId = :relayId AND agentId IN (:agentIds)")
-    suspend fun getByIds(
+    suspend fun getByIdsChunk(
         relayId: String,
         agentIds: List<String>,
     ): List<AgentEntity>
+
+    suspend fun getByIds(
+        relayId: String,
+        agentIds: List<String>,
+    ): List<AgentEntity> {
+        if (agentIds.isEmpty()) return emptyList()
+        return agentIds.distinct().chunked(SQLITE_BIND_CHUNK_SIZE).flatMap { chunk ->
+            getByIdsChunk(relayId, chunk)
+        }
+    }
+
+    @Query("SELECT agentId FROM agents WHERE relayId = :relayId")
+    suspend fun listIds(relayId: String): List<String>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(items: List<AgentEntity>)
 
     @Query("DELETE FROM agents WHERE relayId = :relayId AND agentId IN (:ids)")
-    suspend fun delete(
+    suspend fun deleteChunk(
         relayId: String,
         ids: List<String>,
     )
 
-    @Query("DELETE FROM agents WHERE relayId = :relayId AND agentId NOT IN (:keep)")
+    @Transaction
+    suspend fun delete(
+        relayId: String,
+        ids: List<String>,
+    ) {
+        if (ids.isEmpty()) return
+        ids.distinct().chunked(SQLITE_BIND_CHUNK_SIZE).forEach { chunk ->
+            deleteChunk(relayId, chunk)
+        }
+    }
+
+    @Transaction
     suspend fun deleteNotIn(
         relayId: String,
         keep: List<String>,
-    )
+    ) {
+        if (keep.isEmpty()) {
+            clear(relayId)
+            return
+        }
+        val keepSet = keep.toHashSet()
+        val stale = listIds(relayId).filterNot { it in keepSet }
+        if (stale.isNotEmpty()) {
+            delete(relayId, stale)
+        }
+    }
 
     @Transaction
     suspend fun syncWelcome(
@@ -100,7 +161,7 @@ interface AgentDao {
         items: List<AgentEntity>,
         keep: List<String>,
     ) {
-        upsert(items)
+        if (items.isNotEmpty()) upsert(items)
         deleteNotIn(relayId, keep)
     }
 
@@ -126,6 +187,9 @@ interface AgentDao {
 
     @Query("DELETE FROM agents WHERE relayId = :relayId")
     suspend fun clear(relayId: String)
+
+    @Query("DELETE FROM agents")
+    suspend fun clearAll()
 }
 
 @Dao
@@ -168,15 +232,32 @@ interface PromptDao {
         at: Long,
     )
 
-    /** Tras `app.welcome`: lo que el relay ya no considera abierto se cierra localmente. */
+    @Query("SELECT promptId FROM prompts WHERE relayId = :relayId AND state = 'open'")
+    suspend fun listOpenIds(relayId: String): List<String>
+
     @Query(
-        "UPDATE prompts SET state = 'resolved', resolvedBy = 'cancelled', resolvedAt = :at WHERE relayId = :relayId AND state = 'open' AND promptId NOT IN (:openIds)",
+        "UPDATE prompts SET state = 'resolved', resolvedBy = 'cancelled', resolvedAt = :at WHERE relayId = :relayId AND state = 'open' AND promptId IN (:ids)",
     )
-    suspend fun resolveMissing(
+    suspend fun resolveIdsChunk(
+        relayId: String,
+        ids: List<String>,
+        at: Long,
+    )
+
+    /** Tras `app.welcome`: lo que el relay ya no considera abierto se cierra localmente. */
+    @Transaction
+    open suspend fun resolveMissing(
         relayId: String,
         openIds: List<String>,
         at: Long,
-    )
+    ) {
+        val openSet = openIds.toHashSet()
+        val stale = listOpenIds(relayId).filterNot { it in openSet }
+        if (stale.isEmpty()) return
+        stale.chunked(SQLITE_BIND_CHUNK_SIZE).forEach { chunk ->
+            resolveIdsChunk(relayId, chunk, at)
+        }
+    }
 
     /**
      * Abre/actualiza prompts sin resucitar los respondidos hace menos de [PromptState.REPLAY_WINDOW_MS].
@@ -200,7 +281,8 @@ interface PromptDao {
         val fresh =
             items.filterNot { item ->
                 val row = existingById[item.promptId]
-                row != null && row.state == PromptState.RESOLVED && (row.resolvedAt ?: 0L) >= cutoff
+                val resolvedAt = row?.resolvedAt
+                row != null && row.state == PromptState.RESOLVED && resolvedAt != null && resolvedAt in cutoff..now
             }
         if (fresh.isNotEmpty()) upsert(fresh)
     }
@@ -212,7 +294,8 @@ interface PromptDao {
         now: Long,
     ): Boolean {
         val row = get(relayId, promptId) ?: return false
-        return row.state == PromptState.RESOLVED && (row.resolvedAt ?: 0L) >= now - PromptState.REPLAY_WINDOW_MS
+        val resolvedAt = row.resolvedAt ?: return false
+        return row.state == PromptState.RESOLVED && resolvedAt in (now - PromptState.REPLAY_WINDOW_MS)..now
     }
 
     @Transaction
@@ -226,11 +309,21 @@ interface PromptDao {
         resolveMissing(relayId, openIds, now)
     }
 
-    @Query("DELETE FROM prompts WHERE state = 'resolved' AND resolvedAt < :before")
-    suspend fun purgeResolved(before: Long)
+    @Query("DELETE FROM prompts WHERE state = 'resolved' AND (resolvedAt < :before OR resolvedAt > :now)")
+    suspend fun purgeResolved(
+        before: Long,
+        now: Long,
+    )
+
+    suspend fun purgeResolved(before: Long) {
+        purgeResolved(before = before, now = Long.MAX_VALUE)
+    }
 
     @Query("DELETE FROM prompts WHERE relayId = :relayId")
     suspend fun clear(relayId: String)
+
+    @Query("DELETE FROM prompts")
+    suspend fun clearAll()
 }
 
 @Dao
@@ -245,9 +338,9 @@ interface ChatDao {
         """SELECT * FROM (
                SELECT * FROM chat_records
                WHERE relayId = :relayId AND agentId = :agentId AND kind != 'pagination'
-               ORDER BY CASE WHEN kind = 'event' THEN 1 ELSE 0 END DESC, seq DESC, id DESC
+               ORDER BY kind DESC, seq DESC, id DESC
                LIMIT :limit
-           ) ORDER BY CASE WHEN kind = 'event' THEN 1 ELSE 0 END ASC, seq ASC, id ASC""",
+           ) ORDER BY kind ASC, seq ASC, id ASC""",
     )
     suspend fun recent(
         relayId: String,
@@ -325,6 +418,8 @@ interface ChatDao {
         }
         if (eventRows.isNotEmpty()) {
             insert(eventRows)
+        }
+        if (entryRows.isNotEmpty() || eventRows.isNotEmpty()) {
             trim(relayId, agentId, keep)
         }
         if (paginationRow != null) {
@@ -349,7 +444,7 @@ interface ChatDao {
     @Query(
         """DELETE FROM chat_records WHERE relayId = :relayId AND agentId = :agentId AND kind != 'pagination' AND id NOT IN
            (SELECT id FROM chat_records WHERE relayId = :relayId AND agentId = :agentId AND kind != 'pagination'
-            ORDER BY CASE WHEN kind = 'event' THEN 1 ELSE 0 END DESC, seq DESC, id DESC LIMIT :keep)""",
+            ORDER BY kind DESC, seq DESC, id DESC LIMIT :keep)""",
     )
     suspend fun trim(
         relayId: String,
@@ -359,6 +454,9 @@ interface ChatDao {
 
     @Query("DELETE FROM chat_records WHERE relayId = :relayId")
     suspend fun clear(relayId: String)
+
+    @Query("DELETE FROM chat_records")
+    suspend fun clearAll()
 }
 
 @Dao
@@ -371,6 +469,12 @@ interface OutboxDao {
 
     @Query("SELECT * FROM outbox WHERE relayId = :relayId ORDER BY createdAt")
     suspend fun all(relayId: String): List<OutboxEntity>
+
+    @Query("SELECT clientMsgId FROM outbox WHERE relayId = :relayId AND agentId = :agentId")
+    suspend fun listClientMsgIds(
+        relayId: String,
+        agentId: String,
+    ): List<String>
 
     @Query("DELETE FROM outbox WHERE clientMsgId = :id")
     suspend fun delete(id: String)
@@ -419,6 +523,12 @@ abstract class DedupDao {
         insert(DedupEntity(key, now))
     }
 
+    @Query("DELETE FROM notification_dedup WHERE `key` = :key AND seenAt < :cutoff")
+    abstract suspend fun removeIfExpired(
+        key: String,
+        cutoff: Long,
+    )
+
     @Volatile
     private var lastPurgeAt: Long = Long.MIN_VALUE
 
@@ -427,10 +537,13 @@ abstract class DedupDao {
         key: String,
         now: Long,
     ): Boolean {
+        val cutoff = now - DEDUP_WINDOW_MS
         val last = lastPurgeAt
         if (last == Long.MIN_VALUE || now < last || now - last >= DEDUP_PURGE_INTERVAL_MS) {
             lastPurgeAt = now
-            purge(now - DEDUP_WINDOW_MS)
+            purge(cutoff)
+        } else {
+            removeIfExpired(key, cutoff)
         }
         return insert(DedupEntity(key, now)) != -1L
     }
@@ -473,6 +586,31 @@ interface HeldDraftDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(item: HeldDraftEntity)
+
+    @Query(
+        """DELETE FROM held_drafts
+           WHERE relayId = :relayId AND agentId = :agentId
+           AND clientMsgId NOT IN (
+               SELECT clientMsgId FROM held_drafts
+               WHERE relayId = :relayId AND agentId = :agentId
+               ORDER BY createdAt DESC, clientMsgId DESC
+               LIMIT :keep
+           )""",
+    )
+    suspend fun trimAgent(
+        relayId: String,
+        agentId: String,
+        keep: Int,
+    )
+
+    @Transaction
+    suspend fun upsertBounded(
+        item: HeldDraftEntity,
+        maxPerAgent: Int,
+    ) {
+        upsert(item)
+        trimAgent(item.relayId, item.agentId, maxPerAgent)
+    }
 
     @Query("UPDATE held_drafts SET lost = :lost WHERE clientMsgId = :clientMsgId")
     suspend fun markLost(

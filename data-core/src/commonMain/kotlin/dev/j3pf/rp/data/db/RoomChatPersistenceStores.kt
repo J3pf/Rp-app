@@ -25,6 +25,43 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 
+const val MAX_PERSISTED_TEXT_CHARS = 65_536
+const val MAX_HELD_DRAFTS_PER_AGENT = 32
+const val MAX_QUEUED_MESSAGES_PER_AGENT = 50
+
+internal fun boundPersistedText(text: String): String {
+    if (text.length <= MAX_PERSISTED_TEXT_CHARS) return text
+    val cut =
+        if (text[MAX_PERSISTED_TEXT_CHARS - 1].isHighSurrogate()) {
+            MAX_PERSISTED_TEXT_CHARS - 1
+        } else {
+            MAX_PERSISTED_TEXT_CHARS
+        }
+    return text.substring(0, cut)
+}
+
+internal fun boundQueueItems(items: List<String>): List<String> =
+    items
+        .take(MAX_QUEUED_MESSAGES_PER_AGENT)
+        .map { boundPersistedText(it) }
+
+private fun trimHeldDraftMapLocked(
+    map: LinkedHashMap<String, HeldDraftRecord>,
+    relayId: String,
+    agentId: String,
+) {
+    val forAgent =
+        map.values.filter { it.relayId == relayId && it.agentId == agentId }
+    if (forAgent.size <= MAX_HELD_DRAFTS_PER_AGENT) return
+    val toEvict =
+        forAgent
+            .sortedWith(compareByDescending<HeldDraftRecord> { it.createdAt }.thenByDescending { it.clientMsgId })
+            .drop(MAX_HELD_DRAFTS_PER_AGENT)
+    for (evicted in toEvict) {
+        map.remove(evicted.clientMsgId)
+    }
+}
+
 // ───────────────────────────── Room Implementations ─────────────────────────────
 
 class RoomDraftStore(
@@ -44,7 +81,7 @@ class RoomDraftStore(
         text: String,
         updatedAt: Long,
     ) {
-        dao.upsert(AgentDraftEntity(relayId, agentId, text, updatedAt))
+        dao.upsert(AgentDraftEntity(relayId, agentId, boundPersistedText(text), updatedAt))
     }
 
     override suspend fun delete(
@@ -74,16 +111,18 @@ class RoomHeldDraftStore(
     override suspend fun get(clientMsgId: String): HeldDraftRecord? = dao.get(clientMsgId)?.toModel()
 
     override suspend fun put(record: HeldDraftRecord) {
-        dao.upsert(
-            HeldDraftEntity(
-                clientMsgId = record.clientMsgId,
-                relayId = record.relayId,
-                agentId = record.agentId,
-                text = record.text,
-                baselineUserMsgCount = record.baselineUserMsgCount,
-                createdAt = record.createdAt,
-                lost = record.lost,
-            ),
+        dao.upsertBounded(
+            item =
+                HeldDraftEntity(
+                    clientMsgId = record.clientMsgId,
+                    relayId = record.relayId,
+                    agentId = record.agentId,
+                    text = boundPersistedText(record.text),
+                    baselineUserMsgCount = record.baselineUserMsgCount,
+                    createdAt = record.createdAt,
+                    lost = record.lost,
+                ),
+            maxPerAgent = MAX_HELD_DRAFTS_PER_AGENT,
         )
     }
 
@@ -201,7 +240,7 @@ class RoomChatQueueStore(
         items: List<String>,
         now: Long,
     ) {
-        dao.replaceForAgent(relayId, agentId, items, now)
+        dao.replaceForAgent(relayId, agentId, boundQueueItems(items), now)
     }
 
     override suspend fun clearAgent(
@@ -238,7 +277,7 @@ class InMemoryDraftStore : DraftStore {
         updatedAt: Long,
     ) {
         lock.withLock {
-            entries[relayId to agentId] = DraftRecord(relayId, agentId, text, updatedAt)
+            entries[relayId to agentId] = DraftRecord(relayId, agentId, boundPersistedText(text), updatedAt)
         }
     }
 
@@ -275,7 +314,11 @@ class InMemoryHeldDraftStore : HeldDraftStore {
     override suspend fun get(clientMsgId: String): HeldDraftRecord? = lock.withLock { entries[clientMsgId] }
 
     override suspend fun put(record: HeldDraftRecord) {
-        lock.withLock { entries[record.clientMsgId] = record }
+        lock.withLock {
+            val bounded = record.copy(text = boundPersistedText(record.text))
+            entries[bounded.clientMsgId] = bounded
+            trimHeldDraftMapLocked(entries, bounded.relayId, bounded.agentId)
+        }
     }
 
     override suspend fun markLost(
@@ -417,11 +460,12 @@ class InMemoryChatQueueStore : ChatQueueStore {
         now: Long,
     ) {
         lock.withLock {
+            val bounded = boundQueueItems(items)
             state.value =
-                if (items.isEmpty()) {
+                if (bounded.isEmpty()) {
                     state.value - (relayId to agentId)
                 } else {
-                    state.value + ((relayId to agentId) to items.toList())
+                    state.value + ((relayId to agentId) to bounded)
                 }
         }
     }
@@ -474,7 +518,7 @@ class KeyValueDraftStore(
         updatedAt: Long,
     ) {
         lock.withLock {
-            cache[relayId to agentId] = DraftRecord(relayId, agentId, text, updatedAt)
+            cache[relayId to agentId] = DraftRecord(relayId, agentId, boundPersistedText(text), updatedAt)
             saveLocked()
         }
     }
@@ -560,7 +604,9 @@ class KeyValueHeldDraftStore(
 
     override suspend fun put(record: HeldDraftRecord) {
         lock.withLock {
-            cache[record.clientMsgId] = record
+            val bounded = record.copy(text = boundPersistedText(record.text))
+            cache[bounded.clientMsgId] = bounded
+            trimHeldDraftMapLocked(cache, bounded.relayId, bounded.agentId)
             saveLocked()
         }
     }
@@ -833,11 +879,12 @@ class KeyValueChatQueueStore(
         now: Long,
     ) {
         lock.withLock {
+            val bounded = boundQueueItems(items)
             val next =
-                if (items.isEmpty()) {
+                if (bounded.isEmpty()) {
                     state.value - (relayId to agentId)
                 } else {
-                    state.value + ((relayId to agentId) to items.toList())
+                    state.value + ((relayId to agentId) to bounded)
                 }
             state.value = next
             saveLocked(next)
