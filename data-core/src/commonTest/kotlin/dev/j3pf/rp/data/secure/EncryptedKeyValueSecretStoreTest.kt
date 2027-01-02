@@ -1,6 +1,7 @@
 package dev.j3pf.rp.data.secure
 
 import dev.j3pf.rp.data.crypto.Aes256Gcm
+import dev.j3pf.rp.data.crypto.AesGcmSecureCrypto
 import dev.j3pf.rp.data.crypto.DEVICE_KEY_TAG
 import dev.j3pf.rp.data.crypto.EncryptedDeviceKeyStore
 import dev.j3pf.rp.data.crypto.loadOrCreateDeviceIdentity
@@ -609,6 +610,90 @@ class EncryptedKeyValueSecretStoreTest {
         assertNull(backing.getString(DEVICE_KEY_TAG))
         assertNull(backing.getString(EncryptedKeyValueSecretStore.K_MACHINE_PINS))
         assertEquals(sampleSession, reopened.current())
+    }
+
+    @Test
+    fun loadAndReloadIfNeededInvokeOnPushKeyChangedWithoutClearingOnTransientError() {
+        val inner = InMemorySecretKeyValueBacking()
+        var locked = false
+        val gated =
+            object : SecretKeyValueBacking {
+                override fun getString(key: String): String? =
+                    if (locked) EncryptedKeyValueSecretStore.TRANSIENT_READ_ERROR_SENTINEL else inner.getString(key)
+
+                override fun putString(
+                    key: String,
+                    value: String,
+                ) = inner.putString(key, value)
+
+                override fun remove(key: String) = inner.remove(key)
+
+                override fun clear() = inner.clear()
+            }
+
+        val initial = EncryptedKeyValueSecretStore(backing = gated)
+        initial.save(sampleSession)
+
+        // Re-opening an already persisted (upgraded) session must mirror pushKey on load()
+        val reopenedEvents = mutableListOf<Pair<String?, String?>>()
+        val reopened =
+            EncryptedKeyValueSecretStore(
+                backing = gated,
+                accessGroup = "team.nse.group",
+                onPushKeyChanged = { pk, grp -> reopenedEvents += pk to grp },
+            )
+        assertEquals(sampleSession, reopened.current())
+        assertEquals(listOf<Pair<String?, String?>>(sampleSession.pushKey to "team.nse.group"), reopenedEvents)
+
+        // Transient error during cold load must NOT clear NSE pushKey, and reloadIfNeeded() must mirror once unlocked
+        locked = true
+        val lockedEvents = mutableListOf<Pair<String?, String?>>()
+        val lockedStore =
+            EncryptedKeyValueSecretStore(
+                backing = gated,
+                accessGroup = "team.nse.group",
+                onPushKeyChanged = { pk, grp -> lockedEvents += pk to grp },
+            )
+        assertNull(lockedStore.current())
+        assertTrue(lockedEvents.isEmpty(), "Transient read error must not invoke onPushKeyChanged(null)")
+
+        locked = false
+        assertEquals(sampleSession, lockedStore.reloadIfNeeded())
+        assertEquals(listOf<Pair<String?, String?>>(sampleSession.pushKey to "team.nse.group"), lockedEvents)
+    }
+
+    @Test
+    fun clearInvokesClearableSecureCryptoClear() {
+        val backing = InMemorySecretKeyValueBacking()
+        var clearCount = 0
+        val store =
+            EncryptedKeyValueSecretStore(
+                backing = backing,
+                cryptoFactory = { masterKey ->
+                    val real = AesGcmSecureCrypto(masterKey)
+                    object : ClearableSecureCrypto {
+                        override fun encrypt(
+                            field: String,
+                            value: String,
+                        ): String = real.encrypt(field, value)
+
+                        override fun decrypt(
+                            field: String,
+                            value: String,
+                        ): String? = real.decrypt(field, value)
+
+                        override fun clear() {
+                            clearCount++
+                            real.clear()
+                        }
+                    }
+                },
+            )
+
+        store.save(sampleSession)
+        assertEquals(0, clearCount)
+        store.clear()
+        assertEquals(1, clearCount)
     }
 }
 

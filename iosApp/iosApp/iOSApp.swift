@@ -11,6 +11,8 @@ import UserNotifications
 struct iOSApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @Environment(\.scenePhase) private var scenePhase
+    @State private var isScreenCaptured = UIScreen.main.isCaptured
+    @State private var isFlagSecureEnabled = Self.readFlagSecureEnabled()
 
     init() {
         KeychainStoreHelper.installBridge()
@@ -26,13 +28,24 @@ struct iOSApp: App {
         WindowGroup {
             ZStack {
                 ContentView()
-                if scenePhase != .active && Self.isFlagSecureEnabled() {
+                if isFlagSecureEnabled && (scenePhase != .active || isScreenCaptured) {
                     PrivacyCoverView()
                         .zIndex(1)
                 }
             }
+            .onOpenURL { url in
+                _ = SharedUi.IosAppScope.shared.handleIncomingUrl(rawUrl: url.absoluteString)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in
+                isScreenCaptured = UIScreen.main.isCaptured
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+                isFlagSecureEnabled = Self.readFlagSecureEnabled()
+            }
         }
         .onChange(of: scenePhase) { newPhase in
+            isFlagSecureEnabled = Self.readFlagSecureEnabled()
+            isScreenCaptured = UIScreen.main.isCaptured
             switch newPhase {
             case .background:
                 SharedUi.IosAppScope.shared.onAppBackgrounded()
@@ -45,7 +58,7 @@ struct iOSApp: App {
     }
 
     /// Reads the `flagSecure` preference written by `KeyValueSettingsStore` (`SettingsKeys.K_FLAG_SECURE`).
-    private static func isFlagSecureEnabled() -> Bool {
+    private static func readFlagSecureEnabled() -> Bool {
         if let raw = UserDefaults.standard.string(forKey: "flagSecure") {
             return raw.caseInsensitiveCompare("true") == .orderedSame
         }
@@ -71,14 +84,15 @@ private struct PrivacyCoverView: View {
     }
 }
 
-/// Remote-notification authorization and token hand-off. Relays the device token to the Kotlin
-/// bridge verbatim as NSData; token conversion, environment, and relay PUT live in
-/// `SharedUi.IosPushRegistrationBridge`. Never log the token or credentials.
-final class AppDelegate: NSObject, UIApplicationDelegate {
+/// Remote-notification authorization, delegate routing, and token hand-off. Relays the device
+/// token to the Kotlin bridge verbatim as NSData; token conversion, environment, retry state,
+/// and relay PUT live in `SharedUi.IosPushRegistrationBridge`. Never log tokens or credentials.
+final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     private static let pushLogger = Logger(subsystem: "dev.j3pf.rp.iosApp", category: "push")
     private var networkMonitor: NWPathMonitor?
     private let networkQueue = DispatchQueue(label: "dev.j3pf.rp.network")
     private var memoryWarningObserver: NSObjectProtocol?
+    private var isRequestingNotificationAuth = false
 
     deinit {
         networkMonitor?.cancel()
@@ -89,7 +103,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
     func application(
         _ application: UIApplication,
-        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         memoryWarningObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,
@@ -99,40 +113,82 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             MainViewControllerKt.notifyIosMemoryWarning()
         }
         startNetworkMonitor()
+
         let center = UNUserNotificationCenter.current()
+        center.delegate = self
+
+        SharedUi.IosPushRegistrationBridge.shared.configureNotificationAuthorization { [weak self] in
+            self?.requestNotificationAuthorizationIfNeeded()
+        }
+
+        // Defer `requestAuthorization` until after onboarding/pairing; only register immediately
+        // when the user has already granted notification permission in a prior session.
         center.getNotificationSettings { settings in
-            if settings.authorizationStatus == .notDetermined {
-                center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
-                    if let error {
-                        let nsError = error as NSError
-                        Self.pushLogger.error(
-                            "Notification authorization failed (domain=\(nsError.domain, privacy: .public), code=\(nsError.code, privacy: .public))"
-                        )
-                    } else {
-                        Self.pushLogger.info("Notification authorization completed (granted=\(granted, privacy: .public))")
-                    }
-                    DispatchQueue.main.async {
-                        application.registerForRemoteNotifications()
-                    }
-                }
-            } else {
+            switch settings.authorizationStatus {
+            case .authorized, .provisional, .ephemeral:
                 DispatchQueue.main.async {
                     application.registerForRemoteNotifications()
                 }
+            default:
+                break
             }
         }
         return true
     }
 
+    func requestNotificationAuthorizationIfNeeded() {
+        DispatchQueue.main.async {
+            guard !self.isRequestingNotificationAuth else { return }
+            let center = UNUserNotificationCenter.current()
+            center.getNotificationSettings { settings in
+                switch settings.authorizationStatus {
+                case .authorized, .provisional, .ephemeral:
+                    DispatchQueue.main.async {
+                        UIApplication.shared.registerForRemoteNotifications()
+                    }
+                case .notDetermined:
+                    DispatchQueue.main.async {
+                        guard !self.isRequestingNotificationAuth else { return }
+                        self.isRequestingNotificationAuth = true
+                        center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
+                            DispatchQueue.main.async {
+                                self.isRequestingNotificationAuth = false
+                                if let error {
+                                    let nsError = error as NSError
+                                    Self.pushLogger.error(
+                                        "Notification authorization failed (domain=\(nsError.domain, privacy: .public), code=\(nsError.code, privacy: .public))"
+                                    )
+                                } else {
+                                    Self.pushLogger.info(
+                                        "Notification authorization completed (granted=\(granted, privacy: .public))"
+                                    )
+                                }
+                                if granted {
+                                    UIApplication.shared.registerForRemoteNotifications()
+                                }
+                            }
+                        }
+                    }
+                default:
+                    break
+                }
+            }
+        }
+    }
+
     func application(
         _ application: UIApplication,
-        didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data,
+        didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
     ) {
-        SharedUi.IosPushRegistrationBridge.shared.register(apnsToken: deviceToken) { _, error in
+        SharedUi.IosPushRegistrationBridge.shared.register(apnsToken: deviceToken) { result, error in
             if let error {
                 let nsError = error as NSError
                 Self.pushLogger.error(
                     "APNs token hand-off failed (domain=\(nsError.domain, privacy: .public), code=\(nsError.code, privacy: .public))"
+                )
+            } else if result?.boolValue != true {
+                Self.pushLogger.warning(
+                    "APNs token registration did not succeed yet; pending token will retry on foreground/session availability"
                 )
             }
         }
@@ -140,12 +196,48 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
     func application(
         _ application: UIApplication,
-        didFailToRegisterForRemoteNotificationsWithError error: Error,
+        didFailToRegisterForRemoteNotificationsWithError error: Error
     ) {
         let nsError = error as NSError
         Self.pushLogger.error(
             "APNs remote notification registration failed (domain=\(nsError.domain, privacy: .public), code=\(nsError.code, privacy: .public))"
         )
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        let content = notification.request.content
+        let info = content.userInfo
+        let kind = (info["rp_push_kind"] as? String) ?? (info["k"] as? String)
+        if kind == "cancel" || (content.title.isEmpty && content.body.isEmpty) {
+            completionHandler([])
+            return
+        }
+        if kind == "settled" {
+            completionHandler([.banner, .list])
+            return
+        }
+        completionHandler([.banner, .list, .sound])
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let info = response.notification.request.content.userInfo
+        let kind = (info["rp_push_kind"] as? String) ?? (info["k"] as? String)
+        let promptId =
+            (info["rp_prompt_id"] as? String)
+                ?? (kind == "prompt" ? (info["aps-collapse-id"] as? String) : nil)
+        let agentId = info["rp_agent_id"] as? String
+        DispatchQueue.main.async {
+            SharedUi.IosAppScope.shared.handleNotificationTap(promptId: promptId, agentId: agentId)
+        }
+        completionHandler()
     }
 
     private func startNetworkMonitor() {
@@ -266,7 +358,7 @@ private enum KeychainStoreHelper {
             },
             onRemove: { key, accessGroup in
                 deleteItem(account: key, accessGroup: accessGroup)
-            },
+            }
         )
     }
 
@@ -288,9 +380,12 @@ private enum KeychainStoreHelper {
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
+        #if targetEnvironment(simulator)
         if status == missingEntitlementStatus, accessGroup != nil {
+            logger.error("Keychain read missing entitlement (-34018) on simulator; falling back to default access group")
             return readString(account: account, accessGroup: nil)
         }
+        #endif
         switch status {
         case errSecSuccess:
             guard let data = item as? Data else {
@@ -321,9 +416,12 @@ private enum KeychainStoreHelper {
             addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
             status = SecItemAdd(addQuery as CFDictionary, nil)
         }
+        #if targetEnvironment(simulator)
         if status == missingEntitlementStatus, accessGroup != nil {
+            logger.error("Keychain write missing entitlement (-34018) on simulator; falling back to default access group")
             return writeString(account: account, value: value, accessGroup: nil)
         }
+        #endif
         if status != errSecSuccess {
             logger.error("Keychain write failed with OSStatus=\(status, privacy: .public)")
             return false
@@ -334,10 +432,13 @@ private enum KeychainStoreHelper {
     private static func deleteItem(account: String, accessGroup: String?) {
         let query = baseQuery(account: account, accessGroup: accessGroup)
         let status = SecItemDelete(query as CFDictionary)
+        #if targetEnvironment(simulator)
         if status == missingEntitlementStatus, accessGroup != nil {
+            logger.error("Keychain delete missing entitlement (-34018) on simulator; falling back to default access group")
             deleteItem(account: account, accessGroup: nil)
             return
         }
+        #endif
         if status != errSecSuccess && status != errSecItemNotFound {
             logger.error("Keychain delete failed with OSStatus=\(status, privacy: .public)")
         }

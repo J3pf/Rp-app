@@ -102,6 +102,15 @@ class InMemorySecretKeyValueBacking : SecretKeyValueBacking {
 }
 
 /**
+ * Optional [SecureCrypto] extension allowing callers (such as [EncryptedKeyValueSecretStore])
+ * to zeroize in-memory key material on logout or master-key reset without depending on concrete
+ * platform cipher classes.
+ */
+interface ClearableSecureCrypto : SecureCrypto {
+    fun clear()
+}
+
+/**
  * Platform-neutral [SecretStore] implementation that encrypts each [Session] field with
  * field-scoped AEAD associated data (`relayId`, `relayUrl`, `relayName`, `deviceId`,
  * `deviceToken`, `pushKey`) via [SecureCrypto] and persists the ciphertext in [backing]
@@ -133,7 +142,10 @@ class EncryptedKeyValueSecretStore(
     private fun clearCachedCrypto() {
         val prev = cachedCrypto
         cachedCrypto = null
-        (prev as? AesGcmSecureCrypto)?.clear()
+        when (prev) {
+            is ClearableSecureCrypto -> prev.clear()
+            is AesGcmSecureCrypto -> prev.clear()
+        }
     }
 
     private fun getOrCreateCrypto(): SecureCrypto {
@@ -354,14 +366,19 @@ class EncryptedKeyValueSecretStore(
 
     private fun load(): Session? {
         lastLoadTransientError = false
-        return when (val v2Res = backing.read(K_SESSION_V2)) {
-            is SecretReadResult.TransientError -> {
-                lastLoadTransientError = true
-                null
+        val loaded =
+            when (val v2Res = backing.read(K_SESSION_V2)) {
+                is SecretReadResult.TransientError -> {
+                    lastLoadTransientError = true
+                    null
+                }
+                is SecretReadResult.Found -> loadV2(v2Res.value)
+                SecretReadResult.NotFound -> loadLegacy()
             }
-            is SecretReadResult.Found -> loadV2(v2Res.value)
-            SecretReadResult.NotFound -> loadLegacy()
+        if (loaded != null) {
+            runCatching { onPushKeyChanged(loaded.pushKey, accessGroup) }
         }
+        return loaded
     }
 
     private fun loadV2(rawCiphertext: String): Session? {

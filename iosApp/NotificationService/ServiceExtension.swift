@@ -5,19 +5,22 @@ import UserNotifications
 
 // RemotePi Notification Service Extension (NSE).
 //
-// Contract (O2 app-bridge <-> NSE boundary, relay v0.7.0, O1 Move 3):
+// Contract (O2 app-bridge <-> NSE boundary, relay v0.7.0+, Protocol v2 enc1):
 // - Payload is the OPAQUE {k, n, c} envelope verbatim (k = push kind, n = 12-byte Base64 nonce,
 //   c = Base64 ciphertext || 16-byte GCM tag); `aps.mutable-content` = 1.
-// - Decrypt: AES-256-GCM, AAD = ASCII "rp1"; key = the 32-byte Base64 `pushKey` fetched from the
-//   iOS Keychain ACCESS GROUP shared by app and NSE (entitlements, S12-reserved plumbing).
-// - `aps-collapse-id` = promptId (relay clamps to 64 B); dedupe by promptId is registered BEFORE
-//   the mute filter (Android-pinned order).
+// - Decrypt: AES-256-GCM, AAD = ASCII "rp1"; key = the 32-byte Base64 `pushKey` fetched fresh
+//   from the shared iOS Keychain ACCESS GROUP on every delivery so logout takes immediate effect.
+// - Optional `enc1` inner sealing uses derived per-machine symmetric keys mirrored in
+//   `rp_nse_e2e_keys` (the device private ECDH key `rp_device_e2e` stays isolated in the main
+//   app's private Keychain group), enforcing `rp_nse_strict_e2e`, `rp_nse_pinned_fingerprint`,
+//   and `rp_nse_machine_pins` fail-closed.
+// - Dedupe is kind-scoped and registered BEFORE the mute filter (Android-pinned order).
 // - The NSE must NOT: re-register tokens, transform the envelope beyond the contract, log
-//   ciphertext or key material, or assume any FCM budget (APNs path: relay final JSON <= 4041 B,
-//   body budget 2900 B).
+//   ciphertext or key material, or assume any FCM budget.
 final class NotificationService: UNNotificationServiceExtension {
     private static let aad = Data("rp1".utf8)
     private static let keychainService = "dev.j3pf.rp.secrets"
+    private static let missingEntitlementStatus: OSStatus = -34018
     private static let sharedAccessGroup: String? = {
         guard
             let raw = Bundle.main.object(forInfoDictionaryKey: "RPKeychainAccessGroup") as? String,
@@ -28,34 +31,58 @@ final class NotificationService: UNNotificationServiceExtension {
         }
         return raw
     }()
+
     private static let pushKeyAccount = "rp_nse_push_key"
     private static let mutedAgentsAccount = "rp_nse_muted_agents"
     private static let criticalAlwaysAccount = "rp_nse_critical_always"
-    // Optional NSE-scoped E2E accounts (populated only if the host app opts in to mirroring
-    // per-machine enc1 push keys into the shared NSE Keychain group; main app keeps rp_device_e2e
-    // isolated in its app-private Keychain group by default, in which case NSE fails closed).
     private static let enc1KeysAccount = "rp_nse_e2e_keys"
-    private static let enc1DeviceKeyAccount = "rp_nse_device_e2e"
-    private static let enc1MachinePubkeysAccount = "rp_nse_machine_pubkeys"
-    private static let enc1HkdfInfo = Data("rp-e2e-v1".utf8)
+    private static let enc1StrictE2eAccount = "rp_nse_strict_e2e"
+    private static let enc1PinnedFingerprintAccount = "rp_nse_pinned_fingerprint"
+    private static let enc1MachinePinsAccount = "rp_nse_machine_pins"
+
     private static let enc1KeyIdLength = 22
-    private static let maxSeenPromptIds = 256
+    private static let maxSeenDedupeKeys = 256
+    private static let knownKinds: Set<String> = [
+        "prompt",
+        "settled",
+        "terminal_wait",
+        "error",
+        "test",
+        "cancel",
+    ]
+    private static let promptContextFields = [
+        "happening",
+        "done",
+        "risk",
+        "recommendation",
+        "ifUnanswered",
+    ]
+
     private static let dedupeLock = NSLock()
-    private static var seenPromptIds = Set<String>()
-    private static var seenPromptOrder = [String]()
-    private static let keyCacheLock = NSLock()
-    private static var cachedPushKeyB64: String?
+    private static var seenDedupeKeys = Set<String>()
+    private static var seenDedupeOrder = [String]()
 
     private let handlerLock = NSLock()
     private var contentHandler: ((UNNotificationContent) -> Void)?
-    private var bestAttemptContent: UNMutableNotificationContent?
+    private var fallbackContent: UNNotificationContent?
+
+    private func publishFallback(_ content: UNNotificationContent) {
+        let immutable = (content.copy() as? UNNotificationContent) ?? content
+        handlerLock.lock()
+        if contentHandler != nil {
+            fallbackContent = immutable
+        }
+        handlerLock.unlock()
+    }
 
     private func deliver(_ content: UNNotificationContent) {
+        let immutable = (content.copy() as? UNNotificationContent) ?? content
         handlerLock.lock()
         let handler = contentHandler
         contentHandler = nil
+        fallbackContent = nil
         handlerLock.unlock()
-        handler?(content)
+        handler?(immutable)
     }
 
     private static func silence(_ content: UNMutableNotificationContent) {
@@ -67,204 +94,395 @@ final class NotificationService: UNNotificationServiceExtension {
         content.interruptionLevel = .passive
     }
 
+    private static func makeDraft(from request: UNNotificationRequest) -> UNMutableNotificationContent {
+        let draft = (request.content.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()
+        draft.userInfo = request.content.userInfo
+        return draft
+    }
+
     override func didReceive(
         _ request: UNNotificationRequest,
-        withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void,
+        withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void
     ) {
-        let best = (request.content.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()
-        best.userInfo = request.content.userInfo
+        // Store a clean immutable snapshot for timeout fallback; mutate only local `draft` below.
+        let initialFallback = (request.content.copy() as? UNNotificationContent) ?? request.content
         handlerLock.lock()
         self.contentHandler = contentHandler
-        self.bestAttemptContent = best
+        self.fallbackContent = initialFallback
         handlerLock.unlock()
 
+        let draft = Self.makeDraft(from: request)
+        let rawKind = request.content.userInfo["k"] as? String
+
         guard
-            let k = request.content.userInfo["k"] as? String,
+            let k = rawKind,
+            Self.knownKinds.contains(k),
             let nonceB64 = request.content.userInfo["n"] as? String,
             let cipherB64 = request.content.userInfo["c"] as? String,
-            let plaintext = Self.decryptWithCachedPushKey(nonceB64: nonceB64, cipherB64: cipherB64),
+            let plaintext = Self.decryptWithFreshPushKey(nonceB64: nonceB64, cipherB64: cipherB64),
             let outerJson = (try? JSONSerialization.jsonObject(with: Data(plaintext.utf8))) as? [String: Any]
         else {
-            deliver(best)
+            if rawKind == "cancel" || (rawKind != nil && !Self.knownKinds.contains(rawKind!)) {
+                Self.silence(draft)
+                deliver(draft)
+                return
+            }
+            deliver(draft)
             return
         }
 
+        let pinnedFingerprint = Self.readPinnedFingerprint()
+        let machinePins = Self.readMachinePins()
+        let strictE2e = Self.readStrictE2e()
+
         let json: [String: Any]
-        if outerJson["enc"] != nil {
-            if let sealed = outerJson["enc"] as? [String: Any],
-               let opened = Self.openSealedPush(enc: sealed)
+        if let rawEnc = outerJson["enc"], !(rawEnc is NSNull) {
+            if let sealed = rawEnc as? [String: Any],
+               let opened = Self.openSealedPush(
+                   enc: sealed,
+                   pinnedFingerprint: pinnedFingerprint,
+                   machinePins: machinePins
+               )
             {
                 json = opened
             } else {
-                handleSealedFallback(kind: k, outerJson: outerJson, request: request, best: best)
+                handleSealedFallback(kind: k, outerJson: outerJson, request: request, draft: draft)
                 return
             }
         } else {
+            if k == "prompt" {
+                let explicitOuterMachine = Self.strictNonEmptyString(outerJson["machineId"])
+                let agentOuterMachine = Self.machinePrefix(ofAgentId: Self.strictNonEmptyString(outerJson["agentId"]))
+                let isPinnedMachine =
+                    (explicitOuterMachine.map { machinePins[$0] != nil } ?? false)
+                    || (agentOuterMachine.map { machinePins[$0] != nil } ?? false)
+                let requiresStrictPrompt = strictE2e || isPinnedMachine
+                if requiresStrictPrompt {
+                    let machineDisagrees =
+                        explicitOuterMachine != nil
+                        && agentOuterMachine != nil
+                        && explicitOuterMachine != agentOuterMachine
+                    let isRedacted = Self.strictBool(outerJson["redacted"]) == true
+                    if machineDisagrees
+                        || !isRedacted
+                        || Self.hasForbiddenRedactedPromptPushContent(outerJson)
+                    {
+                        handleSealedFallback(kind: k, outerJson: outerJson, request: request, draft: draft)
+                        return
+                    }
+                }
+            }
             json = outerJson
         }
 
         let promptId =
-            (json["promptId"] as? String)
-                ?? (outerJson["promptId"] as? String)
-                ?? (request.content.userInfo["aps-collapse-id"] as? String)
-        let agentId = (json["agentId"] as? String) ?? (outerJson["agentId"] as? String)
-        if k != "cancel" {
-            if let promptId, !promptId.isEmpty {
-                // Register promptId dedupe BEFORE the mute filter (Android-pinned order).
-                if !Self.markFirstSeen(promptId: promptId) {
-                    Self.silence(best)
-                    deliver(best)
-                    return
-                }
-            }
+            Self.strictNonEmptyString(json["promptId"])
+                ?? Self.strictNonEmptyString(outerJson["promptId"])
+                ?? Self.strictNonEmptyString(request.content.userInfo["aps-collapse-id"])
+        let agentId =
+            Self.strictNonEmptyString(json["agentId"])
+                ?? Self.strictNonEmptyString(outerJson["agentId"])
 
-            let danger = (json["danger"] as? String) ?? (outerJson["danger"] as? String)
-            if let agentId, Self.isMuted(agentId: agentId, isCritical: danger == "high") {
-                Self.silence(best)
-                deliver(best)
+        if k == "cancel" {
+            handleCancel(promptId: promptId, draft: draft)
+            return
+        }
+
+        // Register kind-scoped dedupe BEFORE the mute filter (Android-pinned order).
+        if let dedupeKey = Self.dedupeKey(
+            kind: k,
+            json: json,
+            outerJson: outerJson,
+            promptId: promptId,
+            agentId: agentId,
+            request: request
+        ) {
+            if !Self.markFirstSeen(key: dedupeKey) {
+                Self.silence(draft)
+                deliver(draft)
                 return
             }
         }
 
-        let machineName = ((json["machineName"] as? String)?.isEmpty == false ? (json["machineName"] as? String) : nil) ?? "RP"
-        let agentLabel = ((json["agentLabel"] as? String)?.isEmpty == false ? (json["agentLabel"] as? String) : nil) ?? "agent"
-        best.title = "\(machineName) · \(agentLabel)"
+        let danger = Self.strictNonEmptyString(json["danger"]) ?? Self.strictNonEmptyString(outerJson["danger"])
+        if let agentId, Self.isMuted(agentId: agentId, isCritical: danger == "high") {
+            Self.silence(draft)
+            deliver(draft)
+            return
+        }
 
-        let redacted = (json["redacted"] as? Bool) == true
-        let titleText = redacted ? nil : Self.cleanPreview((json["title"] as? String))
-        let previewText = redacted ? nil : Self.cleanPreview((json["preview"] as? String))
-        let messageText = redacted ? nil : Self.cleanPreview((json["message"] as? String))
-        let detailText = redacted ? nil : Self.cleanPreview((json["detail"] as? String))
+        Self.stampRoutingMetadata(draft: draft, kind: k, promptId: promptId, agentId: agentId)
+
+        let redacted = Self.strictBool(json["redacted"]) == true
+        let machineName = Self.cleanPreview(json["machineName"] as? String, maxLen: 60) ?? "RP"
+        let agentLabel = Self.cleanPreview(json["agentLabel"] as? String, maxLen: 60) ?? "agent"
+        draft.title = "\(machineName) · \(agentLabel)"
+        draft.subtitle = ""
+
+        let titleText = redacted ? nil : Self.cleanPreview(json["title"] as? String)
+        let previewText = redacted ? nil : Self.cleanPreview(json["preview"] as? String)
+        let messageText = redacted ? nil : Self.cleanPreview(json["message"] as? String)
+        let detailText = redacted ? nil : Self.cleanPreview(json["detail"] as? String)
 
         switch k {
         case "prompt":
             if let titleText, !titleText.isEmpty, let messageText, !messageText.isEmpty {
-                best.body = "\(titleText)\n\(messageText)"
+                draft.body = "\(titleText)\n\(messageText)"
             } else {
-                best.body = titleText ?? messageText ?? "Acción requerida"
+                draft.body = titleText ?? messageText ?? "Acción requerida"
             }
         case "settled":
-            best.body = previewText ?? messageText ?? "Terminado"
+            draft.body = previewText ?? messageText ?? "Terminado"
         case "terminal_wait":
             if let titleText, !titleText.isEmpty {
-                best.body = "Esperando en la terminal: \(titleText)"
+                draft.body = "Esperando en la terminal: \(titleText)"
             } else {
-                best.body = "Esperando en la terminal"
+                draft.body = "Esperando en la terminal"
             }
         case "error":
-            best.body = detailText ?? messageText ?? titleText ?? "Error en el agente"
+            draft.body = detailText ?? messageText ?? titleText ?? "Error en el agente"
         case "test":
-            best.title = titleText ?? "RemotePi"
-            best.body = messageText ?? previewText ?? "Notificación de prueba"
-        case "cancel":
-            handleCancel(promptId: promptId, best: best)
-            return
+            draft.title = titleText ?? "RemotePi"
+            draft.subtitle = ""
+            draft.body = messageText ?? previewText ?? "Notificación de prueba"
         default:
-            best.body = titleText ?? previewText ?? messageText ?? best.body
+            Self.silence(draft)
+            deliver(draft)
+            return
         }
 
-        if let agentId, !agentId.isEmpty {
-            best.threadIdentifier = "rp.agent.\(agentId)"
+        if let agentId {
+            draft.threadIdentifier = "rp.agent.\(agentId)"
         }
 
-        deliver(best)
-    }
-
-    private func handleCancel(promptId: String?, best: UNMutableNotificationContent) {
-        Self.silence(best)
-        if let promptId, !promptId.isEmpty {
-            let center = UNUserNotificationCenter.current()
-            center.removeDeliveredNotifications(withIdentifiers: [promptId])
-            center.removePendingNotificationRequests(withIdentifiers: [promptId])
-            center.getDeliveredNotifications { notifications in
-                let matchingIds = notifications
-                    .filter { notification in
-                        let collapseId = notification.request.content.userInfo["aps-collapse-id"] as? String
-                        return notification.request.identifier == promptId || collapseId == promptId
-                    }
-                    .map(\.request.identifier)
-                if !matchingIds.isEmpty {
-                    center.removeDeliveredNotifications(withIdentifiers: matchingIds)
-                }
-                self.deliver(best)
+        if k == "prompt", let agentId {
+            publishFallback(draft)
+            removePriorSettledNotifications(forAgentId: agentId) {
+                self.deliver(draft)
             }
             return
         }
-        deliver(best)
+
+        deliver(draft)
+    }
+
+    private func handleCancel(promptId: String?, draft: UNMutableNotificationContent) {
+        Self.silence(draft)
+        publishFallback(draft)
+        guard let promptId, !promptId.isEmpty else {
+            deliver(draft)
+            return
+        }
+
+        let center = UNUserNotificationCenter.current()
+        center.removeDeliveredNotifications(withIdentifiers: [promptId])
+        center.removePendingNotificationRequests(withIdentifiers: [promptId])
+        center.getDeliveredNotifications { notifications in
+            let matchingIds = notifications
+                .filter { notification in
+                    let info = notification.request.content.userInfo
+                    let storedPromptId = info["rp_prompt_id"] as? String
+                    let collapseId = info["aps-collapse-id"] as? String
+                    return notification.request.identifier == promptId
+                        || storedPromptId == promptId
+                        || collapseId == promptId
+                }
+                .map(\.request.identifier)
+            if !matchingIds.isEmpty {
+                center.removeDeliveredNotifications(withIdentifiers: matchingIds)
+            }
+            self.deliver(draft)
+        }
+    }
+
+    private func removePriorSettledNotifications(
+        forAgentId agentId: String,
+        completion: @escaping () -> Void
+    ) {
+        let center = UNUserNotificationCenter.current()
+        center.getDeliveredNotifications { notifications in
+            let settledIds = notifications
+                .filter { notification in
+                    let info = notification.request.content.userInfo
+                    let storedAgentId = info["rp_agent_id"] as? String
+                    let kind = (info["rp_push_kind"] as? String) ?? (info["k"] as? String)
+                    return storedAgentId == agentId && kind == "settled"
+                }
+                .map(\.request.identifier)
+            if !settledIds.isEmpty {
+                center.removeDeliveredNotifications(withIdentifiers: settledIds)
+            }
+            completion()
+        }
     }
 
     /// Fail-closed handler for `enc1` sealed push envelopes when NSE cannot unseal `json["enc"]`
-    /// (for example because the device P-256 identity remains isolated in the app-private Keychain
-    /// group, or a machine key is unavailable). Never leaks raw JSON and still honors dedupe/mute
-    /// filters whenever outer routing metadata is present.
+    /// or when strict E2E rejects an unsealed/downgraded prompt. Never leaks raw JSON and still
+    /// honors kind-scoped dedupe, mute filters, cancel matching, and settled cleanup.
     private func handleSealedFallback(
         kind: String,
         outerJson: [String: Any],
         request: UNNotificationRequest,
-        best: UNMutableNotificationContent
+        draft: UNMutableNotificationContent
     ) {
-        let promptId = (outerJson["promptId"] as? String) ?? (request.content.userInfo["aps-collapse-id"] as? String)
-        let agentId = outerJson["agentId"] as? String
-
-        if kind == "cancel" {
-            handleCancel(promptId: promptId, best: best)
+        guard Self.knownKinds.contains(kind) else {
+            Self.silence(draft)
+            deliver(draft)
             return
         }
 
-        if let promptId, !promptId.isEmpty {
-            if !Self.markFirstSeen(promptId: promptId) {
-                Self.silence(best)
-                deliver(best)
+        let promptId =
+            Self.strictNonEmptyString(outerJson["promptId"])
+                ?? Self.strictNonEmptyString(request.content.userInfo["aps-collapse-id"])
+        let agentId = Self.strictNonEmptyString(outerJson["agentId"])
+
+        if kind == "cancel" {
+            handleCancel(promptId: promptId, draft: draft)
+            return
+        }
+
+        if let dedupeKey = Self.dedupeKey(
+            kind: kind,
+            json: outerJson,
+            outerJson: outerJson,
+            promptId: promptId,
+            agentId: agentId,
+            request: request
+        ) {
+            if !Self.markFirstSeen(key: dedupeKey) {
+                Self.silence(draft)
+                deliver(draft)
                 return
             }
         }
 
-        let danger = outerJson["danger"] as? String
-        if let agentId, !agentId.isEmpty, Self.isMuted(agentId: agentId, isCritical: danger == "high") {
-            Self.silence(best)
-            deliver(best)
+        let danger = Self.strictNonEmptyString(outerJson["danger"])
+        if let agentId, Self.isMuted(agentId: agentId, isCritical: danger == "high") {
+            Self.silence(draft)
+            deliver(draft)
             return
         }
+
+        Self.stampRoutingMetadata(draft: draft, kind: kind, promptId: promptId, agentId: agentId)
 
         let outerMachine = Self.cleanPreview(outerJson["machineName"] as? String, maxLen: 60)
         let outerAgent = Self.cleanPreview(outerJson["agentLabel"] as? String, maxLen: 60)
         let encryptedLabel = (kind == "prompt") ? "Nueva solicitud cifrada" : "Notificación cifrada"
 
         if let outerMachine, !outerMachine.isEmpty, let outerAgent, !outerAgent.isEmpty {
-            best.title = "\(outerMachine) · \(outerAgent)"
-            best.subtitle = encryptedLabel
+            draft.title = "\(outerMachine) · \(outerAgent)"
+            draft.subtitle = encryptedLabel
         } else {
-            best.title = encryptedLabel
-            best.subtitle = ""
+            draft.title = encryptedLabel
+            draft.subtitle = ""
         }
-        best.body = (kind == "prompt") ? "Abre RP para ver y responder" : "Abre RP para ver el contenido"
+        draft.body = (kind == "prompt") ? "Abre RP para ver y responder" : "Abre RP para ver el contenido"
 
-        if let agentId, !agentId.isEmpty {
-            best.threadIdentifier = "rp.agent.\(agentId)"
+        if let agentId {
+            draft.threadIdentifier = "rp.agent.\(agentId)"
         }
 
-        deliver(best)
+        if kind == "prompt", let agentId {
+            publishFallback(draft)
+            removePriorSettledNotifications(forAgentId: agentId) {
+                self.deliver(draft)
+            }
+            return
+        }
+
+        deliver(draft)
     }
 
     override func serviceExtensionTimeWillExpire() {
         handlerLock.lock()
-        let best = bestAttemptContent
+        let handler = contentHandler
+        let fallback = fallbackContent
+        contentHandler = nil
+        fallbackContent = nil
         handlerLock.unlock()
-        if let best {
-            deliver(best)
+        if let fallback {
+            handler?(fallback)
         }
     }
 
-    private static func markFirstSeen(promptId: String) -> Bool {
+    private static func stampRoutingMetadata(
+        draft: UNMutableNotificationContent,
+        kind: String,
+        promptId: String?,
+        agentId: String?
+    ) {
+        draft.userInfo["rp_push_kind"] = kind
+        if let promptId, !promptId.isEmpty {
+            draft.userInfo["rp_prompt_id"] = promptId
+        }
+        if let agentId, !agentId.isEmpty {
+            draft.userInfo["rp_agent_id"] = agentId
+        }
+    }
+
+    private static func dedupeKey(
+        kind: String,
+        json: [String: Any],
+        outerJson: [String: Any],
+        promptId: String?,
+        agentId: String?,
+        request: UNNotificationRequest
+    ) -> String? {
+        let pushId =
+            strictNonEmptyString(json["pushId"])
+                ?? strictNonEmptyString(outerJson["pushId"])
+                ?? strictNonEmptyString(request.content.userInfo["pushId"])
+
+        switch kind {
+        case "prompt":
+            if let promptId, !promptId.isEmpty { return "prompt:\(promptId)" }
+            if let pushId { return "prompt:\(pushId)" }
+            return nil
+        case "settled":
+            if let pushId { return "settled:\(pushId)" }
+            let preview = strictNonEmptyString(json["preview"]) ?? ""
+            let message = strictNonEmptyString(json["message"]) ?? ""
+            let nonceDisambiguator = (preview.isEmpty && message.isEmpty)
+                ? (strictNonEmptyString(request.content.userInfo["n"]) ?? "")
+                : ""
+            return "settled:\(stableHash([agentId ?? "", preview, message, nonceDisambiguator]))"
+        case "error", "terminal_wait":
+            if let pushId { return "\(kind):\(pushId)" }
+            let detail = strictNonEmptyString(json["detail"]) ?? ""
+            let title = strictNonEmptyString(json["title"]) ?? ""
+            let message = strictNonEmptyString(json["message"]) ?? ""
+            let nonceDisambiguator = (detail.isEmpty && title.isEmpty && message.isEmpty)
+                ? (strictNonEmptyString(request.content.userInfo["n"]) ?? "")
+                : ""
+            return "\(kind):\(stableHash([agentId ?? "", detail, title, message, nonceDisambiguator]))"
+        case "test":
+            let testId =
+                pushId
+                    ?? strictNonEmptyString(json["id"])
+                    ?? strictNonEmptyString(outerJson["id"])
+                    ?? strictNonEmptyString(request.content.userInfo["aps-collapse-id"])
+            return testId.map { "test:\($0)" }
+        default:
+            return nil
+        }
+    }
+
+    private static func stableHash(_ parts: [String]) -> String {
+        let joined = parts.joined(separator: "\u{1F}")
+        let digest = SHA256.hash(data: Data(joined.utf8))
+        return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func markFirstSeen(key: String) -> Bool {
         dedupeLock.lock()
         defer { dedupeLock.unlock() }
-        guard seenPromptIds.insert(promptId).inserted else {
+        guard seenDedupeKeys.insert(key).inserted else {
             return false
         }
-        seenPromptOrder.append(promptId)
-        while seenPromptOrder.count > maxSeenPromptIds {
-            let evicted = seenPromptOrder.removeFirst()
-            seenPromptIds.remove(evicted)
+        seenDedupeOrder.append(key)
+        while seenDedupeOrder.count > maxSeenDedupeKeys {
+            let evicted = seenDedupeOrder.removeFirst()
+            seenDedupeKeys.remove(evicted)
         }
         return true
     }
@@ -302,36 +520,20 @@ final class NotificationService: UNNotificationServiceExtension {
         return String(cleaned.prefix(maxLen)) + "…"
     }
 
-    private static func decryptWithCachedPushKey(
+    private static func decryptWithFreshPushKey(
         nonceB64: String,
         cipherB64: String
     ) -> String? {
-        keyCacheLock.lock()
-        let cached = cachedPushKeyB64
-        keyCacheLock.unlock()
-
-        if let cached,
-           let plaintext = decryptEnvelope(pushKeyB64: cached, nonceB64: nonceB64, cipherB64: cipherB64)
-        {
-            return plaintext
-        }
-
-        // Cache miss or decrypt failure (e.g. key rotation): invalidate, re-read Keychain once, and retry once.
-        let fresh = readKeychainString(account: pushKeyAccount)
-        keyCacheLock.lock()
-        cachedPushKeyB64 = fresh
-        keyCacheLock.unlock()
-
-        guard let fresh, fresh != cached else {
+        guard let pushKeyB64 = readKeychainString(account: pushKeyAccount), !pushKeyB64.isEmpty else {
             return nil
         }
-        return decryptEnvelope(pushKeyB64: fresh, nonceB64: nonceB64, cipherB64: cipherB64)
+        return decryptEnvelope(pushKeyB64: pushKeyB64, nonceB64: nonceB64, cipherB64: cipherB64)
     }
 
     private static func decryptEnvelope(
         pushKeyB64: String,
         nonceB64: String,
-        cipherB64: String,
+        cipherB64: String
     ) -> String? {
         guard
             let keyData = Data(base64Encoded: pushKeyB64),
@@ -353,7 +555,7 @@ final class NotificationService: UNNotificationServiceExtension {
             let decrypted = try? AES.GCM.open(
                 sealedBox,
                 using: SymmetricKey(data: keyData),
-                authenticating: aad,
+                authenticating: aad
             )
         else {
             return nil
@@ -361,21 +563,33 @@ final class NotificationService: UNNotificationServiceExtension {
         return String(data: decrypted, encoding: .utf8)
     }
 
-    private static func openSealedPush(enc: [String: Any]) -> [String: Any]? {
-        if let schemaVersion = enc["s"] {
-            guard
-                let number = schemaVersion as? NSNumber,
-                CFGetTypeID(number) != CFBooleanGetTypeID(),
-                number.intValue == 1,
-                number.doubleValue == 1.0
-            else {
-                return nil
-            }
+    private static func openSealedPush(
+        enc: [String: Any],
+        pinnedFingerprint: String?,
+        machinePins: [String: String]
+    ) -> [String: Any]? {
+        guard
+            let schemaVersion = enc["s"] as? NSNumber,
+            CFGetTypeID(schemaVersion) != CFBooleanGetTypeID(),
+            schemaVersion.intValue == 1,
+            schemaVersion.doubleValue == 1.0
+        else {
+            return nil
         }
         guard
-            let keyId = enc["k"] as? String, !keyId.isEmpty,
+            let keyId = enc["k"] as? String,
+            isValidKeyId(keyId),
             let nonceB64Url = enc["n"] as? String, !nonceB64Url.isEmpty,
-            let cipherB64Url = enc["c"] as? String, !cipherB64Url.isEmpty,
+            let cipherB64Url = enc["c"] as? String, !cipherB64Url.isEmpty
+        else {
+            return nil
+        }
+
+        if let pinnedFingerprint, !pinnedFingerprint.isEmpty, keyId != pinnedFingerprint {
+            return nil
+        }
+
+        guard
             let symmetricKey = resolveEnc1Key(keyId: keyId),
             let nonceData = decodeBase64Url(nonceB64Url), nonceData.count == 12,
             let combinedCipher = decodeBase64Url(cipherB64Url), combinedCipher.count >= 16
@@ -392,72 +606,127 @@ final class NotificationService: UNNotificationServiceExtension {
             let nonce = try? AES.GCM.Nonce(data: nonceData),
             let sealedBox = try? AES.GCM.SealedBox(nonce: nonce, ciphertext: ciphertext, tag: tag),
             let decrypted = try? AES.GCM.open(sealedBox, using: symmetricKey, authenticating: pushAad),
-            let opened = (try? JSONSerialization.jsonObject(with: decrypted)) as? [String: Any]
+            let plain = String(data: decrypted, encoding: .utf8),
+            let opened = (try? JSONSerialization.jsonObject(with: Data(plain.utf8))) as? [String: Any]
         else {
             return nil
         }
+
+        let explicitMachineId = strictNonEmptyString(opened["machineId"])
+        let agentMachineId = machinePrefix(ofAgentId: strictNonEmptyString(opened["agentId"]))
+        if let explicitMachineId, let agentMachineId, explicitMachineId != agentMachineId {
+            return nil
+        }
+
+        var resolvedMachineIds: [String] = []
+        if let explicitMachineId {
+            resolvedMachineIds.append(explicitMachineId)
+        }
+        if let agentMachineId, !resolvedMachineIds.contains(agentMachineId) {
+            resolvedMachineIds.append(agentMachineId)
+        }
+        for machineId in resolvedMachineIds {
+            if let pinnedKeyId = machinePins[machineId], !pinnedKeyId.isEmpty, pinnedKeyId != keyId {
+                return nil
+            }
+        }
+
         return opened
     }
 
-    private static func resolveEnc1Key(keyId: String) -> SymmetricKey? {
-        if let rawKeys = readKeychainString(account: enc1KeysAccount),
-           let data = rawKeys.data(using: .utf8),
-           let map = (try? JSONSerialization.jsonObject(with: data)) as? [String: String],
-           let keyText = map[keyId],
-           let keyData = decodeBase64Flexible(keyText),
-           keyData.count == 32
-        {
-            return SymmetricKey(data: keyData)
+    private static func hasForbiddenRedactedPromptPushContent(_ body: [String: Any]) -> Bool {
+        if let message = body["message"], !(message is NSNull) {
+            guard let text = message as? String, text.isEmpty else { return true }
         }
-
-        guard
-            let rawDeviceKey = readKeychainString(account: enc1DeviceKeyAccount),
-            let rawPubkeys = readKeychainString(account: enc1MachinePubkeysAccount),
-            let pubkeysData = rawPubkeys.data(using: .utf8),
-            let pubkeysMap = (try? JSONSerialization.jsonObject(with: pubkeysData)) as? [String: String]
-        else {
-            return nil
+        if let placeholder = body["placeholder"], !(placeholder is NSNull) {
+            guard let text = placeholder as? String, text.isEmpty else { return true }
         }
-
-        let parts = rawDeviceKey.split(separator: ".", omittingEmptySubsequences: false)
-        guard
-            parts.count == 2,
-            let privateBlob = decodeBase64Url(String(parts[1])),
-            privateBlob.count == 97,
-            let privateKey = try? P256.KeyAgreement.PrivateKey(x963Representation: privateBlob)
-        else {
-            return nil
-        }
-
-        let ownKeyId = keyIdOfSpkiDer(privateKey.publicKey.derRepresentation)
-        for spkiB64Url in pubkeysMap.values {
-            guard let spkiDer = decodeBase64Url(spkiB64Url) else { continue }
-            let peerKeyId = keyIdOfSpkiDer(spkiDer)
-            guard peerKeyId == keyId else { continue }
-            guard
-                let peerKey = try? P256.KeyAgreement.PublicKey(derRepresentation: spkiDer),
-                let sharedSecret = try? privateKey.sharedSecretFromKeyAgreement(with: peerKey)
-            else {
-                return nil
+        if let context = body["context"], !(context is NSNull) {
+            guard let ctxObj = context as? [String: Any] else { return true }
+            for key in promptContextFields {
+                if let val = ctxObj[key], !(val is NSNull) {
+                    return true
+                }
             }
-            let ordered =
-                ownKeyId.compare(peerKeyId, options: .literal) != .orderedDescending
-                    ? "\(ownKeyId)\(peerKeyId)"
-                    : "\(peerKeyId)\(ownKeyId)"
-            let salt = Data(SHA256.hash(data: Data(ordered.utf8)))
-            return sharedSecret.hkdfDerivedSymmetricKey(
-                using: SHA256.self,
-                salt: salt,
-                sharedInfo: enc1HkdfInfo,
-                outputByteCount: 32
-            )
         }
-        return nil
+        if let options = body["options"], !(options is NSNull) {
+            guard let list = options as? [Any], list.isEmpty else { return true }
+        }
+        if let questions = body["questions"], !(questions is NSNull) {
+            guard let list = questions as? [Any], list.isEmpty else { return true }
+        }
+        if let tool = body["tool"], !(tool is NSNull) {
+            return true
+        }
+        if strictBool(body["allowFreeText"]) == true {
+            return true
+        }
+        return false
     }
 
-    private static func keyIdOfSpkiDer(_ spkiDer: Data) -> String {
-        let digest = Data(SHA256.hash(data: spkiDer))
-        return String(encodeBase64UrlNoPadding(digest).prefix(enc1KeyIdLength))
+    private static func resolveEnc1Key(keyId: String) -> SymmetricKey? {
+        guard
+            let rawKeys = readKeychainString(account: enc1KeysAccount),
+            let data = rawKeys.data(using: .utf8),
+            let map = (try? JSONSerialization.jsonObject(with: data)) as? [String: String],
+            let keyText = map[keyId],
+            let keyData = decodeBase64Flexible(keyText),
+            keyData.count == 32
+        else {
+            return nil
+        }
+        return SymmetricKey(data: keyData)
+    }
+
+    private static func readStrictE2e() -> Bool {
+        readKeychainString(account: enc1StrictE2eAccount)?.trimmingCharacters(in: .whitespacesAndNewlines) == "1"
+    }
+
+    private static func readPinnedFingerprint() -> String? {
+        guard let raw = readKeychainString(account: enc1PinnedFingerprintAccount) else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private static func readMachinePins() -> [String: String] {
+        guard
+            let raw = readKeychainString(account: enc1MachinePinsAccount),
+            let data = raw.data(using: .utf8),
+            let map = (try? JSONSerialization.jsonObject(with: data)) as? [String: String]
+        else {
+            return [:]
+        }
+        return map
+    }
+
+    private static func strictNonEmptyString(_ value: Any?) -> String? {
+        guard let s = value as? String else { return nil }
+        let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private static func strictBool(_ value: Any?) -> Bool? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {
+            return nil
+        }
+        return number.boolValue
+    }
+
+    private static func machinePrefix(ofAgentId agentId: String?) -> String? {
+        guard let agentId, let colon = agentId.firstIndex(of: ":") else { return nil }
+        let prefix = String(agentId[..<colon]).trimmingCharacters(in: .whitespacesAndNewlines)
+        return prefix.isEmpty ? nil : prefix
+    }
+
+    private static func isValidKeyId(_ raw: String) -> Bool {
+        guard raw.count == enc1KeyIdLength else { return false }
+        return raw.unicodeScalars.allSatisfy { scalar in
+            (scalar >= "A" && scalar <= "Z")
+                || (scalar >= "a" && scalar <= "z")
+                || (scalar >= "0" && scalar <= "9")
+                || scalar == "-"
+                || scalar == "_"
+        }
     }
 
     private static func decodeBase64Url(_ raw: String) -> Data? {
@@ -485,23 +754,26 @@ final class NotificationService: UNNotificationServiceExtension {
         return Data(base64Encoded: trimmed)
     }
 
-    private static func encodeBase64UrlNoPadding(_ data: Data) -> String {
-        data.base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-")
-            .replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: "=", with: "")
-    }
-
     private static func readKeychainString(account: String) -> String? {
-        if let group = sharedAccessGroup,
-           let value = readKeychainString(account: account, accessGroup: group)
-        {
-            return value
+        if let group = sharedAccessGroup {
+            let result = readKeychainStringWithStatus(account: account, accessGroup: group)
+            if result.status == errSecSuccess {
+                return result.value
+            }
+            #if targetEnvironment(simulator)
+            if result.status == missingEntitlementStatus {
+                return readKeychainStringWithStatus(account: account, accessGroup: nil).value
+            }
+            #endif
+            return nil
         }
-        return readKeychainString(account: account, accessGroup: nil)
+        return readKeychainStringWithStatus(account: account, accessGroup: nil).value
     }
 
-    private static func readKeychainString(account: String, accessGroup: String?) -> String? {
+    private static func readKeychainStringWithStatus(
+        account: String,
+        accessGroup: String?
+    ) -> (value: String?, status: OSStatus) {
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,
@@ -515,8 +787,8 @@ final class NotificationService: UNNotificationServiceExtension {
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
         guard status == errSecSuccess, let data = item as? Data else {
-            return nil
+            return (nil, status)
         }
-        return String(data: data, encoding: .utf8)
+        return (String(data: data, encoding: .utf8), status)
     }
 }

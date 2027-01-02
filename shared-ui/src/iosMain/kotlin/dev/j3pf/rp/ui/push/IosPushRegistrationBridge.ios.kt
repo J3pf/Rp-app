@@ -2,6 +2,7 @@ package dev.j3pf.rp.ui.push
 
 import dev.j3pf.rp.client.session.ApnsTokenFormat
 import dev.j3pf.rp.client.session.ApplePushRegistration
+import dev.j3pf.rp.client.ws.RelayLock
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.readBytes
 import platform.Foundation.NSData
@@ -21,6 +22,8 @@ import kotlin.concurrent.Volatile
 object IosPushRegistrationBridge {
     const val DEFAULT_APNS_ENVIRONMENT = "sandbox"
 
+    private val lock = RelayLock()
+
     /** Current APNs environment ("sandbox" or "production"); defaults to [DEFAULT_APNS_ENVIRONMENT]. */
     @Volatile
     var apnsEnvironment: String = DEFAULT_APNS_ENVIRONMENT
@@ -38,12 +41,74 @@ object IosPushRegistrationBridge {
     var lastApnsTokenHex: String? = null
         internal set
 
+    /** Lowercase hex APNs token awaiting a successful relay upload. */
+    @Volatile
+    var pendingApnsTokenHex: String? = null
+        internal set
+
+    /** Lowercase hex APNs token most recently confirmed uploaded for the active session. */
+    @Volatile
+    var registeredApnsTokenHex: String? = null
+        internal set
+
+    @Volatile
+    private var notificationAuthorizationHook: (() -> Unit)? = null
+
+    /** Swift-facing hook installed by `AppDelegate` to request notification authorization once paired. */
+    fun configureNotificationAuthorization(onRequest: () -> Unit) {
+        notificationAuthorizationHook = onRequest
+    }
+
+    internal fun requestNotificationAuthorizationIfNeeded() {
+        notificationAuthorizationHook?.invoke()
+    }
+
+    /** Clears confirmed upload state (e.g. on logout) so a subsequent pairing re-registers the token. */
+    internal fun clearRegisteredState() {
+        lock.withLock {
+            registeredApnsTokenHex = null
+            pendingApnsTokenHex = lastApnsTokenHex
+        }
+    }
+
     /** Inert until [registration] is set by the iOS composition root, but caches [lastApnsTokenHex]. Never logs the token. */
     suspend fun register(apnsToken: NSData?): Boolean {
         val hex = apnsToken?.let { apnsTokenHex(it) }
-        lastApnsTokenHex = hex
-        val registration = registration ?: return false
-        return registration.register(hex, apnsEnvironment)
+        val env = apnsEnvironment
+        lock.withLock {
+            lastApnsTokenHex = hex
+            pendingApnsTokenHex = hex
+            if (hex != registeredApnsTokenHex) {
+                registeredApnsTokenHex = null
+            }
+        }
+        val activeRegistration = registration ?: return false
+        val ok = activeRegistration.register(hex, env)
+        lock.withLock {
+            if (ok && pendingApnsTokenHex == hex) {
+                registeredApnsTokenHex = hex
+                pendingApnsTokenHex = null
+            }
+        }
+        return ok
+    }
+
+    /** Retries uploading any cached/pending APNs token once a session is active or the app returns to foreground. */
+    suspend fun retryPendingRegistrationIfNeeded(): Boolean {
+        val tokenToRegister =
+            lock.withLock {
+                pendingApnsTokenHex ?: lastApnsTokenHex?.takeIf { it != registeredApnsTokenHex }
+            } ?: return false
+        val activeRegistration = registration ?: return false
+        val env = apnsEnvironment
+        val ok = activeRegistration.register(tokenToRegister, env)
+        lock.withLock {
+            if (ok && (pendingApnsTokenHex == tokenToRegister || lastApnsTokenHex == tokenToRegister)) {
+                registeredApnsTokenHex = tokenToRegister
+                pendingApnsTokenHex = null
+            }
+        }
+        return ok
     }
 
     @OptIn(ExperimentalForeignApi::class)
@@ -62,7 +127,21 @@ object IosPushRegistrationBridge {
         apnsToken: NSData?,
     ): Boolean {
         val hex = apnsToken?.let { apnsTokenHex(it) }
-        lastApnsTokenHex = hex
-        return registration.register(hex, apnsEnvironment)
+        val env = apnsEnvironment
+        lock.withLock {
+            lastApnsTokenHex = hex
+            pendingApnsTokenHex = hex
+            if (hex != registeredApnsTokenHex) {
+                registeredApnsTokenHex = null
+            }
+        }
+        val ok = registration.register(hex, env)
+        lock.withLock {
+            if (ok && pendingApnsTokenHex == hex) {
+                registeredApnsTokenHex = hex
+                pendingApnsTokenHex = null
+            }
+        }
+        return ok
     }
 }

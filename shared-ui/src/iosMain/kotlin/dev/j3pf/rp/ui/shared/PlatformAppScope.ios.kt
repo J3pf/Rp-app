@@ -8,6 +8,7 @@ import dev.j3pf.rp.client.ws.RelayLock
 import dev.j3pf.rp.client.ws.UrlSessionSocketDriver
 import dev.j3pf.rp.data.crypto.Aes256Gcm
 import dev.j3pf.rp.data.crypto.DEVICE_KEY_TAG
+import dev.j3pf.rp.data.crypto.E2eContentHub
 import dev.j3pf.rp.data.db.ChatPersistenceStorageKeys
 import dev.j3pf.rp.data.db.KeyValueAgentSeenStore
 import dev.j3pf.rp.data.db.KeyValueChatQueueStore
@@ -19,7 +20,7 @@ import dev.j3pf.rp.data.ports.BiometricAuthResult
 import dev.j3pf.rp.data.ports.BiometricAuthorizer
 import dev.j3pf.rp.data.ports.NetworkMonitor
 import dev.j3pf.rp.data.ports.NetworkObserver
-import dev.j3pf.rp.data.ports.SecureCrypto
+import dev.j3pf.rp.data.secure.ClearableSecureCrypto
 import dev.j3pf.rp.data.secure.EncryptedKeyValueSecretStore
 import dev.j3pf.rp.data.secure.IosKeychainBridge
 import dev.j3pf.rp.data.secure.IosNativeAeadBridge
@@ -29,7 +30,10 @@ import dev.j3pf.rp.data.secure.TransientSecretStoreException
 import dev.j3pf.rp.data.settings.SettingsKeys
 import dev.j3pf.rp.protocol.HostFileExportResult
 import dev.j3pf.rp.protocol.RpJson
+import dev.j3pf.rp.ui.nav.ChatRoute
 import dev.j3pf.rp.ui.push.IosPushRegistrationBridge
+import dev.j3pf.rp.ui.util.ContinuousMonotonicTimeSource
+import dev.j3pf.rp.ui.util.continuousMonotonicMillis
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.readBytes
@@ -44,6 +48,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -100,6 +106,17 @@ import kotlin.io.encoding.ExperimentalEncodingApi
  * `:data-core` symbols directly in the Objective-C framework header.
  */
 object IosKeychainStoreBridge {
+    private const val K_NSE_E2E_KEYS = "rp_nse_e2e_keys"
+    private const val K_NSE_STRICT_E2E = "rp_nse_strict_e2e"
+    private const val K_NSE_PINNED_FINGERPRINT = "rp_nse_pinned_fingerprint"
+    private const val K_NSE_MACHINE_PINS = "rp_nse_machine_pins"
+    private const val K_NSE_LEGACY_DEVICE_E2E = "rp_nse_device_e2e"
+    private const val K_NSE_LEGACY_MACHINE_PUBKEYS = "rp_nse_machine_pubkeys"
+    private const val K_NSE_MUTED_AGENTS = "rp_nse_muted_agents"
+    private const val K_NSE_CRITICAL_ALWAYS = "rp_nse_critical_always"
+
+    private val mapSerializer = MapSerializer(String.serializer(), String.serializer())
+
     @Volatile
     private var getHook: ((key: String, accessGroup: String?) -> String?)? = null
 
@@ -128,23 +145,87 @@ object IosKeychainStoreBridge {
             if (pushKey != null) {
                 putHook?.invoke(EncryptedKeyValueSecretStore.K_NSE_PUSH_KEY, pushKey, targetGroup)
             } else {
-                removeHook?.invoke(EncryptedKeyValueSecretStore.K_NSE_PUSH_KEY, targetGroup)
+                clearNseSecrets(targetGroup)
             }
         }
+    }
+
+    internal fun putNsePushKey(
+        pushKey: String,
+        accessGroup: String?,
+    ) {
+        putHook?.invoke(EncryptedKeyValueSecretStore.K_NSE_PUSH_KEY, pushKey, accessGroup)
+    }
+
+    internal fun putNseE2eKeys(
+        derivedKeys: Map<String, String>,
+        accessGroup: String?,
+    ) {
+        if (derivedKeys.isEmpty()) {
+            removeHook?.invoke(K_NSE_E2E_KEYS, accessGroup)
+        } else {
+            val encoded = RpJson.encodeToString(mapSerializer, derivedKeys)
+            putHook?.invoke(K_NSE_E2E_KEYS, encoded, accessGroup)
+        }
+    }
+
+    internal fun putNseStrictE2e(
+        strictE2e: Boolean,
+        accessGroup: String?,
+    ) {
+        putHook?.invoke(K_NSE_STRICT_E2E, if (strictE2e) "1" else "0", accessGroup)
+    }
+
+    internal fun putNsePinnedFingerprint(
+        fingerprint: String?,
+        accessGroup: String?,
+    ) {
+        val clean = fingerprint?.trim().orEmpty()
+        if (clean.isEmpty()) {
+            removeHook?.invoke(K_NSE_PINNED_FINGERPRINT, accessGroup)
+        } else {
+            putHook?.invoke(K_NSE_PINNED_FINGERPRINT, clean, accessGroup)
+        }
+    }
+
+    internal fun putNseMachinePins(
+        machinePins: Map<String, String>,
+        accessGroup: String?,
+    ) {
+        if (machinePins.isEmpty()) {
+            removeHook?.invoke(K_NSE_MACHINE_PINS, accessGroup)
+        } else {
+            val encoded = RpJson.encodeToString(mapSerializer, machinePins)
+            putHook?.invoke(K_NSE_MACHINE_PINS, encoded, accessGroup)
+        }
+    }
+
+    internal fun removeLegacyNseE2eKeys(accessGroup: String?) {
+        removeHook?.invoke(K_NSE_LEGACY_DEVICE_E2E, accessGroup)
+        removeHook?.invoke(K_NSE_LEGACY_MACHINE_PUBKEYS, accessGroup)
+    }
+
+    internal fun clearNseSecrets(accessGroup: String?) {
+        removeHook?.invoke(EncryptedKeyValueSecretStore.K_NSE_PUSH_KEY, accessGroup)
+        removeHook?.invoke(K_NSE_E2E_KEYS, accessGroup)
+        removeHook?.invoke(K_NSE_STRICT_E2E, accessGroup)
+        removeHook?.invoke(K_NSE_PINNED_FINGERPRINT, accessGroup)
+        removeHook?.invoke(K_NSE_MACHINE_PINS, accessGroup)
+        removeLegacyNseE2eKeys(accessGroup)
     }
 
     internal fun putMutedAgents(
         mutedAgentsCsv: String,
         accessGroup: String?,
     ) {
-        putHook?.invoke("rp_nse_muted_agents", mutedAgentsCsv, accessGroup)
+        putHook?.invoke(K_NSE_MUTED_AGENTS, mutedAgentsCsv, accessGroup)
     }
 
     internal fun putCriticalAlways(
         criticalAlways: Boolean,
         accessGroup: String?,
     ) {
-        putHook?.invoke("rp_nse_critical_always", criticalAlways.toString(), accessGroup)
+        putHook?.invoke(K_NSE_CRITICAL_ALWAYS, criticalAlways.toString(), accessGroup)
     }
 
     private class SwiftHookSecretBacking(
@@ -219,25 +300,51 @@ object IosAeadBridge {
 
     private class SwiftHookSecureCrypto(
         masterKey: ByteArray,
-    ) : SecureCrypto {
-        private val keyBase64: String
+    ) : ClearableSecureCrypto {
+        private val keyLock = RelayLock()
+        private val keyBytes: ByteArray = masterKey.copyOf()
+        private var cleared = false
 
         init {
-            require(masterKey.size == Aes256Gcm.KEY_BYTES) { "Master key must be 32 bytes" }
-            keyBase64 = Base64.encode(masterKey)
+            require(keyBytes.size == Aes256Gcm.KEY_BYTES) { "Master key must be 32 bytes" }
+        }
+
+        override fun clear() {
+            keyLock.withLock {
+                cleared = true
+                keyBytes.fill(0)
+            }
+        }
+
+        private inline fun <T> withTransientKeyBase64(block: (String) -> T): T {
+            val copy =
+                keyLock.withLock {
+                    check(!cleared) { "iOS CryptoKit AEAD key has been cleared" }
+                    keyBytes.copyOf()
+                }
+            return try {
+                block(Base64.encode(copy))
+            } finally {
+                copy.fill(0)
+            }
         }
 
         override fun encrypt(
             field: String,
             value: String,
         ): String =
-            sealHook?.invoke(keyBase64, value, field)
-                ?: throw IllegalStateException("iOS CryptoKit AEAD seal failed for field $field")
+            withTransientKeyBase64 { keyBase64 ->
+                sealHook?.invoke(keyBase64, value, field)
+                    ?: throw IllegalStateException("iOS CryptoKit AEAD seal failed for field $field")
+            }
 
         override fun decrypt(
             field: String,
             value: String,
-        ): String? = openHook?.invoke(keyBase64, value, field)
+        ): String? =
+            withTransientKeyBase64 { keyBase64 ->
+                openHook?.invoke(keyBase64, value, field)
+            }
     }
 }
 
@@ -557,8 +664,71 @@ object IosSensitiveClipboardBridge {
 }
 
 object IosBiometricAuthorizer : BiometricAuthorizer {
-    @OptIn(ExperimentalForeignApi::class)
+    private val stateLock = RelayLock()
+    private val authMutex = Mutex()
+    private var lastAuthMs: Long = -1L
+
+    private fun isFreshLocked(nowMs: Long): Boolean =
+        lastAuthMs >= 0L && nowMs >= lastAuthMs && (nowMs - lastAuthMs) < BiometricAuthorizer.VALIDITY_MS
+
+    override fun invalidate() {
+        stateLock.withLock {
+            lastAuthMs = -1L
+        }
+    }
+
     override suspend fun authenticate(reason: String): BiometricAuthResult =
+        authenticateInternal(title = null, reason = reason, force = false, recordTimestamp = true)
+
+    override suspend fun authenticate(
+        title: String,
+        reason: String,
+    ): BiometricAuthResult = authenticateInternal(title = title, reason = reason, force = false, recordTimestamp = true)
+
+    override suspend fun authenticateFresh(
+        title: String,
+        reason: String,
+    ): BiometricAuthResult = authenticateInternal(title = title, reason = reason, force = true, recordTimestamp = false)
+
+    private suspend fun authenticateInternal(
+        title: String?,
+        reason: String,
+        force: Boolean,
+        recordTimestamp: Boolean,
+    ): BiometricAuthResult {
+        if (!force && stateLock.withLock { isFreshLocked(continuousMonotonicMillis()) }) {
+            return BiometricAuthResult.OK
+        }
+        return authMutex.withLock {
+            if (!force && stateLock.withLock { isFreshLocked(continuousMonotonicMillis()) }) {
+                return@withLock BiometricAuthResult.OK
+            }
+            val localizedReason = formatLocalizedReason(title, reason)
+            val result = evaluateLocalAuthentication(localizedReason)
+            if (result == BiometricAuthResult.OK && recordTimestamp) {
+                stateLock.withLock {
+                    lastAuthMs = continuousMonotonicMillis()
+                }
+            }
+            result
+        }
+    }
+
+    private fun formatLocalizedReason(
+        title: String?,
+        reason: String,
+    ): String {
+        val cleanTitle = title?.trim().orEmpty()
+        val cleanReason = reason.trim()
+        return when {
+            cleanTitle.isEmpty() -> cleanReason.ifEmpty { "Confirma tu identidad" }
+            cleanReason.isEmpty() || cleanTitle.equals(cleanReason, ignoreCase = true) -> cleanTitle
+            else -> "$cleanTitle — $cleanReason"
+        }
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    private suspend fun evaluateLocalAuthentication(localizedReason: String): BiometricAuthResult =
         suspendCancellableCoroutine { cont ->
             val context = LAContext()
             cont.invokeOnCancellation {
@@ -573,7 +743,7 @@ object IosBiometricAuthorizer : BiometricAuthorizer {
             }
             context.evaluatePolicy(
                 policy = LAPolicyDeviceOwnerAuthentication,
-                localizedReason = reason,
+                localizedReason = localizedReason,
             ) { success, _ ->
                 if (cont.isActive) {
                     cont.resume(if (success) BiometricAuthResult.OK else BiometricAuthResult.FAILED)
@@ -723,21 +893,99 @@ object IosAppScope {
         return raw?.trim()?.takeIf { it.isNotEmpty() && !it.contains("$(") } ?: SharedAppController.APP_VERSION
     }
 
+    private val scopeLock = RelayLock()
+
     @Volatile
     var activeController: SharedAppController? = null
         private set
 
+    @Volatile
+    private var activeNseSync: (() -> Unit)? = null
+
+    @Volatile
+    private var pendingPairingUrl: String? = null
+
+    @Volatile
+    private var pendingNotificationTap: Pair<String?, String?>? = null
+
     fun onAppBackgrounded() {
+        IosBiometricAuthorizer.invalidate()
         activeController?.onAppBackgrounded()
     }
 
     fun onAppForegrounded() {
-        activeController?.onAppForegrounded()
+        val controller = activeController
+        controller?.onAppForegrounded()
+        activeNseSync?.invoke()
+        if (controller != null && controller.secrets.current() != null) {
+            controller.scope.launch {
+                IosPushRegistrationBridge.retryPendingRegistrationIfNeeded()
+            }
+        }
     }
 
     fun onMemoryWarning() {
         activeController?.onMemoryWarning()
     }
+
+    /** Handles incoming `rp://pair?...` deep links forwarded from SwiftUI `.onOpenURL`. */
+    fun handleIncomingUrl(rawUrl: String): Boolean {
+        val trimmed = rawUrl.trim()
+        if (!trimmed.startsWith("rp://", ignoreCase = true)) return false
+        dispatch_async(dispatch_get_main_queue()) {
+            val controller = activeController
+            if (controller != null) {
+                controller.onQrScanned(trimmed)
+            } else {
+                scopeLock.withLock {
+                    pendingPairingUrl = trimmed
+                }
+            }
+        }
+        return true
+    }
+
+    /** Handles notification tap routing from `UNUserNotificationCenterDelegate`. */
+    fun handleNotificationTap(
+        promptId: String?,
+        agentId: String?,
+    ) {
+        val cleanPromptId = promptId?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanAgentId = agentId?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanPromptId == null && cleanAgentId == null) return
+        dispatch_async(dispatch_get_main_queue()) {
+            val controller = activeController
+            if (controller == null) {
+                scopeLock.withLock {
+                    pendingNotificationTap = cleanPromptId to cleanAgentId
+                }
+            } else {
+                dispatchNotificationTap(controller, cleanPromptId, cleanAgentId)
+            }
+        }
+    }
+
+    private fun dispatchNotificationTap(
+        controller: SharedAppController,
+        promptId: String?,
+        agentId: String?,
+    ) {
+        if (controller.secrets.current() == null) return
+        if (agentId != null) {
+            controller.navigateTo(ChatRoute(agentId))
+        }
+        if (promptId != null) {
+            controller.openPromptSheet(promptId)
+        }
+    }
+
+    private data class NseMirrorSnapshot(
+        val pushKey: String,
+        val strictE2e: Boolean,
+        val pinnedFingerprint: String,
+        val derivedKeys: Map<String, String>,
+        val machinePins: Map<String, String>,
+    )
 
     fun createController(
         @Suppress("UNUSED_PARAMETER") scope: CoroutineScope,
@@ -759,9 +1007,48 @@ object IosAppScope {
         val sharedNseAccessGroup = accessGroup ?: resolveSharedKeychainAccessGroup()
         IosKeychainStoreBridge.nseAccessGroup = sharedNseAccessGroup
         // Main-app secrets stay in the app-private default Keychain group (accessGroup = null)
-        // so NotificationService cannot read rp_master_key or deviceToken; only rp_nse_push_key,
-        // rp_nse_muted_agents, and rp_nse_critical_always are mirrored to sharedNseAccessGroup.
+        // so NotificationService cannot read rp_master_key, rp_device_e2e, or deviceToken; only
+        // pushKey, derived per-machine symmetric push keys, strict E2E flags/pins, and mute prefs
+        // are mirrored to sharedNseAccessGroup.
         val secrets = SecretStoreIos(accessGroup = null)
+        val mirrorLock = RelayLock()
+        var lastMirrorSnapshot: NseMirrorSnapshot? = null
+        val syncNseMirror: () -> Unit = {
+            val session = secrets.current()
+            if (session != null) {
+                val derivedKeys = E2eContentHub.exportDerivedPushKeys()
+                val machinePins =
+                    E2eContentHub.pinnedMachineKeys().ifEmpty {
+                        runCatching { secrets.loadMachinePins() }.getOrDefault(emptyMap())
+                    }
+                val fingerprint = session.fingerprint?.trim().orEmpty()
+                val snapshot =
+                    NseMirrorSnapshot(
+                        pushKey = session.pushKey,
+                        strictE2e = session.requiresStrictE2e,
+                        pinnedFingerprint = fingerprint,
+                        derivedKeys = derivedKeys,
+                        machinePins = machinePins,
+                    )
+                val shouldWrite =
+                    mirrorLock.withLock {
+                        if (lastMirrorSnapshot == snapshot) {
+                            false
+                        } else {
+                            lastMirrorSnapshot = snapshot
+                            true
+                        }
+                    }
+                if (shouldWrite) {
+                    IosKeychainStoreBridge.putNsePushKey(snapshot.pushKey, sharedNseAccessGroup)
+                    IosKeychainStoreBridge.putNseStrictE2e(snapshot.strictE2e, sharedNseAccessGroup)
+                    IosKeychainStoreBridge.putNsePinnedFingerprint(snapshot.pinnedFingerprint, sharedNseAccessGroup)
+                    IosKeychainStoreBridge.putNseE2eKeys(snapshot.derivedKeys, sharedNseAccessGroup)
+                    IosKeychainStoreBridge.putNseMachinePins(snapshot.machinePins, sharedNseAccessGroup)
+                    IosKeychainStoreBridge.removeLegacyNseE2eKeys(sharedNseAccessGroup)
+                }
+            }
+        }
         val settingsStore =
             KeyValueSettingsStore(
                 backing = NsUserDefaultsSettingsBacking(),
@@ -784,6 +1071,7 @@ object IosAppScope {
         var controllerRef: SharedAppController? = null
         var applePushRegistrationRef: ApplePushRegistration? = null
         var socketPolicyRef: ReconnectingSocketPolicy<*, *>? = null
+        var unregisterDirectoryListener: (() -> Unit)? = null
         val networkObserver =
             object : NetworkObserver {
                 override fun onAvailability(available: Boolean) {
@@ -846,6 +1134,11 @@ object IosAppScope {
                 onCopySensitiveTextPlatform = { text -> IosSensitiveClipboardBridge.copySensitive(text) },
                 consecutiveFailures = socketPolicy.consecutiveFailures,
                 onDisposePlatform = {
+                    unregisterDirectoryListener?.invoke()
+                    unregisterDirectoryListener = null
+                    if (activeNseSync === syncNseMirror) {
+                        activeNseSync = null
+                    }
                     if (activeController === controllerRef) {
                         activeController = null
                     }
@@ -857,6 +1150,10 @@ object IosAppScope {
                     ownedScope.cancel()
                 },
                 onSessionClearedPlatform = {
+                    IosBiometricAuthorizer.invalidate()
+                    IosPushRegistrationBridge.clearRegisteredState()
+                    mirrorLock.withLock { lastMirrorSnapshot = null }
+                    IosKeychainStoreBridge.clearNseSecrets(sharedNseAccessGroup)
                     persistenceBacking.clear()
                     IosFileExportBridge.clearExports()
                 },
@@ -872,17 +1169,54 @@ object IosAppScope {
                 heldDraftStore = heldDraftStore,
                 agentSeenStore = agentSeenStore,
                 chatQueueStore = chatQueueStore,
+                monotonicTimeSource = ContinuousMonotonicTimeSource,
             )
         controllerRef = controller
         activeController = controller
+        activeNseSync = syncNseMirror
+        unregisterDirectoryListener = E2eContentHub.addDirectoryUsableListener { syncNseMirror() }
+
         val applePushRegistration = ApplePushRegistration { controller.sessionPolicy }
         applePushRegistrationRef = applePushRegistration
         IosPushRegistrationBridge.registration = applePushRegistration
-        val cachedToken = IosPushRegistrationBridge.lastApnsTokenHex
-        if (cachedToken != null && secrets.current() != null) {
-            ownedScope.launch {
-                applePushRegistration.register(cachedToken, IosPushRegistrationBridge.apnsEnvironment)
+
+        // Mirror upgraded/preloaded NSE credentials and derived push keys immediately.
+        syncNseMirror()
+
+        ownedScope.launch {
+            secrets.session.collect { session ->
+                if (session != null) {
+                    syncNseMirror()
+                    IosPushRegistrationBridge.requestNotificationAuthorizationIfNeeded()
+                    ownedScope.launch {
+                        IosPushRegistrationBridge.retryPendingRegistrationIfNeeded()
+                    }
+                } else {
+                    mirrorLock.withLock { lastMirrorSnapshot = null }
+                }
             }
+        }
+        ownedScope.launch {
+            controller.machines.collect { machines ->
+                if (machines.isNotEmpty()) {
+                    syncNseMirror()
+                }
+            }
+        }
+
+        val (queuedUrl, queuedTap) =
+            scopeLock.withLock {
+                val url = pendingPairingUrl
+                val tap = pendingNotificationTap
+                pendingPairingUrl = null
+                pendingNotificationTap = null
+                url to tap
+            }
+        if (queuedUrl != null) {
+            controller.onQrScanned(queuedUrl)
+        }
+        if (queuedTap != null) {
+            dispatchNotificationTap(controller, queuedTap.first, queuedTap.second)
         }
         return controller
     }
