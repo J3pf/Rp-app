@@ -4,8 +4,10 @@ import android.app.Activity
 import android.app.Application
 import android.os.Bundle
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
 import dev.j3pf.rp.data.ports.BiometricAuthResult
 import dev.j3pf.rp.data.ports.BiometricAuthorizer
+import dev.j3pf.rp.util.AuthResult
 import dev.j3pf.rp.util.BiometricGate
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -14,16 +16,10 @@ import javax.inject.Singleton
  * Adapter from the frozen [BiometricAuthorizer] port to the platform-locked [BiometricGate]
  * (Risk: item 2 seam — O1 b5a5689/port overload + orchestrator ruling).
  *
- * Freshness (VALIDITY_MS 5-min), `recordAuthTimestamp`, `force=false` and failure semantics
- * are owned by [BiometricGate] and are NOT re-implemented here; the adapter only resolves the
- * foreground [FragmentActivity] so the three `:app` call sites routed via the bound VM
- * (`vm.gate`) keep their byte-identical literals:
- *   title   "Enviar como tecleado"  / text "Este mensaje autoriza acciones en modo Auto"
- *   title   "Confirma tu identidad" / text `p.title.take(80)`
- * No bypass semantics, no re-auth interception, no force; a precondition failure surfaces the
- * same short-circuit path the screens use today. When no foreground FragmentActivity exists,
- * the adapter mirrors [BiometricGate] by returning [BiometricAuthResult.UNAVAILABLE] (there is
- * no platform surface to present the dialog from).
+ * Freshness (VALIDITY_MS 5-min), `recordAuthTimestamp`, `force` and failure semantics
+ * are owned by [BiometricGate] and are NOT re-implemented here; the adapter resolves the
+ * eligible foreground [FragmentActivity] (STARTED and not state-saved) so call sites routed via
+ * the bound VM (`vm.gate`) keep their byte-identical literals.
  */
 @Singleton
 class BiometricAuthorizerAndroid
@@ -47,22 +43,57 @@ class BiometricAuthorizerAndroid
             title: String,
             reason: String,
         ): BiometricAuthResult {
-            val activity = foreground
-            if (activity == null || activity.isFinishing || activity.isDestroyed) {
-                return BiometricAuthResult.UNAVAILABLE
-            }
-            val platform = gate.authenticate(activity, title, reason)
-            return when (platform) {
-                dev.j3pf.rp.util.AuthResult.OK -> dev.j3pf.rp.data.ports.BiometricAuthResult.OK
-                dev.j3pf.rp.util.AuthResult.FAILED -> dev.j3pf.rp.data.ports.BiometricAuthResult.FAILED
-                dev.j3pf.rp.util.AuthResult.UNAVAILABLE -> dev.j3pf.rp.data.ports.BiometricAuthResult.UNAVAILABLE
-            }
+            val activity = resolveEligibleActivity() ?: return BiometricAuthResult.UNAVAILABLE
+            return mapResult(gate.authenticate(activity, title, reason))
         }
+
+        /** Forces a fresh biometric check without reading or extending the global 5-min cache. */
+        override suspend fun authenticateFresh(
+            title: String,
+            reason: String,
+        ): BiometricAuthResult {
+            val activity = resolveEligibleActivity() ?: return BiometricAuthResult.UNAVAILABLE
+            return mapResult(
+                gate.authenticate(
+                    activity = activity,
+                    title = title,
+                    subtitle = reason,
+                    force = true,
+                    recordAuthTimestamp = false,
+                ),
+            )
+        }
+
+        override fun invalidate() {
+            gate.invalidate()
+        }
+
+        private fun resolveEligibleActivity(): FragmentActivity? {
+            val activity = foreground ?: return null
+            if (
+                activity.isFinishing ||
+                activity.isDestroyed ||
+                !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) ||
+                activity.supportFragmentManager.isStateSaved
+            ) {
+                return null
+            }
+            return activity
+        }
+
+        private fun mapResult(result: AuthResult): BiometricAuthResult =
+            when (result) {
+                AuthResult.OK -> BiometricAuthResult.OK
+                AuthResult.FAILED -> BiometricAuthResult.FAILED
+                AuthResult.UNAVAILABLE -> BiometricAuthResult.UNAVAILABLE
+            }
 
         // ─────────────── Application.ActivityLifecycleCallbacks (foreground tracker) ───────────────
 
         override fun onActivityStarted(activity: Activity) {
-            if (activity is FragmentActivity && foreground == null) foreground = activity
+            if (activity is FragmentActivity && !activity.isFinishing && !activity.isDestroyed) {
+                foreground = activity
+            }
         }
 
         override fun onActivityStopped(activity: Activity) {
@@ -70,13 +101,16 @@ class BiometricAuthorizerAndroid
         }
 
         override fun onActivityResumed(activity: Activity) {
-            if (activity is FragmentActivity) foreground = activity
+            if (activity is FragmentActivity && !activity.isFinishing && !activity.isDestroyed) {
+                foreground = activity
+            }
         }
 
         override fun onActivitySaveInstanceState(
             activity: Activity,
             outState: Bundle,
         ) {
+            if (activity === foreground) foreground = null
         }
 
         override fun onActivityDestroyed(activity: Activity) {

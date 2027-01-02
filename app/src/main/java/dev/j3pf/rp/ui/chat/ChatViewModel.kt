@@ -1092,7 +1092,7 @@ class ChatViewModel
             }
         }
 
-        private val termUnlock = TermUnlockWindow()
+        private val termUnlock = TermUnlockWindow().also(::registerTermUnlock)
 
         fun clearTermUnlock() {
             termUnlock.clear()
@@ -1121,7 +1121,7 @@ class ChatViewModel
             val agent = state.value.agent ?: return Result.failure(IllegalStateException("Agente no disponible"))
             if (!agent.online || agent.redacted) return Result.failure(IllegalStateException("Terminal no disponible"))
             if (!termUnlock.isUnlocked(agent.agentId, paneId)) {
-                when (gate.authenticate("Enviar entrada de terminal", "Desbloqueo válido por 60 s para esta terminal")) {
+                when (gate.authenticateFresh("Enviar entrada de terminal", "Desbloqueo válido por 60 s para esta terminal")) {
                     dev.j3pf.rp.data.ports.BiometricAuthResult.OK -> termUnlock.grant(agent.agentId, paneId)
                     dev.j3pf.rp.data.ports.BiometricAuthResult.UNAVAILABLE ->
                         return Result.failure(
@@ -2086,6 +2086,24 @@ class ChatViewModel
             private const val UPLOAD_PROGRESS_MIN_DELTA = 0.05f
             private const val UPLOAD_PROGRESS_MIN_INTERVAL_MS = 100L
             private val drafts = java.util.concurrent.ConcurrentHashMap<String, String>()
+            private val activeTermUnlocks =
+                java.util.concurrent.CopyOnWriteArrayList<java.lang.ref.WeakReference<TermUnlockWindow>>()
+
+            private fun registerTermUnlock(window: TermUnlockWindow) {
+                activeTermUnlocks.removeIf { it.get() == null }
+                activeTermUnlocks.add(java.lang.ref.WeakReference(window))
+            }
+
+            fun clearAllTermUnlocks() {
+                for (ref in activeTermUnlocks) {
+                    val window = ref.get()
+                    if (window != null) {
+                        window.clear()
+                    } else {
+                        activeTermUnlocks.remove(ref)
+                    }
+                }
+            }
 
             fun clearDrafts() {
                 drafts.clear()

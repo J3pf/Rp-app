@@ -9,7 +9,13 @@ import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.resume
@@ -21,87 +27,138 @@ enum class AuthResult { OK, FAILED, UNAVAILABLE }
  * (cuenta como autorización humana en gentle-pi Auto), para aprobaciones críticas y para abrir la app (fase 4).
  */
 @Singleton
-class BiometricGate
+class BiometricGate internal constructor(
+    private val availabilityChecker: (FragmentActivity) -> Boolean,
+    private val promptLauncher: suspend (FragmentActivity, String, String?) -> AuthResult,
+    private val clockMs: () -> Long = SystemClock::elapsedRealtime,
+) {
     @Inject
-    constructor() {
-        @Volatile private var hasAuthenticated = false
+    constructor() : this(
+        availabilityChecker = ::defaultIsAvailable,
+        promptLauncher = ::defaultLaunchPrompt,
+    )
 
-        @Volatile private var lastAuthAt = 0L
+    private val authMutex = Mutex()
 
-        fun isFresh(now: Long = SystemClock.elapsedRealtime()) = hasAuthenticated && now >= lastAuthAt && now - lastAuthAt < VALIDITY_MS
+    @Volatile private var hasAuthenticated = false
 
-        fun invalidate() {
-            hasAuthenticated = false
-            lastAuthAt = 0L
+    @Volatile private var lastAuthAt = 0L
+
+    fun isFresh(now: Long = clockMs()) = hasAuthenticated && now >= lastAuthAt && now - lastAuthAt < VALIDITY_MS
+
+    fun invalidate() {
+        hasAuthenticated = false
+        lastAuthAt = 0L
+    }
+
+    internal fun recordSuccessForTest(atElapsedRealtimeMs: Long = clockMs()) {
+        lastAuthAt = atElapsedRealtimeMs
+        hasAuthenticated = true
+    }
+
+    internal val authenticators: Int
+        get() = defaultAuthenticators()
+
+    fun isAvailable(activity: FragmentActivity): Boolean = availabilityChecker(activity)
+
+    suspend fun authenticate(
+        activity: FragmentActivity,
+        title: String,
+        subtitle: String? = null,
+        force: Boolean = false,
+        recordAuthTimestamp: Boolean = true,
+    ): AuthResult =
+        authMutex.withLock {
+            if (!force && isFresh()) return@withLock AuthResult.OK
+            withContext(Dispatchers.Main.immediate) {
+                if (!isActivityEligibleForPrompt(activity)) {
+                    return@withContext AuthResult.UNAVAILABLE
+                }
+                if (!availabilityChecker(activity)) return@withContext AuthResult.UNAVAILABLE
+                val result =
+                    try {
+                        promptLauncher(activity, title, subtitle)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: IllegalStateException) {
+                        AuthResult.UNAVAILABLE
+                    } catch (_: Throwable) {
+                        AuthResult.FAILED
+                    }
+                if (result == AuthResult.OK && recordAuthTimestamp) {
+                    lastAuthAt = clockMs()
+                    hasAuthenticated = true
+                }
+                result
+            }
         }
 
-        internal fun recordSuccessForTest(atElapsedRealtimeMs: Long = SystemClock.elapsedRealtime()) {
-            lastAuthAt = atElapsedRealtimeMs
-            hasAuthenticated = true
-        }
+    companion object {
+        const val VALIDITY_MS = 5 * 60_000L
 
-        internal val authenticators: Int
-            get() = if (Build.VERSION.SDK_INT >= 30) BIOMETRIC_STRONG or DEVICE_CREDENTIAL else BIOMETRIC_WEAK
+        internal fun defaultAuthenticators(): Int =
+            if (Build.VERSION.SDK_INT >= 30) BIOMETRIC_STRONG or DEVICE_CREDENTIAL else BIOMETRIC_WEAK
 
-        fun isAvailable(activity: FragmentActivity): Boolean {
+        internal fun isActivityEligibleForPrompt(activity: FragmentActivity): Boolean =
+            !activity.isFinishing &&
+                !activity.isDestroyed &&
+                activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+                !activity.supportFragmentManager.isStateSaved
+
+        private fun defaultIsAvailable(activity: FragmentActivity): Boolean {
             val bm = BiometricManager.from(activity)
-            if (bm.canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS) return true
+            if (bm.canAuthenticate(defaultAuthenticators()) == BiometricManager.BIOMETRIC_SUCCESS) return true
             // Android 10: PIN/patrón como alternativa vía setDeviceCredentialAllowed.
             return Build.VERSION.SDK_INT < 30 &&
                 activity.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure == true
         }
 
-        suspend fun authenticate(
+        private suspend fun defaultLaunchPrompt(
             activity: FragmentActivity,
             title: String,
-            subtitle: String? = null,
-            force: Boolean = false,
-            recordAuthTimestamp: Boolean = true,
-        ): AuthResult {
-            if (!force && isFresh()) return AuthResult.OK
-            if (!isAvailable(activity)) return AuthResult.UNAVAILABLE
-            return suspendCancellableCoroutine { cont ->
-                val prompt =
-                    BiometricPrompt(
-                        activity,
-                        ContextCompat.getMainExecutor(activity),
-                        object : BiometricPrompt.AuthenticationCallback() {
-                            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                                if (recordAuthTimestamp) {
-                                    lastAuthAt = SystemClock.elapsedRealtime()
-                                    hasAuthenticated = true
+            subtitle: String?,
+        ): AuthResult =
+            suspendCancellableCoroutine { cont ->
+                runCatching {
+                    val prompt =
+                        BiometricPrompt(
+                            activity,
+                            ContextCompat.getMainExecutor(activity),
+                            object : BiometricPrompt.AuthenticationCallback() {
+                                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                                    if (cont.isActive) cont.resume(AuthResult.OK)
                                 }
-                                if (cont.isActive) cont.resume(AuthResult.OK)
-                            }
 
-                            override fun onAuthenticationError(
-                                errorCode: Int,
-                                errString: CharSequence,
-                            ) {
-                                if (cont.isActive) cont.resume(AuthResult.FAILED)
-                            }
-                        },
-                    )
-                val info =
-                    BiometricPrompt.PromptInfo
-                        .Builder()
-                        .setTitle(title)
-                        .apply {
-                            subtitle?.let(::setSubtitle)
-                            if (Build.VERSION.SDK_INT >= 30) {
-                                setAllowedAuthenticators(authenticators)
-                            } else {
-                                // Deprecated on newer Android, but required for API 29 device-credential fallback.
-                                @Suppress("DEPRECATION")
-                                setDeviceCredentialAllowed(true)
-                            }
-                        }.build()
-                prompt.authenticate(info)
-                cont.invokeOnCancellation { runCatching { prompt.cancelAuthentication() } }
+                                override fun onAuthenticationError(
+                                    errorCode: Int,
+                                    errString: CharSequence,
+                                ) {
+                                    if (cont.isActive) cont.resume(AuthResult.FAILED)
+                                }
+                            },
+                        )
+                    val info =
+                        BiometricPrompt.PromptInfo
+                            .Builder()
+                            .setTitle(title)
+                            .apply {
+                                subtitle?.let(::setSubtitle)
+                                if (Build.VERSION.SDK_INT >= 30) {
+                                    setAllowedAuthenticators(defaultAuthenticators())
+                                } else {
+                                    // Deprecated on newer Android, but required for API 29 device-credential fallback.
+                                    @Suppress("DEPRECATION")
+                                    setDeviceCredentialAllowed(true)
+                                }
+                            }.build()
+                    cont.invokeOnCancellation { runCatching { prompt.cancelAuthentication() } }
+                    prompt.authenticate(info)
+                }.onFailure { err ->
+                    if (cont.isActive) {
+                        val result = if (err is IllegalStateException) AuthResult.UNAVAILABLE else AuthResult.FAILED
+                        cont.resume(result)
+                    }
+                }
             }
-        }
-
-        companion object {
-            const val VALIDITY_MS = 5 * 60_000L
-        }
     }
+}

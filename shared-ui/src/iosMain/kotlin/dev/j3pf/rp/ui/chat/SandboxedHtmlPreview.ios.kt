@@ -20,6 +20,8 @@ import kotlinx.cinterop.readValue
 import platform.CoreGraphics.CGRectZero
 import platform.Foundation.NSURL
 import platform.UIKit.UIColor
+import platform.WebKit.WKContentRuleList
+import platform.WebKit.WKContentRuleListStore
 import platform.WebKit.WKNavigationAction
 import platform.WebKit.WKNavigationActionPolicy
 import platform.WebKit.WKNavigationDelegateProtocol
@@ -56,8 +58,8 @@ actual fun SandboxedHtmlPreview(
     ) {
         UIKitView(
             modifier = Modifier.fillMaxWidth(),
-            factory = { holder.createWebView(document = document, isDark = isDark) },
-            update = { webView -> holder.update(webView = webView, document = document, isDark = isDark) },
+            factory = { holder.createWebView(document = document, isDark = isDark, compact = compact) },
+            update = { webView -> holder.update(webView = webView, document = document, isDark = isDark, compact = compact) },
         )
     }
 }
@@ -67,10 +69,14 @@ private class IosSandboxedWebViewHolder {
     private val navigationDelegate = SandboxedNavigationDelegate()
     private var webView: WKWebView? = null
     private var lastLoadedDocument: String? = null
+    private var pendingDocument: String? = null
+    private var rulesReady: Boolean = false
+    private var disposed: Boolean = false
 
     fun createWebView(
         document: String,
         isDark: Boolean,
+        compact: Boolean,
     ): WKWebView {
         val config =
             WKWebViewConfiguration().apply {
@@ -78,16 +84,28 @@ private class IosSandboxedWebViewHolder {
                 websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore()
                 preferences.javaScriptCanOpenWindowsAutomatically = false
             }
+        val cachedRules = compiledRuleList
+        if (cachedRules != null) {
+            config.userContentController.addContentRuleList(cachedRules)
+            rulesReady = true
+        }
         val view =
             WKWebView(frame = CGRectZero.readValue(), configuration = config).apply {
                 opaque = false
+                allowsLinkPreview = false
                 backgroundColor = UIColor.clearColor
                 scrollView.bounces = false
                 scrollView.backgroundColor = UIColor.clearColor
+                scrollView.pinchGestureRecognizer?.enabled = !compact
                 navigationDelegate = this@IosSandboxedWebViewHolder.navigationDelegate
             }
         webView = view
-        loadIfChanged(view, document)
+        pendingDocument = document
+        if (rulesReady) {
+            loadIfChanged(view, document)
+        } else {
+            compileAndAttachRuleList(view)
+        }
         return view
     }
 
@@ -95,17 +113,49 @@ private class IosSandboxedWebViewHolder {
         webView: WKWebView,
         document: String,
         @Suppress("UNUSED_PARAMETER") isDark: Boolean,
+        compact: Boolean,
     ) {
         this.webView = webView
-        loadIfChanged(webView, document)
+        webView.scrollView.pinchGestureRecognizer?.enabled = !compact
+        pendingDocument = document
+        if (rulesReady) {
+            loadIfChanged(webView, document)
+        }
     }
 
     fun dispose() {
+        disposed = true
         webView?.stopLoading()
         webView?.navigationDelegate = null
+        webView?.configuration?.userContentController?.removeAllContentRuleLists()
         webView = null
         lastLoadedDocument = null
+        pendingDocument = null
         navigationDelegate.reset()
+    }
+
+    private fun compileAndAttachRuleList(view: WKWebView) {
+        val store = WKContentRuleListStore.defaultStore()
+        if (store == null) {
+            rulesReady = true
+            pendingDocument?.let { loadIfChanged(view, it) }
+            return
+        }
+        store.compileContentRuleListForIdentifier(
+            identifier = CONTENT_RULE_LIST_ID,
+            encodedContentRuleList = BLOCK_NON_LOCAL_RULES_JSON,
+        ) { ruleList, _ ->
+            if (ruleList != null) {
+                compiledRuleList = ruleList
+            }
+            if (disposed) return@compileContentRuleListForIdentifier
+            val activeView = webView ?: return@compileContentRuleListForIdentifier
+            if (ruleList != null) {
+                activeView.configuration.userContentController.addContentRuleList(ruleList)
+            }
+            rulesReady = true
+            pendingDocument?.let { loadIfChanged(activeView, it) }
+        }
     }
 
     private fun loadIfChanged(
@@ -121,6 +171,11 @@ private class IosSandboxedWebViewHolder {
 
     companion object {
         private const val ABOUT_BLANK = "about:blank"
+        private const val CONTENT_RULE_LIST_ID = "dev.j3pf.rp.sandboxed-html-block-external"
+        private const val BLOCK_NON_LOCAL_RULES_JSON =
+            """[{"trigger":{"url-filter":".*"},"action":{"type":"block"}},{"trigger":{"url-filter":"^(about|data):"},"action":{"type":"ignore-previous-rules"}}]"""
+
+        private var compiledRuleList: WKContentRuleList? = null
     }
 }
 
@@ -144,12 +199,14 @@ private class SandboxedNavigationDelegate :
         decidePolicyForNavigationAction: WKNavigationAction,
         decisionHandler: (WKNavigationActionPolicy) -> Unit,
     ) {
+        val isMainFrame = decidePolicyForNavigationAction.targetFrame?.isMainFrame() == true
         val url =
             decidePolicyForNavigationAction.request.URL
                 ?.absoluteString
                 ?.lowercase()
         val isInitialAboutBlank =
             pendingInitialLoad &&
+                isMainFrame &&
                 decidePolicyForNavigationAction.navigationType == WKNavigationTypeOther &&
                 url == "about:blank"
         if (isInitialAboutBlank) {

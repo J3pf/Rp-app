@@ -21,11 +21,14 @@ import dev.j3pf.rp.data.net.isRfc1918PrivateIpv4
 import dev.j3pf.rp.data.pairing.PairingQr
 import dev.j3pf.rp.data.pairing.PairingQrParser
 import dev.j3pf.rp.data.ports.AgentSeenStore
+import dev.j3pf.rp.data.ports.BiometricAuthResult
+import dev.j3pf.rp.data.ports.BiometricAuthorizer
 import dev.j3pf.rp.data.ports.ChatQueueStore
 import dev.j3pf.rp.data.ports.DraftStore
 import dev.j3pf.rp.data.ports.HeldDraftStore
 import dev.j3pf.rp.data.secure.SecretStore
 import dev.j3pf.rp.data.secure.Session
+import dev.j3pf.rp.protocol.PushCrypto
 import dev.j3pf.rp.push.DirectPushService
 import dev.j3pf.rp.push.NotificationChannels
 import dev.j3pf.rp.push.PushTokenProvider
@@ -57,6 +60,7 @@ class SessionRepository
         private val heldDraftStore: HeldDraftStore,
         private val agentSeenStore: AgentSeenStore,
         private val chatQueueStore: ChatQueueStore,
+        private val biometricAuthorizer: BiometricAuthorizer,
     ) {
         internal constructor(
             context: Context,
@@ -73,6 +77,7 @@ class SessionRepository
             dedup: DedupDao,
             tokens: PushTokenProvider,
             channels: NotificationChannels,
+            biometricAuthorizer: BiometricAuthorizer = NoOpBiometricAuthorizer,
         ) : this(
             context = context,
             api = api,
@@ -92,6 +97,7 @@ class SessionRepository
             heldDraftStore = InMemoryHeldDraftStore(),
             agentSeenStore = InMemoryAgentSeenStore(),
             chatQueueStore = InMemoryChatQueueStore(),
+            biometricAuthorizer = biometricAuthorizer,
         )
         private val shared =
             SessionPolicy(
@@ -142,6 +148,9 @@ class SessionRepository
                             secrets.clearMachinePubkeys()
                             secrets.clearMachinePins()
                             E2eContentHub.reset()
+                            PushCrypto.clearCachedKey()
+                            biometricAuthorizer.invalidate()
+                            ChatViewModel.clearAllTermUnlocks()
                         }
 
                         override suspend fun directPush(): Boolean = settings.current().directPush
@@ -228,5 +237,9 @@ class SessionRepository
 
             /** QR v2 (PROTOCOLO-V2 §9): delega en el parser compartido con iOS. */
             fun parsePairingQr(text: String): PairingQr? = PairingQrParser.parse(text)
+
+            private object NoOpBiometricAuthorizer : BiometricAuthorizer {
+                override suspend fun authenticate(reason: String): BiometricAuthResult = BiometricAuthResult.UNAVAILABLE
+            }
         }
     }

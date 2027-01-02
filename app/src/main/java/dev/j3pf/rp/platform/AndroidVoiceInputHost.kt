@@ -3,6 +3,8 @@ package dev.j3pf.rp.platform
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -31,6 +33,7 @@ class AndroidVoiceInputHost internal constructor(
         engineFactory = SpeechRecognizerEngineFactory { AndroidSpeechRecognizerEngine(context) },
     )
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val mutableListening = MutableStateFlow(false)
     private val mutableAmplitude = MutableStateFlow(0f)
     private var activeListener: VoiceListener? = null
@@ -44,7 +47,15 @@ class AndroidVoiceInputHost internal constructor(
         get() = recognitionAvailable()
 
     override fun start(listener: VoiceListener) {
-        stop()
+        runOnMainThread { startOnMain(listener) }
+    }
+
+    override fun stop() {
+        runOnMainThread { stopOnMain() }
+    }
+
+    private fun startOnMain(listener: VoiceListener) {
+        stopOnMain()
         if (!isAvailable) {
             listener.onError(VoiceErrorCode.NO_RECOGNIZER)
             return
@@ -67,49 +78,59 @@ class AndroidVoiceInputHost internal constructor(
             recognizer.start(
                 object : SpeechRecognitionEvents {
                     override fun onPartial(text: String) {
-                        if (isCurrent(session)) activeListener?.onPartial(text)
+                        runOnMainThread {
+                            if (isCurrent(session)) activeListener?.onPartial(text)
+                        }
                     }
 
                     override fun onFinal(text: String) {
-                        if (!isCurrent(session)) return
-                        val callback = activeListener ?: return
-                        activeListener = null
-                        mutableAmplitude.value = 0f
-                        mutableListening.value = false
-                        val finishedEngine = engine
-                        engine = null
-                        try {
-                            finishedEngine?.destroy()
-                        } catch (_: Exception) {
+                        runOnMainThread {
+                            if (!isCurrent(session)) return@runOnMainThread
+                            val callback = activeListener ?: return@runOnMainThread
+                            activeListener = null
+                            mutableAmplitude.value = 0f
+                            mutableListening.value = false
+                            val finishedEngine = engine
+                            engine = null
+                            try {
+                                finishedEngine?.destroy()
+                            } catch (_: Exception) {
+                            }
+                            callback.onFinal(text)
                         }
-                        callback.onFinal(text)
                     }
 
                     override fun onError(error: Int) {
-                        if (!isCurrent(session)) return
-                        val callback = activeListener ?: return
-                        activeListener = null
-                        mutableAmplitude.value = 0f
-                        mutableListening.value = false
-                        val finishedEngine = engine
-                        engine = null
-                        try {
-                            finishedEngine?.destroy()
-                        } catch (_: Exception) {
+                        runOnMainThread {
+                            if (!isCurrent(session)) return@runOnMainThread
+                            val callback = activeListener ?: return@runOnMainThread
+                            activeListener = null
+                            mutableAmplitude.value = 0f
+                            mutableListening.value = false
+                            val finishedEngine = engine
+                            engine = null
+                            try {
+                                finishedEngine?.destroy()
+                            } catch (_: Exception) {
+                            }
+                            callback.onError(mapSpeechError(error))
                         }
-                        callback.onError(mapSpeechError(error))
                     }
 
                     override fun onListeningChanged(listening: Boolean) {
-                        if (isCurrent(session) && activeListener != null) {
-                            mutableListening.value = listening
-                            if (!listening) mutableAmplitude.value = 0f
+                        runOnMainThread {
+                            if (isCurrent(session) && activeListener != null) {
+                                mutableListening.value = listening
+                                if (!listening) mutableAmplitude.value = 0f
+                            }
                         }
                     }
 
                     override fun onRmsChanged(rmsdB: Float) {
-                        if (isCurrent(session) && activeListener != null) {
-                            mutableAmplitude.value = normalizeVoiceRmsDb(rmsdB)
+                        runOnMainThread {
+                            if (isCurrent(session) && activeListener != null) {
+                                mutableAmplitude.value = normalizeVoiceRmsDb(rmsdB)
+                            }
                         }
                     }
                 },
@@ -119,7 +140,7 @@ class AndroidVoiceInputHost internal constructor(
         }
     }
 
-    override fun stop() {
+    private fun stopOnMain() {
         generation++
         activeListener = null
         mutableAmplitude.value = 0f
@@ -160,6 +181,14 @@ class AndroidVoiceInputHost internal constructor(
 
     private fun isCurrent(session: Long): Boolean = session == generation
 
+    private fun runOnMainThread(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post(block)
+        }
+    }
+
     private fun mapSpeechError(error: Int): Int =
         when (error) {
             SpeechRecognizer.ERROR_SERVER -> VoiceErrorCode.RECOGNIZER_BANNED
@@ -175,6 +204,41 @@ internal fun normalizeVoiceRmsDb(rmsdB: Float): Float =
         0f
     } else {
         ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+    }
+
+internal fun createAndroidRecognitionListener(events: SpeechRecognitionEvents): RecognitionListener =
+    object : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) = events.onListeningChanged(true)
+
+        override fun onBeginningOfSpeech() = events.onListeningChanged(true)
+
+        override fun onRmsChanged(rmsdB: Float) = events.onRmsChanged(rmsdB)
+
+        override fun onBufferReceived(buffer: ByteArray?) = Unit
+
+        override fun onEndOfSpeech() = events.onListeningChanged(false)
+
+        override fun onError(error: Int) = events.onError(error)
+
+        override fun onResults(results: Bundle?) {
+            val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+            val first = matches?.firstOrNull()?.takeIf { it.isNotBlank() }
+            if (first != null) {
+                events.onFinal(first)
+            } else {
+                events.onError(SpeechRecognizer.ERROR_NO_MATCH)
+            }
+        }
+
+        override fun onPartialResults(partialResults: Bundle?) {
+            val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+            matches?.firstOrNull()?.let(events::onPartial)
+        }
+
+        override fun onEvent(
+            eventType: Int,
+            params: Bundle?,
+        ) = Unit
     }
 
 internal fun interface SpeechRecognizerEngineFactory {
@@ -207,36 +271,7 @@ private class AndroidSpeechRecognizerEngine(
     private val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
 
     override fun start(events: SpeechRecognitionEvents) {
-        recognizer.setRecognitionListener(
-            object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) = events.onListeningChanged(true)
-
-                override fun onBeginningOfSpeech() = events.onListeningChanged(true)
-
-                override fun onRmsChanged(rmsdB: Float) = events.onRmsChanged(rmsdB)
-
-                override fun onBufferReceived(buffer: ByteArray?) = Unit
-
-                override fun onEndOfSpeech() = events.onListeningChanged(false)
-
-                override fun onError(error: Int) = events.onError(error)
-
-                override fun onResults(results: Bundle?) {
-                    val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    matches?.firstOrNull()?.let(events::onFinal)
-                }
-
-                override fun onPartialResults(partialResults: Bundle?) {
-                    val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    matches?.firstOrNull()?.let(events::onPartial)
-                }
-
-                override fun onEvent(
-                    eventType: Int,
-                    params: Bundle?,
-                ) = Unit
-            },
-        )
+        recognizer.setRecognitionListener(createAndroidRecognitionListener(events))
         recognizer.startListening(
             Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)

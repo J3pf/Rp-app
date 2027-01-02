@@ -82,6 +82,26 @@ class MainViewModel
         val locked: StateFlow<Boolean> = _locked.asStateFlow()
         private var backgroundedAt = -1L
 
+        init {
+            viewModelScope.launch {
+                settingsRepo.settings.collect { loaded ->
+                    if (!loaded.appLock) {
+                        _locked.value = false
+                    }
+                }
+            }
+            viewModelScope.launch {
+                var previousSession: Session? = secrets.session.value
+                secrets.session.collect { currentSession ->
+                    if (previousSession == null && currentSession != null) {
+                        backgroundedAt = SystemClock.elapsedRealtime()
+                        _locked.value = false
+                    }
+                    previousSession = currentSession
+                }
+            }
+        }
+
         fun post(t: NavTarget) = _target.update { t }
 
         fun consumeTarget() = _target.update { null }
@@ -96,9 +116,16 @@ class MainViewModel
 
         /** Se bloquea tras 30 s en segundo plano (o en arranque en frío) si el ajuste está activo. */
         fun onAppStarted(nowMs: Long = SystemClock.elapsedRealtime()) {
+            val loaded = settings.value
+            if (loaded != null && !loaded.appLock) {
+                _locked.value = false
+                return
+            }
             val stoppedAt = backgroundedAt
             val away = nowMs - stoppedAt
-            if (stoppedAt < 0L || away > LOCK_AFTER_MS) _locked.update { true }
+            if (stoppedAt < 0L || away < 0L || away > LOCK_AFTER_MS) {
+                _locked.update { true }
+            }
         }
 
         fun unlock() = _locked.update { false }

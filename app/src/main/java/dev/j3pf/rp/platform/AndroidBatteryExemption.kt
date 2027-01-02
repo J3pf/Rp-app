@@ -16,5 +16,7 @@ class AndroidBatteryExemption
         override val isSupported: Boolean = true
 
         override suspend fun isIgnoring(): Boolean =
-            context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
+            context
+                .getSystemService(PowerManager::class.java)
+                ?.isIgnoringBatteryOptimizations(context.packageName) == true
     }
