@@ -3,11 +3,18 @@ package dev.j3pf.rp.ui.chat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
@@ -44,7 +51,8 @@ actual fun SandboxedHtmlPreview(
     val bgHex = if (isDark) "#11161D" else "#F8FAFC"
     val fgHex = if (isDark) "#E6EDF3" else "#0F172A"
     val document = remember(html, css, bgHex, fgHex) { buildSandboxedHtmlDocument(html, css, bgHex, fgHex) }
-    val holder = remember { IosSandboxedWebViewHolder() }
+    var rulesFailed by remember { mutableStateOf(false) }
+    val holder = remember { IosSandboxedWebViewHolder(onRulesUnavailable = { rulesFailed = true }) }
 
     DisposableEffect(holder) {
         onDispose { holder.dispose() }
@@ -56,16 +64,32 @@ actual fun SandboxedHtmlPreview(
         border = BorderStroke(1.dp, surfaces.hairline),
         modifier = modifier.fillMaxWidth().height(if (compact) 200.dp else 440.dp),
     ) {
-        UIKitView(
-            modifier = Modifier.fillMaxWidth(),
-            factory = { holder.createWebView(document = document, isDark = isDark, compact = compact) },
-            update = { webView -> holder.update(webView = webView, document = document, isDark = isDark, compact = compact) },
-        )
+        if (rulesFailed) {
+            val fallbackText = remember(html) { extractSandboxedHtmlPlainText(html) }
+            Text(
+                text = fallbackText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(12.dp),
+            )
+        } else {
+            UIKitView(
+                modifier = Modifier.fillMaxWidth(),
+                factory = { holder.createWebView(document = document, isDark = isDark, compact = compact) },
+                update = { webView -> holder.update(webView = webView, document = document, isDark = isDark, compact = compact) },
+            )
+        }
     }
 }
 
 @OptIn(ExperimentalForeignApi::class)
-private class IosSandboxedWebViewHolder {
+private class IosSandboxedWebViewHolder(
+    private val onRulesUnavailable: () -> Unit,
+) {
     private val navigationDelegate = SandboxedNavigationDelegate()
     private var webView: WKWebView? = null
     private var lastLoadedDocument: String? = null
@@ -137,22 +161,25 @@ private class IosSandboxedWebViewHolder {
     private fun compileAndAttachRuleList(view: WKWebView) {
         val store = WKContentRuleListStore.defaultStore()
         if (store == null) {
-            rulesReady = true
-            pendingDocument?.let { loadIfChanged(view, it) }
+            // Fail closed: never load untrusted HTML into WKWebView without content blocking rules.
+            pendingDocument = null
+            onRulesUnavailable()
             return
         }
         store.compileContentRuleListForIdentifier(
             identifier = CONTENT_RULE_LIST_ID,
-            encodedContentRuleList = BLOCK_NON_LOCAL_RULES_JSON,
+            encodedContentRuleList = IOS_SANDBOXED_HTML_CONTENT_RULES_JSON,
         ) { ruleList, _ ->
-            if (ruleList != null) {
-                compiledRuleList = ruleList
-            }
             if (disposed) return@compileContentRuleListForIdentifier
             val activeView = webView ?: return@compileContentRuleListForIdentifier
-            if (ruleList != null) {
-                activeView.configuration.userContentController.addContentRuleList(ruleList)
+            if (ruleList == null) {
+                // Fail closed: never load untrusted HTML if WebKit failed to compile blocking rules.
+                pendingDocument = null
+                onRulesUnavailable()
+                return@compileContentRuleListForIdentifier
             }
+            compiledRuleList = ruleList
+            activeView.configuration.userContentController.addContentRuleList(ruleList)
             rulesReady = true
             pendingDocument?.let { loadIfChanged(activeView, it) }
         }
@@ -171,9 +198,7 @@ private class IosSandboxedWebViewHolder {
 
     companion object {
         private const val ABOUT_BLANK = "about:blank"
-        private const val CONTENT_RULE_LIST_ID = "dev.j3pf.rp.sandboxed-html-block-external"
-        private const val BLOCK_NON_LOCAL_RULES_JSON =
-            """[{"trigger":{"url-filter":".*"},"action":{"type":"block"}},{"trigger":{"url-filter":"^(about|data):"},"action":{"type":"ignore-previous-rules"}}]"""
+        private const val CONTENT_RULE_LIST_ID = "dev.j3pf.rp.sandboxed-html-block-external-v2"
 
         private var compiledRuleList: WKContentRuleList? = null
     }

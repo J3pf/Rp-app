@@ -7,6 +7,31 @@ internal const val MAX_SANDBOXED_HTML_CHARS = 256 * 1024
 internal const val MAX_SANDBOXED_CSS_CHARS = 256 * 1024
 private const val MAX_SANITIZE_PASSES = 64
 
+/**
+ * WebKit Content Blocker rules for iOS `WKWebView`: blocks every load (`.*`) and whitelists
+ * `about:` and `data:` via separate `ignore-previous-rules` entries (WebKit's content blocker
+ * regex engine does not support `|` alternation).
+ */
+internal const val IOS_SANDBOXED_HTML_CONTENT_RULES_JSON =
+    """[{"trigger":{"url-filter":".*"},"action":{"type":"block"}},""" +
+        """{"trigger":{"url-filter":"^about:"},"action":{"type":"ignore-previous-rules"}},""" +
+        """{"trigger":{"url-filter":"^data:"},"action":{"type":"ignore-previous-rules"}}]"""
+
+private val STYLE_BLOCK_FALLBACK_RE = Regex("<style\\b[^>]*>[\\s\\S]*?</style\\s*>", RegexOption.IGNORE_CASE)
+private val ANY_TAG_FALLBACK_RE = Regex("<[^>]+>")
+
+/** Safe plain-text fallback when a platform WebView or its content-blocking rules are unavailable. */
+internal fun extractSandboxedHtmlPlainText(html: String): String {
+    val bounded = if (html.length > MAX_SANDBOXED_HTML_CHARS) html.substring(0, MAX_SANDBOXED_HTML_CHARS) else html
+    return bounded
+        .replace(DANGEROUS_BLOCK_RE, " ")
+        .replace(STYLE_BLOCK_FALLBACK_RE, " ")
+        .replace(ANY_TAG_FALLBACK_RE, " ")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+        .ifEmpty { "HTML preview unavailable" }
+}
+
 private val DANGEROUS_BLOCK_RE =
     Regex("<(script|iframe|object)\\b[^>]*>[\\s\\S]*?</\\1\\s*>", RegexOption.IGNORE_CASE)
 private val DANGEROUS_TAG_RE =

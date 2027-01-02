@@ -429,4 +429,55 @@ class ForjaT54AppShellSecurityTest {
         assertNull(pairIntent.data)
         assertNull(MainActivity.consumeNavIntent(pairIntent), "Second call must not replay consumed deep link")
     }
+
+    @Test
+    fun `MainViewModel keeps app locked when cold-start reloadIfNeeded recovers existing session`() =
+        runBlocking {
+            val testScope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scope = it }
+            val database = inMemoryDb(ctx).also { db = it }
+            val persisted = testSession("https://relay.example")
+            val recoveringSecrets =
+                object : dev.j3pf.rp.data.secure.SecretStore(ctx) {
+                    init {
+                        sessionState.value = null
+                    }
+
+                    override fun current() = sessionState.value
+
+                    override fun reloadIfNeeded() =
+                        persisted.also {
+                            markSessionChangeWasFreshSave(false)
+                            sessionState.value = it
+                        }
+
+                    override fun save(session: dev.j3pf.rp.data.secure.Session) {
+                        markSessionChangeWasFreshSave(true)
+                        sessionState.value = session
+                    }
+                }
+            val bus = MessageBus()
+            val client = testClient()
+            val api = RelayApi(client, recoveringSecrets)
+            val conn = RelayConnection(recoveringSecrets, bus, client, testScope)
+            val settings = isolatedSettings(testScope)
+            settings.setAppLock(true)
+            val channels = NotificationChannels(ctx)
+            val machines = MachinesRepository(database.machines(), recoveringSecrets, bus, api, channels, testScope)
+            val agents = AgentsRepository(database.agents(), recoveringSecrets, bus, conn, settings, testScope)
+
+            val vm = MainViewModel(recoveringSecrets, settings, machines, agents, conn)
+            try {
+                withTimeout(5_000) { vm.settings.first { it?.appLock == true } }
+                assertTrue(vm.locked.value)
+
+                // Simulate cold-start Keystore reload recovering an already-persisted session.
+                recoveringSecrets.reloadIfNeeded()
+                withTimeout(5_000) { vm.session.first { it != null } }
+                vm.onAppStarted()
+                assertTrue(vm.locked.value, "Cold-start reloadIfNeeded() must NEVER bypass appLock")
+            } finally {
+                vm.viewModelScope.cancel()
+                conn.stop()
+            }
+        }
 }

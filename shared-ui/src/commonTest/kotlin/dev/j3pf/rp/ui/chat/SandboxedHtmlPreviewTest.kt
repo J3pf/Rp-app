@@ -1,6 +1,11 @@
 package dev.j3pf.rp.ui.chat
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -29,5 +34,29 @@ class SandboxedHtmlPreviewTest {
         val doc = buildSandboxedHtmlDocument(html = oversizedHtml, css = oversizedCss)
         assertFalse(doc.contains("<script"))
         assertTrue(doc.length <= MAX_SANDBOXED_HTML_CHARS + MAX_SANDBOXED_CSS_CHARS + 2_048)
+    }
+
+    @Test
+    fun iosContentBlockerRulesAvoidAlternationAndWhitelistAboutAndDataSeparately() {
+        val rules = Json.parseToJsonElement(IOS_SANDBOXED_HTML_CONTENT_RULES_JSON).jsonArray
+        assertEquals(3, rules.size)
+        val filters =
+            rules.map { rule ->
+                val trigger = rule.jsonObject.getValue("trigger").jsonObject
+                trigger.getValue("url-filter").jsonPrimitive.content
+            }
+        val actions =
+            rules.map { rule ->
+                val action = rule.jsonObject.getValue("action").jsonObject
+                action.getValue("type").jsonPrimitive.content
+            }
+        for (filter in filters) {
+            assertFalse(filter.contains('|'), "WebKit WKContentRuleList rejects regex alternation '|': $filter")
+        }
+        assertEquals(listOf(".*", "^about:", "^data:"), filters)
+        assertEquals(listOf("block", "ignore-previous-rules", "ignore-previous-rules"), actions)
+
+        val fallback = extractSandboxedHtmlPlainText("<style>body{color:red}</style><script>evil()</script><p>Safe text</p>")
+        assertEquals("Safe text", fallback)
     }
 }

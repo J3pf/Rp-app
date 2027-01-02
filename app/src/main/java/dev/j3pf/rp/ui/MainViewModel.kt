@@ -93,7 +93,7 @@ class MainViewModel
             viewModelScope.launch {
                 var previousSession: Session? = secrets.session.value
                 secrets.session.collect { currentSession ->
-                    if (previousSession == null && currentSession != null) {
+                    if (previousSession == null && currentSession != null && secrets.lastChangeWasFreshSave) {
                         backgroundedAt = SystemClock.elapsedRealtime()
                         _locked.value = false
                     }
