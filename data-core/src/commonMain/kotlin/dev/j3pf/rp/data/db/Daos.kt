@@ -503,14 +503,14 @@ abstract class DedupDao {
     @Query("SELECT seenAt FROM notification_dedup WHERE `key` = :key")
     abstract suspend fun seenAt(key: String): Long?
 
-    /** `true` si [key] se registró dentro de [windowMs]. */
+    /** `true` si [key] se registró dentro de [windowMs] (descarta marcas futuras por clock skew). */
     open suspend fun seenSince(
         key: String,
         windowMs: Long,
         now: Long,
     ): Boolean {
         val at = seenAt(key) ?: return false
-        return at >= now - windowMs
+        return at in (now - windowMs)..now
     }
 
     /** Registra [key] con la marca de tiempo más reciente. */

@@ -75,10 +75,13 @@ fun formatInlinePreviewMarkdown(
         val endsWithEllipsis = raw.endsWith("...") || raw.endsWith("…")
         var i = 0
         val n = raw.length
+        var noMoreBold = false
+        var noMoreCode = false
+        var noMoreItalic = false
         while (i < n) {
             when {
                 raw.startsWith("**", i) -> {
-                    val end = raw.indexOf("**", i + 2)
+                    val end = if (noMoreBold) -1 else raw.indexOf("**", i + 2)
                     if (end > i + 2) {
                         val content = raw.substring(i + 2, end)
                         pushStyle(SpanStyle(fontWeight = FontWeight.Bold, color = boldColor))
@@ -92,13 +95,14 @@ fun formatInlinePreviewMarkdown(
                         pop()
                         i = n
                     } else {
+                        if (end < 0) noMoreBold = true
                         append(raw[i])
                         i++
                     }
                 }
 
                 raw[i] == '`' -> {
-                    val end = raw.indexOf('`', i + 1)
+                    val end = if (noMoreCode) -1 else raw.indexOf('`', i + 1)
                     if (end > i + 1) {
                         val content = raw.substring(i + 1, end)
                         pushStyle(
@@ -124,13 +128,14 @@ fun formatInlinePreviewMarkdown(
                         pop()
                         i = n
                     } else {
+                        if (end < 0) noMoreCode = true
                         append(raw[i])
                         i++
                     }
                 }
 
                 raw[i] == '*' && (i + 1 < n && raw[i + 1] != ' ' && raw[i + 1] != '*') -> {
-                    val end = raw.indexOf('*', i + 1)
+                    val end = if (noMoreItalic) -1 else raw.indexOf('*', i + 1)
                     if (end > i + 1 && raw[end - 1] != ' ') {
                         val content = raw.substring(i + 1, end)
                         pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
@@ -138,6 +143,7 @@ fun formatInlinePreviewMarkdown(
                         pop()
                         i = end + 1
                     } else {
+                        if (end < 0) noMoreItalic = true
                         append(raw[i])
                         i++
                     }

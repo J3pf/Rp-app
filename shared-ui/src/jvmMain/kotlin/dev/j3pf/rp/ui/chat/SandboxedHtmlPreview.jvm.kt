@@ -14,7 +14,21 @@ import androidx.compose.ui.unit.dp
 import dev.j3pf.rp.ui.theme.RpShapes
 import dev.j3pf.rp.ui.theme.rpSurfaces
 
+private val STYLE_OR_SCRIPT_BLOCK_RE = Regex("<(style|script)\\b[^>]*>[\\s\\S]*?</\\1\\s*>", RegexOption.IGNORE_CASE)
 private val HTML_TAG_RE = Regex("<[^>]+>")
+
+internal fun extractJvmSandboxedHtmlPreviewText(
+    html: String,
+    compact: Boolean,
+): String {
+    val bounded = if (html.length > MAX_SANDBOXED_HTML_CHARS) html.substring(0, MAX_SANDBOXED_HTML_CHARS) else html
+    return bounded
+        .replace(STYLE_OR_SCRIPT_BLOCK_RE, " ")
+        .replace(HTML_TAG_RE, " ")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+        .take(if (compact) 280 else 1200)
+}
 
 @Composable
 actual fun SandboxedHtmlPreview(
@@ -25,12 +39,8 @@ actual fun SandboxedHtmlPreview(
 ) {
     val surfaces = MaterialTheme.colorScheme.rpSurfaces
     val preview =
-        remember(html) {
-            html
-                .replace(HTML_TAG_RE, " ")
-                .replace(Regex("\\s+"), " ")
-                .trim()
-                .take(if (compact) 280 else 1200)
+        remember(html, compact) {
+            extractJvmSandboxedHtmlPreviewText(html, compact)
         }
     Surface(
         shape = RpShapes.small,

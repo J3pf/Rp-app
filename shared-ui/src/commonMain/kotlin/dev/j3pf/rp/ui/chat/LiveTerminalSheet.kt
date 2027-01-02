@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.j3pf.rp.client.ws.RelayLock
 import dev.j3pf.rp.protocol.AgentSummary
 import dev.j3pf.rp.protocol.HostTermInputResult
 import dev.j3pf.rp.protocol.HostTermSnapshotResult
@@ -57,10 +58,10 @@ import dev.j3pf.rp.ui.theme.RpShapes
 import dev.j3pf.rp.ui.theme.rememberIsAppForeground
 import dev.j3pf.rp.ui.theme.rpSemantic
 import dev.j3pf.rp.ui.theme.rpSurfaces
-import dev.j3pf.rp.ui.util.currentTimeMillis
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.time.TimeSource
 
 data class LiveTerminalTarget(
     val machineId: String,
@@ -101,43 +102,62 @@ private val TERMINAL_QUICK_KEYS: List<Pair<String, String>> =
         "Enter" to "Enter",
     )
 
+private val TERM_UNLOCK_MONOTONIC_EPOCH = TimeSource.Monotonic.markNow()
+
+private fun termUnlockMonotonicMs(): Long = TERM_UNLOCK_MONOTONIC_EPOCH.elapsedNow().inWholeMilliseconds
+
 /**
  * Short-lived in-memory biometric unlock window scoped strictly to a single `(agentId, paneId)`
- * while [LiveTerminalSheet] remains open. Revoked immediately on sheet dismiss or after [ttlMs].
+ * while [LiveTerminalSheet] remains open. Uses a monotonic clock and [RelayLock] synchronization;
+ * revoked immediately on sheet dismiss, background/logout, clock rollback, or after [ttlMs].
  */
 class TermUnlockWindow(
     private val ttlMs: Long = 60_000L,
-    private val nowMs: () -> Long = ::currentTimeMillis,
+    private val nowMs: () -> Long = ::termUnlockMonotonicMs,
 ) {
+    private val lock = RelayLock()
     private var unlockedAgentId: String? = null
     private var unlockedPaneId: String? = null
-    private var expiresAtMs: Long = 0L
+    private var grantedAtMs: Long = Long.MIN_VALUE
+    private var expiresAtMs: Long = Long.MIN_VALUE
 
     fun isUnlocked(
         agentId: String,
         paneId: String,
-    ): Boolean {
-        val now = nowMs()
-        if (unlockedAgentId == agentId && unlockedPaneId == paneId && now < expiresAtMs) {
-            return true
+    ): Boolean =
+        lock.withLock {
+            val now = nowMs()
+            if (unlockedAgentId == agentId && unlockedPaneId == paneId && now >= grantedAtMs && now < expiresAtMs) {
+                return@withLock true
+            }
+            if (now >= expiresAtMs || now < grantedAtMs) {
+                clearLocked()
+            }
+            false
         }
-        if (now >= expiresAtMs) clear()
-        return false
-    }
 
     fun grant(
         agentId: String,
         paneId: String,
     ) {
-        unlockedAgentId = agentId
-        unlockedPaneId = paneId
-        expiresAtMs = nowMs() + ttlMs
+        lock.withLock {
+            val now = nowMs()
+            unlockedAgentId = agentId
+            unlockedPaneId = paneId
+            grantedAtMs = now
+            expiresAtMs = now + ttlMs
+        }
     }
 
     fun clear() {
+        lock.withLock { clearLocked() }
+    }
+
+    private fun clearLocked() {
         unlockedAgentId = null
         unlockedPaneId = null
-        expiresAtMs = 0L
+        grantedAtMs = Long.MIN_VALUE
+        expiresAtMs = Long.MIN_VALUE
     }
 }
 

@@ -165,6 +165,38 @@ object E2eContentHub {
     /** Current TOFU machine pins (`machineId -> keyId`). */
     fun pinnedMachineKeys(): Map<String, String> = current()?.pinnedMachineKeys().orEmpty()
 
+    /** True when the active codec's persistent pin store failed to load and has not yet recovered. */
+    val isPinStoreUnavailable: Boolean
+        get() = current()?.isPinStoreUnavailable == true
+
+    /** True when [machineId] has a TOFU pin or is currently flagged as mismatched. */
+    fun isMachinePinned(machineId: String?): Boolean {
+        val id = machineId?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        return current()?.isMachinePinned(id) == true
+    }
+
+    /**
+     * Unseals a push `enc` payload (`AAD = ("push", null)`) with strict `s == 1`, fail-closed
+     * pin-store checks, and cross-machine TOFU key binding, updating [unsealFailuresFlow] on failure.
+     */
+    fun openSealedPush(enc: kotlinx.serialization.json.JsonObject): kotlinx.serialization.json.JsonObject? {
+        val active = current()
+        if (active == null) {
+            recordUnsealFailure()
+            return null
+        }
+        val opened = active.openSealedPush(enc)
+        lock.withLock {
+            if (codec === active) {
+                mutableUnsealFailures.value = active.unsealFailures
+            }
+        }
+        return opened
+    }
+
+    /** Derives symmetric push keys (`keyId -> base64(32B key)`) for the iOS NSE mirror. */
+    fun exportDerivedPushKeys(): Map<String, String> = current()?.exportDerivedPushKeys().orEmpty()
+
     /** Machines currently blocked due to a detected TOFU key swap attempt. */
     fun mismatchedMachineIds(): Set<String> = current()?.mismatchedMachineIds().orEmpty()
 

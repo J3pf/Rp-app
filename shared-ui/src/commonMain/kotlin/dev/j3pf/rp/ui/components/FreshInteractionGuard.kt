@@ -1,11 +1,16 @@
 package dev.j3pf.rp.ui.components
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import dev.j3pf.rp.ui.util.currentTimeMillis
+import kotlin.time.TimeSource
+
+private val FRESH_GUARD_MONOTONIC_EPOCH = TimeSource.Monotonic.markNow()
+
+internal fun freshGuardMonotonicMs(): Long = FRESH_GUARD_MONOTONIC_EPOCH.elapsedNow().inWholeMilliseconds
 
 /**
  * Reusable anti-misclick shield mirroring Gentle Shell's `fresh()` guard.
@@ -16,7 +21,7 @@ import dev.j3pf.rp.ui.util.currentTimeMillis
  */
 class FreshInteractionGuard(
     val armingWindowMs: Long = DEFAULT_ARMING_WINDOW_MS,
-    private val nowMs: () -> Long = ::currentTimeMillis,
+    private val nowMs: () -> Long = ::freshGuardMonotonicMs,
 ) {
     private var currentTargetKey: Any? = UNSET
     private var armedSinceMs: Long = 0L
@@ -86,14 +91,16 @@ class FreshInteractionGuard(
 /** Overrideable arming window (defaults to 500 ms in production). */
 val LocalFreshInteractionArmingMs = compositionLocalOf { FreshInteractionGuard.DEFAULT_ARMING_WINDOW_MS }
 
-/** Overrideable monotonic/wall clock source for deterministic tests. */
-val LocalFreshInteractionClock = compositionLocalOf<() -> Long> { ::currentTimeMillis }
+/** Overrideable monotonic clock source for deterministic tests. */
+val LocalFreshInteractionClock = compositionLocalOf<() -> Long> { ::freshGuardMonotonicMs }
 
 @Composable
 fun rememberFreshInteractionGuard(targetKey: Any?): FreshInteractionGuard {
     val armingWindowMs = LocalFreshInteractionArmingMs.current
     val latestClock by rememberUpdatedState(LocalFreshInteractionClock.current)
     val guard = remember(armingWindowMs) { FreshInteractionGuard(armingWindowMs) { latestClock() } }
-    guard.observeTarget(targetKey)
+    SideEffect {
+        guard.observeTarget(targetKey)
+    }
     return guard
 }

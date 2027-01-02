@@ -28,6 +28,9 @@ data class Session(
 
     val isDirect: Boolean get() = endpointKind == ENDPOINT_DIRECT
 
+    /** True whenever outbound/inbound payloads MUST be fail-closed E2E sealed (Direct Mode or pinned fingerprint). */
+    val requiresStrictE2e: Boolean get() = isDirect || !fingerprint.isNullOrBlank()
+
     override fun toString(): String =
         "Session(relayId=$relayId, relayUrl=$relayUrl, relayName=$relayName, deviceId=$deviceId, deviceToken=***, pushKey=***, endpointKind=$endpointKind, fingerprint=$fingerprint)"
 

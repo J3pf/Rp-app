@@ -25,6 +25,11 @@ object PushCrypto {
         return spec
     }
 
+    /** Clears the cached push key from RAM (must be called on logout / session reset). */
+    fun clearCachedKey() {
+        cachedKey = null
+    }
+
     /** Devuelve el JSON en claro o `null` si la clave, el nonce o la autenticación no son válidos. */
     fun decrypt(
         pushKeyB64: String,
@@ -39,7 +44,7 @@ object PushCrypto {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, spec, GCMParameterSpec(TAG_BITS, nonce))
             cipher.updateAAD(AAD)
-            String(cipher.doFinal(data), Charsets.UTF_8)
+            cipher.doFinal(data).decodeToString(throwOnInvalidSequence = true)
         }.getOrNull()
 
     /** Cifrado (usado por los tests y por la notificación de prueba local). */

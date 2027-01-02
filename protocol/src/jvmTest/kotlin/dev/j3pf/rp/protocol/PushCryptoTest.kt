@@ -34,4 +34,22 @@ class PushCryptoTest {
         assertNull(PushCrypto.decrypt(key, "corto", cipher))
         assertNull(PushCrypto.decrypt("xx", nonce, cipher))
     }
+
+    @Test
+    fun `decrypt rejects invalid UTF-8 sequences fatally and clearCachedKey resets cached key`() {
+        val rawKey = Base64.getDecoder().decode(key)
+        val rawNonce = Base64.getDecoder().decode(nonce)
+        val cipherInst = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipherInst.init(
+            javax.crypto.Cipher.ENCRYPT_MODE,
+            javax.crypto.spec.SecretKeySpec(rawKey, "AES"),
+            javax.crypto.spec.GCMParameterSpec(128, rawNonce),
+        )
+        cipherInst.updateAAD("rp1".toByteArray(Charsets.US_ASCII))
+        val invalidUtf8Cipher = Base64.getEncoder().encodeToString(cipherInst.doFinal(byteArrayOf(0xFF.toByte(), 0xFE.toByte())))
+
+        assertNull(PushCrypto.decrypt(key, nonce, invalidUtf8Cipher))
+        PushCrypto.clearCachedKey()
+        assertEquals(plain, PushCrypto.decrypt(key, nonce, cipher))
+    }
 }

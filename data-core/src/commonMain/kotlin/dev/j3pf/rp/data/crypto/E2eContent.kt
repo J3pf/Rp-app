@@ -4,6 +4,7 @@ import dev.j3pf.rp.client.ws.RelayLock
 import dev.j3pf.rp.protocol.Answer
 import dev.j3pf.rp.protocol.MsgType
 import dev.j3pf.rp.protocol.QuestionAnswer
+import dev.j3pf.rp.protocol.RpJson
 import dev.j3pf.rp.protocol.TextOrSealed
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -12,6 +13,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
 
 /** Reason an outbound send was refused under fail-closed E2E sealing. */
 enum class SealRefusalReason {
@@ -321,6 +324,112 @@ class E2eContent(
         return derived
     }
 
+    /**
+     * Unseals a push `enc` payload (`AAD = ("push", null)`), enforcing `s == 1`, valid 22-char `k`,
+     * fail-closed pin-store availability, `pinnedFingerprint`, and cross-machine TOFU key binding
+     * against the decrypted payload's `machineId` / `agentId`.
+     */
+    fun openSealedPush(enc: JsonObject): JsonObject? {
+        val shape = sealedFrom(enc)
+        if (shape == null || !EndpointIdentity.isValidKeyId(shape.keyId)) {
+            recordUnsealFailure()
+            return null
+        }
+        if (!tryRecoverPinStoreIfNeeded()) {
+            recordUnsealFailure()
+            return null
+        }
+        val pinnedDirect = pinnedFingerprint()?.trim().orEmpty()
+        if (pinnedDirect.isNotEmpty() && pinnedDirect != shape.keyId) {
+            recordUnsealFailure()
+            return null
+        }
+        val key = contentKey(shape.keyId)
+        if (key == null) {
+            recordUnsealFailure()
+            return null
+        }
+        val plain =
+            try {
+                SealedContent.open(key, shape.toField(), "push", null)
+            } finally {
+                key.fill(0)
+            }
+        if (plain == null) {
+            recordUnsealFailure()
+            return null
+        }
+        val payload = runCatching { RpJson.parseToJsonElement(plain) as? JsonObject }.getOrNull()
+        if (payload == null) {
+            recordUnsealFailure()
+            return null
+        }
+        val explicitMachineId = payload["machineId"].strictString()?.trim()?.takeIf { it.isNotEmpty() }
+        val agentMachineId =
+            payload["agentId"].strictString()?.let { agentId ->
+                lock.withLock { agents[agentId] }
+                    ?: agentId.substringBefore(':', missingDelimiterValue = "").trim().takeIf { it.isNotEmpty() }
+            }
+        if (explicitMachineId != null && agentMachineId != null && explicitMachineId != agentMachineId) {
+            recordUnsealFailure()
+            return null
+        }
+        val resolvedMachineIds = listOfNotNull(explicitMachineId, agentMachineId).distinct()
+        if (resolvedMachineIds.isNotEmpty()) {
+            val authorized =
+                lock.withLock {
+                    resolvedMachineIds.all { machineId ->
+                        if (machineId in mismatchedMachines) return@all false
+                        val pinnedKeyId = pinnedMachineKeys[machineId]
+                        if (pinnedKeyId != null && pinnedKeyId != shape.keyId) return@all false
+                        val knownKeyId = machineKeys[machineId]
+                        if (knownKeyId != null && knownKeyId != shape.keyId) return@all false
+                        true
+                    }
+                }
+            if (!authorized) {
+                recordUnsealFailure()
+                return null
+            }
+        }
+        return payload
+    }
+
+    /**
+     * Derives symmetric push keys (`keyId -> standard Base64(32B key)`) for trusted non-mismatched
+     * machines so the iOS Notification Service Extension can unseal `enc1` pushes without reading
+     * the device's private ECDH key.
+     */
+    @OptIn(ExperimentalEncodingApi::class)
+    fun exportDerivedPushKeys(): Map<String, String> {
+        if (!tryRecoverPinStoreIfNeeded()) return emptyMap()
+        val pinnedDirect = pinnedFingerprint()?.trim().orEmpty()
+        val candidateKeyIds =
+            lock.withLock {
+                val blockedKeyIds =
+                    buildSet {
+                        mismatchedMachines.forEach { m ->
+                            machineKeys[m]?.let(::add)
+                            pinnedMachineKeys[m]?.let(::add)
+                        }
+                    }
+                keys.keys.filter { keyId ->
+                    if (pinnedDirect.isNotEmpty() && keyId != pinnedDirect) return@filter false
+                    keyId !in blockedKeyIds
+                }
+            }
+        val out = LinkedHashMap<String, String>(candidateKeyIds.size)
+        for (keyId in candidateKeyIds) {
+            val derived = contentKey(keyId) ?: continue
+            try {
+                out[keyId] = Base64.encode(derived)
+            } finally {
+                derived.fill(0)
+            }
+        }
+        return out
+    }
+
     /** Records an external unseal failure (for example, a sealed push or plaintext downgrade rejected by PushRouter). */
     fun recordUnsealFailure(): Int =
         lock.withLock {
@@ -361,8 +470,12 @@ class E2eContent(
     /** Machines currently blocked due to a detected TOFU key substitution attempt. */
     fun mismatchedMachineIds(): Set<String> = lock.withLock { mismatchedMachines.toSet() }
 
-    /** True when [machineId] has a TOFU pin recorded. */
-    fun isMachinePinned(machineId: String): Boolean = lock.withLock { machineId in pinnedMachineKeys }
+    /** True when [machineId] has a TOFU pin recorded or is currently flagged as mismatched. */
+    fun isMachinePinned(machineId: String): Boolean {
+        val id = machineId.trim().takeIf { it.isNotEmpty() } ?: return false
+        tryRecoverPinStoreIfNeeded()
+        return lock.withLock { id in pinnedMachineKeys || id in mismatchedMachines }
+    }
 
     private fun pinnedKeyIdForMachine(machineId: String): String? = lock.withLock { pinnedMachineKeys[machineId] }
 
@@ -1095,19 +1208,8 @@ class E2eContent(
             hasDisallowedPlaintextValue(body["placeholder"])
     }
 
-    private fun hasForbiddenRedactedPromptContent(body: JsonObject): Boolean {
-        val options = body["options"] as? JsonArray
-        val questions = body["questions"] as? JsonArray
-        val tool = body["tool"]
-        val allowFreeText = body["allowFreeText"].strictBooleanTrue()
-        return hasDisallowedPlaintextValue(body["message"]) ||
-            hasAnyContextContent(body["context"]) ||
-            (options != null && options.isNotEmpty()) ||
-            (questions != null && questions.isNotEmpty()) ||
-            (tool != null && tool !is JsonNull) ||
-            hasDisallowedPlaintextValue(body["placeholder"]) ||
-            allowFreeText
-    }
+    private fun hasForbiddenRedactedPromptContent(body: JsonObject): Boolean =
+        hasForbiddenRedactedPromptPushContent(body)
 
     private fun redactDowngradedPrompt(body: JsonObject): JsonObject =
         buildJsonObject {
@@ -1214,14 +1316,14 @@ class E2eContent(
         fun toField(): SealedContent.Field = SealedContent.Field.Sealed(keyId, nonce, ciphertext)
     }
 
-    private companion object {
-        const val PROMPT_OPEN_AAD_TYPE = "prompt.open"
-        const val PROMPT_SETTLED_AAD_TYPE = "prompt.settled"
-        const val REDACTED_PROMPT_TITLE = "Contenido protegido (sin cifrar)"
-        const val MAX_PROMPT_MACHINE_CACHE = 512
-        val PROMPT_CONTEXT_FIELDS = setOf("happening", "done", "risk", "recommendation", "ifUnanswered")
-        val PROMPT_OPEN_FIELDS = setOf("title", "message", "context", "options", "questions")
-        val REDACTED_STRIP_FIELDS =
+    companion object {
+        private const val PROMPT_OPEN_AAD_TYPE = "prompt.open"
+        private const val PROMPT_SETTLED_AAD_TYPE = "prompt.settled"
+        private const val REDACTED_PROMPT_TITLE = "Contenido protegido (sin cifrar)"
+        private const val MAX_PROMPT_MACHINE_CACHE = 512
+        private val PROMPT_CONTEXT_FIELDS = setOf("happening", "done", "risk", "recommendation", "ifUnanswered")
+        private val PROMPT_OPEN_FIELDS = setOf("title", "message", "context", "options", "questions")
+        private val REDACTED_STRIP_FIELDS =
             setOf(
                 "title",
                 "message",
@@ -1233,5 +1335,58 @@ class E2eContent(
                 "allowFreeText",
                 "redacted",
             )
+
+        /**
+         * Returns `true` when a `redacted: true` prompt (wire or push) carries forbidden content
+         * fields (`message`, `context`, non-empty/malformed `options` or `questions`, `tool`,
+         * `placeholder`, or strict `allowFreeText == true`).
+         */
+        fun hasForbiddenRedactedPromptPushContent(body: JsonObject): Boolean {
+            val options = body["options"]
+            val questions = body["questions"]
+            val tool = body["tool"]
+            val message = body["message"]
+            val placeholder = body["placeholder"]
+            val context = body["context"]
+            val hasMessage =
+                when (message) {
+                    null, is JsonNull -> false
+                    is JsonPrimitive -> !message.isString || message.content.isNotEmpty()
+                    else -> true
+                }
+            val hasPlaceholder =
+                when (placeholder) {
+                    null, is JsonNull -> false
+                    is JsonPrimitive -> !placeholder.isString || placeholder.content.isNotEmpty()
+                    else -> true
+                }
+            val hasContext =
+                when (context) {
+                    null, is JsonNull -> false
+                    is JsonObject -> PROMPT_CONTEXT_FIELDS.any { key -> context[key].let { it != null && it !is JsonNull } }
+                    else -> true
+                }
+            val hasOptions =
+                when (options) {
+                    null, is JsonNull -> false
+                    is JsonArray -> options.isNotEmpty()
+                    else -> true
+                }
+            val hasQuestions =
+                when (questions) {
+                    null, is JsonNull -> false
+                    is JsonArray -> questions.isNotEmpty()
+                    else -> true
+                }
+            val allowFreeText =
+                (body["allowFreeText"] as? JsonPrimitive)?.let { !it.isString && it.content == "true" } == true
+            return hasMessage ||
+                hasContext ||
+                hasOptions ||
+                hasQuestions ||
+                (tool != null && tool !is JsonNull) ||
+                hasPlaceholder ||
+                allowFreeText
+        }
     }
 }

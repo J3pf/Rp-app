@@ -101,6 +101,19 @@ interface BiometricAuthorizer {
         reason: String,
     ): BiometricAuthResult = authenticate(reason)
 
+    /**
+     * Forces a fresh biometric prompt bypassing the global 5-minute [VALIDITY_MS] cache and
+     * without extending the global cache timestamp. Used by scoped high-risk gates such as
+     * `TermUnlockWindow` (60 s `(agentId, paneId)`).
+     */
+    suspend fun authenticateFresh(
+        title: String,
+        reason: String,
+    ): BiometricAuthResult = authenticate(title, reason)
+
+    /** Invalidates any cached biometric freshness window (called on background, lock, and logout). */
+    fun invalidate() {}
+
     companion object {
         /** Freshness window of the current Android gate; implementations must honor it. */
         const val VALIDITY_MS = 5 * 60_000L
