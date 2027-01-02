@@ -153,51 +153,50 @@ object IosKeychainStoreBridge {
     internal fun putNsePushKey(
         pushKey: String,
         accessGroup: String?,
-    ) {
-        putHook?.invoke(EncryptedKeyValueSecretStore.K_NSE_PUSH_KEY, pushKey, accessGroup)
-    }
+    ): Boolean = putHook?.invoke(EncryptedKeyValueSecretStore.K_NSE_PUSH_KEY, pushKey, accessGroup) == true
 
     internal fun putNseE2eKeys(
         derivedKeys: Map<String, String>,
         accessGroup: String?,
-    ) {
+    ): Boolean {
         if (derivedKeys.isEmpty()) {
-            removeHook?.invoke(K_NSE_E2E_KEYS, accessGroup)
-        } else {
-            val encoded = RpJson.encodeToString(mapSerializer, derivedKeys)
-            putHook?.invoke(K_NSE_E2E_KEYS, encoded, accessGroup)
+            val remove = removeHook ?: return false
+            remove.invoke(K_NSE_E2E_KEYS, accessGroup)
+            return true
         }
+        val encoded = RpJson.encodeToString(mapSerializer, derivedKeys)
+        return putHook?.invoke(K_NSE_E2E_KEYS, encoded, accessGroup) == true
     }
 
     internal fun putNseStrictE2e(
         strictE2e: Boolean,
         accessGroup: String?,
-    ) {
-        putHook?.invoke(K_NSE_STRICT_E2E, if (strictE2e) "1" else "0", accessGroup)
-    }
+    ): Boolean = putHook?.invoke(K_NSE_STRICT_E2E, if (strictE2e) "1" else "0", accessGroup) == true
 
     internal fun putNsePinnedFingerprint(
         fingerprint: String?,
         accessGroup: String?,
-    ) {
+    ): Boolean {
         val clean = fingerprint?.trim().orEmpty()
         if (clean.isEmpty()) {
-            removeHook?.invoke(K_NSE_PINNED_FINGERPRINT, accessGroup)
-        } else {
-            putHook?.invoke(K_NSE_PINNED_FINGERPRINT, clean, accessGroup)
+            val remove = removeHook ?: return false
+            remove.invoke(K_NSE_PINNED_FINGERPRINT, accessGroup)
+            return true
         }
+        return putHook?.invoke(K_NSE_PINNED_FINGERPRINT, clean, accessGroup) == true
     }
 
     internal fun putNseMachinePins(
         machinePins: Map<String, String>,
         accessGroup: String?,
-    ) {
+    ): Boolean {
         if (machinePins.isEmpty()) {
-            removeHook?.invoke(K_NSE_MACHINE_PINS, accessGroup)
-        } else {
-            val encoded = RpJson.encodeToString(mapSerializer, machinePins)
-            putHook?.invoke(K_NSE_MACHINE_PINS, encoded, accessGroup)
+            val remove = removeHook ?: return false
+            remove.invoke(K_NSE_MACHINE_PINS, accessGroup)
+            return true
         }
+        val encoded = RpJson.encodeToString(mapSerializer, machinePins)
+        return putHook?.invoke(K_NSE_MACHINE_PINS, encoded, accessGroup) == true
     }
 
     internal fun removeLegacyNseE2eKeys(accessGroup: String?) {
@@ -1017,9 +1016,22 @@ object IosAppScope {
             val session = secrets.current()
             if (session != null) {
                 val derivedKeys = E2eContentHub.exportDerivedPushKeys()
-                val machinePins =
-                    E2eContentHub.pinnedMachineKeys().ifEmpty {
-                        runCatching { secrets.loadMachinePins() }.getOrDefault(emptyMap())
+                var pinsUnavailable = E2eContentHub.isPinStoreUnavailable
+                val machinePins: Map<String, String>? =
+                    if (pinsUnavailable) {
+                        null
+                    } else {
+                        val hubPins = E2eContentHub.pinnedMachineKeys()
+                        if (hubPins.isNotEmpty()) {
+                            hubPins
+                        } else {
+                            try {
+                                secrets.loadMachinePins()
+                            } catch (_: Throwable) {
+                                pinsUnavailable = true
+                                null
+                            }
+                        }
                     }
                 val fingerprint = session.fingerprint?.trim().orEmpty()
                 val snapshot =
@@ -1028,24 +1040,38 @@ object IosAppScope {
                         strictE2e = session.requiresStrictE2e,
                         pinnedFingerprint = fingerprint,
                         derivedKeys = derivedKeys,
-                        machinePins = machinePins,
+                        machinePins = machinePins.orEmpty(),
                     )
-                val shouldWrite =
+                val alreadyMirrored =
                     mirrorLock.withLock {
-                        if (lastMirrorSnapshot == snapshot) {
-                            false
-                        } else {
-                            lastMirrorSnapshot = snapshot
-                            true
-                        }
+                        !pinsUnavailable && lastMirrorSnapshot == snapshot
                     }
-                if (shouldWrite) {
-                    IosKeychainStoreBridge.putNsePushKey(snapshot.pushKey, sharedNseAccessGroup)
-                    IosKeychainStoreBridge.putNseStrictE2e(snapshot.strictE2e, sharedNseAccessGroup)
-                    IosKeychainStoreBridge.putNsePinnedFingerprint(snapshot.pinnedFingerprint, sharedNseAccessGroup)
-                    IosKeychainStoreBridge.putNseE2eKeys(snapshot.derivedKeys, sharedNseAccessGroup)
-                    IosKeychainStoreBridge.putNseMachinePins(snapshot.machinePins, sharedNseAccessGroup)
+                if (!alreadyMirrored) {
+                    var allSucceeded = true
+                    if (!IosKeychainStoreBridge.putNsePushKey(snapshot.pushKey, sharedNseAccessGroup)) {
+                        allSucceeded = false
+                    }
+                    if (!IosKeychainStoreBridge.putNseStrictE2e(snapshot.strictE2e, sharedNseAccessGroup)) {
+                        allSucceeded = false
+                    }
+                    if (!IosKeychainStoreBridge.putNsePinnedFingerprint(snapshot.pinnedFingerprint, sharedNseAccessGroup)) {
+                        allSucceeded = false
+                    }
+                    if (!IosKeychainStoreBridge.putNseE2eKeys(snapshot.derivedKeys, sharedNseAccessGroup)) {
+                        allSucceeded = false
+                    }
+                    if (machinePins != null) {
+                        if (!IosKeychainStoreBridge.putNseMachinePins(machinePins, sharedNseAccessGroup)) {
+                            allSucceeded = false
+                        }
+                    } else {
+                        // Preserve existing NSE machine pins on transient pin-store error and retry next sync.
+                        allSucceeded = false
+                    }
                     IosKeychainStoreBridge.removeLegacyNseE2eKeys(sharedNseAccessGroup)
+                    if (allSucceeded) {
+                        mirrorLock.withLock { lastMirrorSnapshot = snapshot }
+                    }
                 }
             }
         }
@@ -1099,7 +1125,14 @@ object IosAppScope {
                     val s = secrets.current() ?: return@ReconnectingSocketPolicy null
                     buildWsRequest(s.relayUrl, s.deviceToken)
                 },
-                onSocketOpen = { controllerRef?.sendAppHello() },
+                onSocketOpen = {
+                    controllerRef?.sendAppHello()
+                    if (secrets.current() != null) {
+                        ownedScope.launch {
+                            IosPushRegistrationBridge.retryPendingRegistrationIfNeeded()
+                        }
+                    }
+                },
                 onSocketText = { text -> controllerRef?.wsClient?.onText(text) },
                 onSocketClosed = { controllerRef?.wsClient?.failPending(WsReply.NotConnected) },
                 onStart = { networkMonitor.register(networkObserver) },
@@ -1176,7 +1209,7 @@ object IosAppScope {
         activeNseSync = syncNseMirror
         unregisterDirectoryListener = E2eContentHub.addDirectoryUsableListener { syncNseMirror() }
 
-        val applePushRegistration = ApplePushRegistration { controller.sessionPolicy }
+        val applePushRegistration = ApplePushRegistration { if (secrets.current() != null) controller.sessionPolicy else null }
         applePushRegistrationRef = applePushRegistration
         IosPushRegistrationBridge.registration = applePushRegistration
 

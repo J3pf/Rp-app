@@ -136,20 +136,38 @@ final class NotificationService: UNNotificationServiceExtension {
         let strictE2e = Self.readStrictE2e()
 
         let json: [String: Any]
+        let wasSealed: Bool
         if let rawEnc = outerJson["enc"], !(rawEnc is NSNull) {
-            if let sealed = rawEnc as? [String: Any],
-               let opened = Self.openSealedPush(
-                   enc: sealed,
-                   pinnedFingerprint: pinnedFingerprint,
-                   machinePins: machinePins
-               )
-            {
+            guard let sealed = rawEnc as? [String: Any] else {
+                Self.silence(draft)
+                deliver(draft)
+                return
+            }
+            switch Self.openSealedPush(
+                enc: sealed,
+                pinnedFingerprint: pinnedFingerprint,
+                machinePins: machinePins
+            ) {
+            case .opened(let opened):
                 json = opened
-            } else {
-                handleSealedFallback(kind: k, outerJson: outerJson, request: request, draft: draft)
+                wasSealed = true
+            case .missingKey:
+                if k == "cancel" {
+                    Self.silence(draft)
+                    deliver(draft)
+                } else {
+                    handleSealedFallback(kind: k, outerJson: outerJson, request: request, draft: draft)
+                }
+                return
+            case .rejected:
+                // Fail closed silently on security/pin/schema rejections: no visible alert,
+                // no routing metadata, no settled cleanup, and no unauthenticated cancel.
+                Self.silence(draft)
+                deliver(draft)
                 return
             }
         } else {
+            wasSealed = false
             if k == "prompt" {
                 let explicitOuterMachine = Self.strictNonEmptyString(outerJson["machineId"])
                 let agentOuterMachine = Self.machinePrefix(ofAgentId: Self.strictNonEmptyString(outerJson["agentId"]))
@@ -167,7 +185,10 @@ final class NotificationService: UNNotificationServiceExtension {
                         || !isRedacted
                         || Self.hasForbiddenRedactedPromptPushContent(outerJson)
                     {
-                        handleSealedFallback(kind: k, outerJson: outerJson, request: request, draft: draft)
+                        // Strict E2E downgrade rejection: silence immediately without stamping
+                        // unauthenticated routing metadata or clearing prior settled alerts.
+                        Self.silence(draft)
+                        deliver(draft)
                         return
                     }
                 }
@@ -175,13 +196,22 @@ final class NotificationService: UNNotificationServiceExtension {
             json = outerJson
         }
 
-        let promptId =
-            Self.strictNonEmptyString(json["promptId"])
-                ?? Self.strictNonEmptyString(outerJson["promptId"])
-                ?? Self.strictNonEmptyString(request.content.userInfo["aps-collapse-id"])
-        let agentId =
-            Self.strictNonEmptyString(json["agentId"])
-                ?? Self.strictNonEmptyString(outerJson["agentId"])
+        // When `enc` was opened, never fall back to unauthenticated relay-controlled `outerJson`
+        // for routing/pinning (`promptId`, `agentId`) or mute-bypass (`danger`).
+        let promptId: String?
+        let agentId: String?
+        if wasSealed {
+            promptId = Self.strictNonEmptyString(json["promptId"])
+            agentId = Self.strictNonEmptyString(json["agentId"])
+        } else {
+            promptId =
+                Self.strictNonEmptyString(json["promptId"])
+                    ?? Self.strictNonEmptyString(outerJson["promptId"])
+                    ?? Self.strictNonEmptyString(request.content.userInfo["aps-collapse-id"])
+            agentId =
+                Self.strictNonEmptyString(json["agentId"])
+                    ?? Self.strictNonEmptyString(outerJson["agentId"])
+        }
 
         if k == "cancel" {
             handleCancel(promptId: promptId, draft: draft)
@@ -204,7 +234,9 @@ final class NotificationService: UNNotificationServiceExtension {
             }
         }
 
-        let danger = Self.strictNonEmptyString(json["danger"]) ?? Self.strictNonEmptyString(outerJson["danger"])
+        let danger = wasSealed
+            ? Self.strictNonEmptyString(json["danger"])
+            : (Self.strictNonEmptyString(json["danger"]) ?? Self.strictNonEmptyString(outerJson["danger"]))
         if let agentId, Self.isMuted(agentId: agentId, isCritical: danger == "high") {
             Self.silence(draft)
             deliver(draft)
@@ -316,16 +348,16 @@ final class NotificationService: UNNotificationServiceExtension {
         }
     }
 
-    /// Fail-closed handler for `enc1` sealed push envelopes when NSE cannot unseal `json["enc"]`
-    /// or when strict E2E rejects an unsealed/downgraded prompt. Never leaks raw JSON and still
-    /// honors kind-scoped dedupe, mute filters, cancel matching, and settled cleanup.
+    /// Fail-closed handler for `enc1` sealed push envelopes when the sender's derived symmetric
+    /// push key has not been mirrored to NSE yet (`.missingKey`). Never leaks raw JSON and never
+    /// executes unauthenticated `cancel` removals.
     private func handleSealedFallback(
         kind: String,
         outerJson: [String: Any],
         request: UNNotificationRequest,
         draft: UNMutableNotificationContent
     ) {
-        guard Self.knownKinds.contains(kind) else {
+        guard Self.knownKinds.contains(kind), kind != "cancel" else {
             Self.silence(draft)
             deliver(draft)
             return
@@ -335,11 +367,6 @@ final class NotificationService: UNNotificationServiceExtension {
             Self.strictNonEmptyString(outerJson["promptId"])
                 ?? Self.strictNonEmptyString(request.content.userInfo["aps-collapse-id"])
         let agentId = Self.strictNonEmptyString(outerJson["agentId"])
-
-        if kind == "cancel" {
-            handleCancel(promptId: promptId, draft: draft)
-            return
-        }
 
         if let dedupeKey = Self.dedupeKey(
             kind: kind,
@@ -563,18 +590,24 @@ final class NotificationService: UNNotificationServiceExtension {
         return String(data: decrypted, encoding: .utf8)
     }
 
+    private enum OpenSealedPushResult {
+        case opened([String: Any])
+        case missingKey
+        case rejected
+    }
+
     private static func openSealedPush(
         enc: [String: Any],
         pinnedFingerprint: String?,
         machinePins: [String: String]
-    ) -> [String: Any]? {
+    ) -> OpenSealedPushResult {
         guard
             let schemaVersion = enc["s"] as? NSNumber,
             CFGetTypeID(schemaVersion) != CFBooleanGetTypeID(),
             schemaVersion.intValue == 1,
             schemaVersion.doubleValue == 1.0
         else {
-            return nil
+            return .rejected
         }
         guard
             let keyId = enc["k"] as? String,
@@ -582,19 +615,22 @@ final class NotificationService: UNNotificationServiceExtension {
             let nonceB64Url = enc["n"] as? String, !nonceB64Url.isEmpty,
             let cipherB64Url = enc["c"] as? String, !cipherB64Url.isEmpty
         else {
-            return nil
+            return .rejected
         }
 
         if let pinnedFingerprint, !pinnedFingerprint.isEmpty, keyId != pinnedFingerprint {
-            return nil
+            return .rejected
+        }
+
+        guard let symmetricKey = resolveEnc1Key(keyId: keyId) else {
+            return .missingKey
         }
 
         guard
-            let symmetricKey = resolveEnc1Key(keyId: keyId),
             let nonceData = decodeBase64Url(nonceB64Url), nonceData.count == 12,
             let combinedCipher = decodeBase64Url(cipherB64Url), combinedCipher.count >= 16
         else {
-            return nil
+            return .rejected
         }
 
         let ciphertext = combinedCipher.prefix(combinedCipher.count - 16)
@@ -609,13 +645,13 @@ final class NotificationService: UNNotificationServiceExtension {
             let plain = String(data: decrypted, encoding: .utf8),
             let opened = (try? JSONSerialization.jsonObject(with: Data(plain.utf8))) as? [String: Any]
         else {
-            return nil
+            return .rejected
         }
 
         let explicitMachineId = strictNonEmptyString(opened["machineId"])
         let agentMachineId = machinePrefix(ofAgentId: strictNonEmptyString(opened["agentId"]))
         if let explicitMachineId, let agentMachineId, explicitMachineId != agentMachineId {
-            return nil
+            return .rejected
         }
 
         var resolvedMachineIds: [String] = []
@@ -627,11 +663,11 @@ final class NotificationService: UNNotificationServiceExtension {
         }
         for machineId in resolvedMachineIds {
             if let pinnedKeyId = machinePins[machineId], !pinnedKeyId.isEmpty, pinnedKeyId != keyId {
-                return nil
+                return .rejected
             }
         }
 
-        return opened
+        return .opened(opened)
     }
 
     private static func hasForbiddenRedactedPromptPushContent(_ body: [String: Any]) -> Bool {
