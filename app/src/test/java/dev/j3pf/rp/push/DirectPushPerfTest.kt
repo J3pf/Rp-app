@@ -411,12 +411,21 @@ class DirectPushPerfTest {
                 shadowOf(notificationManager).getNotification(NotificationFactory.SUMMARY_TAG, stableId("summary:settled"))
             assertNotNull(summaryAfterTwo)
 
-            // 4. Updating a1 while count is still 2 must NOT re-post summary:settled with a new instance.
+            // 4. Updating a1's preview refreshes summary:settled with fresh lines, while repeating identical
+            //    lines must NOT re-post summary:settled with a new instance.
+            nowMs += 1_000L
+            factory.showSettled(settled("m:a1", "Third done while 2 active"))
+            val summaryRefreshed =
+                shadowOf(notificationManager).getNotification(NotificationFactory.SUMMARY_TAG, stableId("summary:settled"))
+            assertNotNull(summaryRefreshed)
+            val refreshedLines = summaryRefreshed.extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES).orEmpty()
+            assertTrue(refreshedLines.any { it.toString().contains("Third done while 2 active") })
+
             nowMs += 1_000L
             factory.showSettled(settled("m:a1", "Third done while 2 active"))
             val summaryStillSame =
                 shadowOf(notificationManager).getNotification(NotificationFactory.SUMMARY_TAG, stableId("summary:settled"))
-            assertSame(summaryAfterTwo, summaryStillSame)
+            assertSame(summaryRefreshed, summaryStillSame)
 
             // 5. After per-agent & global cooldowns pass (15s later), a1 alerts normally again.
             nowMs = 220_000L

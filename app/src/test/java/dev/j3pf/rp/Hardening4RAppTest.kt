@@ -311,7 +311,9 @@ class Hardening4RAppTest {
                 ),
             )
 
-            // 1. Unlocked HIGH prompt -> redirects to MainActivity, 0 HTTP calls.
+            val nm = ctx.getSystemService(NotificationManager::class.java)
+
+            // 1. Unlocked HIGH prompt -> posts in-app approval notification with MainActivity contentIntent, no trampoline, 0 HTTP calls.
             handler.handle(
                 ctx,
                 Intent(PromptActionReceiver.ACTION_ANSWER).apply {
@@ -319,12 +321,14 @@ class Hardening4RAppTest {
                     putExtra(PromptActionReceiver.EXTRA_ANSWER_KIND, PromptActionReceiver.ANSWER_CONFIRM_YES)
                 },
             )
-            val highOpen = shadowOf(ctx).nextStartedActivity
-            assertNotNull(highOpen)
+            assertNull(shadowOf(ctx).nextStartedActivity, "BroadcastReceiver must not trampoline startActivity on Android 12+")
+            val highNotif = shadowOf(nm).getNotification(NotificationFactory.PROMPT_TAG, NotificationFactory.notificationId("01HIGH_BG"))
+            assertNotNull(highNotif)
+            val highOpen = shadowOf(highNotif.contentIntent).savedIntent
             assertEquals(MainActivity.ACTION_OPEN, highOpen.action)
             assertEquals("01HIGH_BG", highOpen.getStringExtra(MainActivity.EXTRA_PROMPT_ID))
 
-            // 2. Unlocked review_consent -> redirects to MainActivity, 0 HTTP calls.
+            // 2. Unlocked review_consent -> posts in-app approval notification with MainActivity contentIntent, 0 HTTP calls.
             handler.handle(
                 ctx,
                 Intent(PromptActionReceiver.ACTION_ANSWER).apply {
@@ -333,12 +337,14 @@ class Hardening4RAppTest {
                     putExtra(PromptActionReceiver.EXTRA_OPTION_ID, "yes")
                 },
             )
-            val reviewOpen = shadowOf(ctx).nextStartedActivity
-            assertNotNull(reviewOpen)
+            assertNull(shadowOf(ctx).nextStartedActivity)
+            val reviewNotif = shadowOf(nm).getNotification(NotificationFactory.PROMPT_TAG, NotificationFactory.notificationId("01REVIEW_BG"))
+            assertNotNull(reviewNotif)
+            val reviewOpen = shadowOf(reviewNotif.contentIntent).savedIntent
             assertEquals(MainActivity.ACTION_OPEN, reviewOpen.action)
             assertEquals("01REVIEW_BG", reviewOpen.getStringExtra(MainActivity.EXTRA_PROMPT_ID))
 
-            // 3. Unlocked editable permission -> redirects to MainActivity, 0 HTTP calls.
+            // 3. Unlocked editable permission -> posts in-app approval notification with MainActivity contentIntent, 0 HTTP calls.
             val editIntent =
                 Intent(PromptActionReceiver.ACTION_ANSWER).apply {
                     putExtra(PromptActionReceiver.EXTRA_PROMPT_ID, "01EDIT_BG")
@@ -350,12 +356,14 @@ class Hardening4RAppTest {
                 Bundle().apply { putCharSequence(PromptActionReceiver.KEY_TEXT, "ls -la") },
             )
             handler.handle(ctx, editIntent)
-            val editOpen = shadowOf(ctx).nextStartedActivity
-            assertNotNull(editOpen)
+            assertNull(shadowOf(ctx).nextStartedActivity)
+            val editNotif = shadowOf(nm).getNotification(NotificationFactory.PROMPT_TAG, NotificationFactory.notificationId("01EDIT_BG"))
+            assertNotNull(editNotif)
+            val editOpen = shadowOf(editNotif.contentIntent).savedIntent
             assertEquals(MainActivity.ACTION_OPEN, editOpen.action)
             assertEquals("01EDIT_BG", editOpen.getStringExtra(MainActivity.EXTRA_PROMPT_ID))
 
-            // 4. Unlocked reply to gentleMode == "auto" agent -> opens chat screen, 0 HTTP calls.
+            // 4. Unlocked reply to gentleMode == "auto" agent -> posts status notification opening chat screen, 0 HTTP calls.
             val autoReply =
                 Intent(PromptActionReceiver.ACTION_REPLY_AGENT).apply {
                     putExtra(PromptActionReceiver.EXTRA_AGENT_ID, "m1:auto")
@@ -367,8 +375,10 @@ class Hardening4RAppTest {
                 Bundle().apply { putCharSequence(PromptActionReceiver.KEY_TEXT, "run it") },
             )
             handler.handle(ctx, autoReply)
-            val autoOpen = shadowOf(ctx).nextStartedActivity
-            assertNotNull(autoOpen)
+            assertNull(shadowOf(ctx).nextStartedActivity)
+            val autoNotif = shadowOf(nm).getNotification(NotificationFactory.SETTLED_TAG, 77)
+            assertNotNull(autoNotif)
+            val autoOpen = shadowOf(autoNotif.contentIntent).savedIntent
             assertEquals(MainActivity.ACTION_OPEN, autoOpen.action)
             assertEquals("m1:auto", autoOpen.getStringExtra(MainActivity.EXTRA_AGENT_ID))
 

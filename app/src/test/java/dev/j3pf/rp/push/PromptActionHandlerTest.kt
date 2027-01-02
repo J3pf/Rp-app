@@ -135,6 +135,23 @@ class PromptActionHandlerTest {
     }
 
     @Test
+    fun `400 AnswerOutcome Failed muestra error en la notificacion sin encolar WorkManager`() {
+        runBlocking {
+            server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"bad_request"}"""))
+            handler.handle(ctx, intent(PromptActionReceiver.ANSWER_CONFIRM_NO))
+            val n = current()
+            assertNotNull(n)
+            assertEquals("No se pudo enviar la respuesta", n.extras.getString(android.app.Notification.EXTRA_TEXT))
+            val infos =
+                androidx.work.WorkManager
+                    .getInstance(ctx)
+                    .getWorkInfosForUniqueWork("answer-01PROMPT")
+                    .get()
+            assertEquals(0, infos.size)
+        }
+    }
+
+    @Test
     fun `429 muestra reintento y encola WorkManager`() {
         runBlocking {
             server.enqueue(MockResponse().setResponseCode(429).setBody("""{"error":"too_many_attempts"}"""))
@@ -244,7 +261,7 @@ class PromptActionHandlerTest {
     }
 
     @Test
-    fun `mark as read on grouped settled notifications prunes summary once last child is dismissed`() {
+    fun `mark as read on grouped settled notifications cancels summary once fewer than 2 children remain`() {
         runBlocking {
             factory.showSettled(
                 PushSettledBody(
@@ -281,7 +298,7 @@ class PromptActionHandlerTest {
 
             assertNull(shadowOf(nm).getNotification(NotificationFactory.SETTLED_TAG, id1))
             assertNotNull(shadowOf(nm).getNotification(NotificationFactory.SETTLED_TAG, id2))
-            assertNotNull(shadowOf(nm).getNotification(NotificationFactory.SUMMARY_TAG, summaryId))
+            assertNull(shadowOf(nm).getNotification(NotificationFactory.SUMMARY_TAG, summaryId))
 
             val secondMarkRead =
                 Intent(PromptActionReceiver.ACTION_MARK_READ).apply {

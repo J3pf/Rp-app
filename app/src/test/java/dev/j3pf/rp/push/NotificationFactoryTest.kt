@@ -730,7 +730,7 @@ class NotificationFactoryTest {
 
     @Test
     @Config(sdk = [35])
-    fun `showWorking en API 35 agrega espacio antes del cronometro y reserva ProgressStyle para progreso real`() {
+    fun `showWorking en API 35 preserva BigTextStyle y reserva ProgressStyle para API 36`() {
         runBlocking {
             val agent =
                 AgentSummary(
@@ -745,7 +745,7 @@ class NotificationFactoryTest {
             factory.showWorking(agent)
             val id = stableId("working:m:s35")
             val indeterminate = assertNotNull(shadowOf(nm).getNotification(NotificationFactory.WORKING_TAG, id))
-            assertEquals("hacknicho\u00A0\u00A0", indeterminate.extras.getString(Notification.EXTRA_TITLE))
+            assertEquals("hacknicho", indeterminate.extras.getString(Notification.EXTRA_TITLE))
             assertTrue(indeterminate.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
             assertEquals("android.app.Notification\$BigTextStyle", indeterminate.extras.getString(Notification.EXTRA_TEMPLATE))
 
@@ -753,8 +753,9 @@ class NotificationFactoryTest {
             factory.showWorking(agent.copy(todoCompleted = 1, todoTotal = 4))
             val determinate = assertNotNull(shadowOf(nm).getNotification(NotificationFactory.WORKING_TAG, id))
             assertEquals("hacknicho · 1/4", determinate.extras.getString(Notification.EXTRA_TITLE))
-            assertFalse(determinate.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
-            assertEquals("android.app.Notification\$ProgressStyle", determinate.extras.getString(Notification.EXTRA_TEMPLATE))
+            assertTrue(determinate.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+            assertEquals("android.app.Notification\$BigTextStyle", determinate.extras.getString(Notification.EXTRA_TEMPLATE))
+            assertFalse(determinate.extras.getBoolean("android.styledByProgress"))
         }
     }
 }

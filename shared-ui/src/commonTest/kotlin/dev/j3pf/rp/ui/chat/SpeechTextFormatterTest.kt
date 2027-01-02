@@ -70,6 +70,22 @@ class SpeechTextFormatterTest {
     }
 
     @Test
+    fun stripsUnclosedFencedCodeBlocks() {
+        val truncated =
+            """
+            Resumen listo.
+            ```kotlin
+            val secretToken = "sk-live-123456"
+            println(secretToken)
+            """.trimIndent()
+        val spoken = sanitizeForSpeech(truncated)
+        assertTrue(spoken.contains("Resumen listo."))
+        assertTrue(spoken.contains("bloque de código."))
+        assertFalse(spoken.contains("secretToken"), "Unclosed code fence must not leak code into speech")
+        assertFalse(spoken.contains("```"), "Unclosed fence backticks must be stripped")
+    }
+
+    @Test
     fun formatsPromptSpeechWithOptions() {
         val speech =
             buildPromptSpeech(

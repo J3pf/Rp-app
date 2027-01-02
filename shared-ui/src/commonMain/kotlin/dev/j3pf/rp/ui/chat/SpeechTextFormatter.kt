@@ -1,6 +1,7 @@
 package dev.j3pf.rp.ui.chat
 
 private val FENCED_CODE_REGEX = Regex("```[\\s\\S]*?```")
+private val UNCLOSED_FENCED_CODE_REGEX = Regex("```[\\s\\S]*$")
 private val INLINE_CODE_REGEX = Regex("`([^`]+)`")
 private val MARKDOWN_LINK_REGEX = Regex("\\[([^\\]]+)]\\([^)]+\\)")
 private val TRUNCATED_LINK_URL_REGEX = Regex("\\[([^\\]]+)]\\([^)]*$")
@@ -30,6 +31,7 @@ fun sanitizeForSpeech(
     val limit = maxChars.coerceAtLeast(32)
     var text = markdown.replace("\r\n", "\n")
     text = FENCED_CODE_REGEX.replace(text, " bloque de código. ")
+    text = UNCLOSED_FENCED_CODE_REGEX.replace(text, " bloque de código. ")
     text = MARKDOWN_LINK_REGEX.replace(text, "$1")
     text = TRUNCATED_LINK_URL_REGEX.replace(text, "$1")
     text = TRUNCATED_LINK_OPEN_REGEX.replace(text, "$1")

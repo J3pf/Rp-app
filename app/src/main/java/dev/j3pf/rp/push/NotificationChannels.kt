@@ -45,6 +45,30 @@ class NotificationChannels
             nm.createNotificationChannel(ch)
         }
 
+        /** Canal silencioso dedicado para la actividad en vivo de agentes trabajando. */
+        fun ensureWorkingChannel() {
+            val ch =
+                NotificationChannel(WORKING_CHANNEL, "Actividad en curso", NotificationManager.IMPORTANCE_LOW)
+                    .apply {
+                        description = context.getString(R.string.agent_working_desc)
+                        setSound(null, null)
+                        enableVibration(false)
+                        setShowBadge(false)
+                    }
+            nm.createNotificationChannel(ch)
+        }
+
+        /** Canal de diagnóstico visible para notificaciones de prueba. */
+        fun ensureTestChannel() {
+            val ch =
+                NotificationChannel(TEST_CHANNEL, "Notificaciones de prueba", NotificationManager.IMPORTANCE_HIGH)
+                    .apply {
+                        description = "Notificaciones de diagnóstico para comprobar la entrega de push."
+                        enableVibration(true)
+                    }
+            nm.createNotificationChannel(ch)
+        }
+
         /** Crea (idempotente) el grupo y los canales de una PC; renombra el grupo si cambió el nombre. */
         fun ensureMachine(
             machineId: String,
@@ -104,5 +128,7 @@ class NotificationChannels
 
         companion object {
             const val SERVICE_CHANNEL = "rp.service"
+            const val WORKING_CHANNEL = "rp.working"
+            const val TEST_CHANNEL = "rp.test"
         }
     }
