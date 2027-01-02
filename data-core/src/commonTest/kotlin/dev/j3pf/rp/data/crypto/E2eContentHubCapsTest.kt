@@ -230,7 +230,7 @@ class E2eContentHubCapsTest {
                 put(
                     "title",
                     buildJsonObject {
-                        put("s", JsonPrimitive("1"))
+                        put("s", JsonPrimitive(1))
                         put("k", JsonPrimitive("unknown-machine-key"))
                         put("n", JsonPrimitive("AAAAAAAAAAAAAAAA"))
                         put("c", JsonPrimitive("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"))
@@ -253,7 +253,7 @@ class E2eContentHubCapsTest {
                 put(
                     "title",
                     buildJsonObject {
-                        put("s", JsonPrimitive("1"))
+                        put("s", JsonPrimitive(1))
                         put("k", JsonPrimitive("unknown-machine-key"))
                         put("n", JsonPrimitive("AAAAAAAAAAAAAAAA"))
                         put("c", JsonPrimitive("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"))

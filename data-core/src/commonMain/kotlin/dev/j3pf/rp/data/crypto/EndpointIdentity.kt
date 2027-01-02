@@ -16,12 +16,20 @@ object EndpointIdentity {
     @OptIn(ExperimentalEncodingApi::class)
     private val base64Url = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT)
 
-    /** Huella de una clave pública SPKI DER en base64url, o `null` si el valor no es base64url válido. */
+    /**
+     * Huella de una clave pública P-256 SPKI DER (91 bytes) en base64url estricto (sin espacios),
+     * o `null` si el valor no es una clave P-256 SPKI válida.
+     */
     fun keyIdOfPubkey(pubkeyBase64Url: String?): String? {
-        val text = pubkeyBase64Url?.trim().orEmpty()
-        if (text.isEmpty()) return null
-        return runCatching { base64Url.encode(Sha256.digest(base64Url.decode(text))).take(KEY_ID_LENGTH) }.getOrNull()
+        val text = pubkeyBase64Url ?: return null
+        if (P256.publicPointFromSpkiBase64Url(text) == null) return null
+        val spki = runCatching { base64Url.decode(text) }.getOrNull() ?: return null
+        return base64Url.encode(Sha256.digest(spki)).take(KEY_ID_LENGTH)
     }
+
+    /** True when [value] matches the canonical 22-character unpadded base64url `keyId` format. */
+    fun isValidKeyId(value: String?): Boolean =
+        value != null && value.length == KEY_ID_LENGTH && P256.isStrictBase64Url(value)
 
     /**
      * `true` sólo si hay huella fijada y la clave observada la reproduce.

@@ -108,11 +108,16 @@ fun loadOrCreateDeviceIdentity(
 
     val generated = PlatformEcdh.generate() ?: return null
     val record = DeviceKeyRecord(generated.privateBlob, generated.publicPoint)
-    val identity = identityFrom(record) ?: return null
+    val identity =
+        identityFrom(record) ?: run {
+            generated.privateBlob.fill(0)
+            return null
+        }
     return try {
         store.writeDeviceKey(tag, record.encode())
         identity
     } catch (_: Throwable) {
+        generated.privateBlob.fill(0)
         null
     }
 }

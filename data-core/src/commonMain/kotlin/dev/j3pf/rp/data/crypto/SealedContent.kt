@@ -90,7 +90,8 @@ object SealedContent {
                     val nonce = base64Url.decode(field.nonce)
                     val cipher = base64Url.decode(field.ciphertext)
                     if (nonce.size != NONCE_BYTES || cipher.size < Aes256Gcm.TAG_BYTES) return null
-                    Aes256Gcm.decrypt(key, nonce, cipher, aad(field.keyId, type, id))?.decodeToString()
+                    Aes256Gcm.decrypt(key, nonce, cipher, aad(field.keyId, type, id))
+                        ?.decodeToString(throwOnInvalidSequence = true)
                 }.getOrNull()
         }
 }

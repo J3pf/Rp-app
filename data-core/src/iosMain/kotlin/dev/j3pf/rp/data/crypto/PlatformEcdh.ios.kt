@@ -1,24 +1,29 @@
 package dev.j3pf.rp.data.crypto
 
-import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.ByteVar
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.IntVar
 import kotlinx.cinterop.UByteVar
-import kotlinx.cinterop.readBytes
+import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
+import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.usePinned
+import kotlinx.cinterop.value
 import platform.CoreFoundation.CFDataCreate
 import platform.CoreFoundation.CFDataGetBytePtr
 import platform.CoreFoundation.CFDataGetLength
 import platform.CoreFoundation.CFDataRef
 import platform.CoreFoundation.CFDictionaryCreateMutable
-import platform.CoreFoundation.CFDictionarySetValue
 import platform.CoreFoundation.CFDictionaryRef
+import platform.CoreFoundation.CFDictionarySetValue
+import platform.CoreFoundation.CFNumberCreate
 import platform.CoreFoundation.CFRelease
 import platform.CoreFoundation.CFTypeRef
 import platform.CoreFoundation.kCFAllocatorDefault
+import platform.CoreFoundation.kCFNumberIntType
 import platform.CoreFoundation.kCFTypeDictionaryKeyCallBacks
 import platform.CoreFoundation.kCFTypeDictionaryValueCallBacks
 import platform.Security.SecKeyCopyExternalRepresentation
@@ -29,6 +34,7 @@ import platform.Security.SecKeyRef
 import platform.Security.kSecAttrKeyClass
 import platform.Security.kSecAttrKeyClassPrivate
 import platform.Security.kSecAttrKeyClassPublic
+import platform.Security.kSecAttrKeySizeInBits
 import platform.Security.kSecAttrKeyType
 import platform.Security.kSecAttrKeyTypeECSECPrimeRandom
 import platform.Security.kSecKeyAlgorithmECDHKeyExchangeStandard
@@ -39,16 +45,14 @@ import platform.Security.kSecKeyAlgorithmECDHKeyExchangeStandard
  * El par vive como blob x9.63 (`0x04 || X || Y || d`, 97 bytes) en el Keychain; aquí sólo se crea, se
  * deriva `Z` y se lee el punto público. Cualquier fallo devuelve `null`, así que sin Keychain disponible
  * la app sigue funcionando en claro en vez de romperse.
- *
- * `kSecAttrKeyTypeECSECPrimeRandom` ya fija la curva, así que no hace falta pasar el tamaño de clave: los
- * atributos son sólo tipo y clase.
  */
 @OptIn(ExperimentalForeignApi::class)
 actual object PlatformEcdh {
     private const val X963_PRIVATE_BYTES = 97
+    private const val P256_KEY_SIZE_BITS = 256
 
     actual fun generate(): PlatformKeyPair? {
-        val attributes = keyAttributes(kSecAttrKeyClassPrivate) ?: return null
+        val attributes = keyAttributes(kSecAttrKeyClassPrivate, includeKeySize = true) ?: return null
         val key =
             try {
                 SecKeyCreateRandomKey(attributes, null)
@@ -66,7 +70,7 @@ actual object PlatformEcdh {
             } finally {
                 CFRelease(key)
             }
-        if (blob == null || blob.size != X963_PRIVATE_BYTES) return null
+        if (blob == null || blob.size != X963_PRIVATE_BYTES || blob[0] != 0x04.toByte()) return null
         return PlatformKeyPair(blob, blob.copyOfRange(0, P256.POINT_BYTES))
     }
 
@@ -74,16 +78,35 @@ actual object PlatformEcdh {
         privateBlob: ByteArray,
         peerPublicPoint: ByteArray,
     ): ByteArray? {
-        if (privateBlob.size != X963_PRIVATE_BYTES || peerPublicPoint.size != P256.POINT_BYTES) return null
+        if (
+            privateBlob.size != X963_PRIVATE_BYTES ||
+            privateBlob[0] != 0x04.toByte() ||
+            peerPublicPoint.size != P256.POINT_BYTES ||
+            peerPublicPoint[0] != 0x04.toByte()
+        ) {
+            return null
+        }
         val privateKey = createKey(privateBlob, kSecAttrKeyClassPrivate) ?: return null
         try {
             val peerKey = createKey(peerPublicPoint, kSecAttrKeyClassPublic) ?: return null
             try {
-                val secret = SecKeyCopyKeyExchangeResult(privateKey, kSecKeyAlgorithmECDHKeyExchangeStandard, peerKey, null, null) ?: return null
+                val exchangeParams = emptyDictionary() ?: return null
                 try {
-                    return secret.toByteArray()?.takeIf { it.size == 32 }
+                    val secret =
+                        SecKeyCopyKeyExchangeResult(
+                            privateKey,
+                            kSecKeyAlgorithmECDHKeyExchangeStandard,
+                            peerKey,
+                            exchangeParams,
+                            null,
+                        ) ?: return null
+                    try {
+                        return secret.toByteArray()?.takeIf { it.size == 32 }
+                    } finally {
+                        CFRelease(secret)
+                    }
                 } finally {
-                    CFRelease(secret)
+                    CFRelease(exchangeParams)
                 }
             } finally {
                 CFRelease(peerKey)
@@ -99,7 +122,7 @@ actual object PlatformEcdh {
         keyClass: CFTypeRef?,
     ): SecKeyRef? {
         val data = representation.toCFData() ?: return null
-        val attributes = keyAttributes(keyClass)
+        val attributes = keyAttributes(keyClass, includeKeySize = false)
         if (attributes == null) {
             CFRelease(data)
             return null
@@ -110,7 +133,18 @@ actual object PlatformEcdh {
         return key
     }
 
-    private fun keyAttributes(keyClass: CFTypeRef?): CFDictionaryRef? {
+    private fun emptyDictionary(): CFDictionaryRef? =
+        CFDictionaryCreateMutable(
+            kCFAllocatorDefault,
+            0,
+            kCFTypeDictionaryKeyCallBacks.ptr,
+            kCFTypeDictionaryValueCallBacks.ptr,
+        )
+
+    private fun keyAttributes(
+        keyClass: CFTypeRef?,
+        includeKeySize: Boolean,
+    ): CFDictionaryRef? {
         if (keyClass == null) return null
         val dictionary =
             CFDictionaryCreateMutable(
@@ -121,6 +155,20 @@ actual object PlatformEcdh {
             ) ?: return null
         CFDictionarySetValue(dictionary, kSecAttrKeyType, kSecAttrKeyTypeECSECPrimeRandom)
         CFDictionarySetValue(dictionary, kSecAttrKeyClass, keyClass)
+        if (includeKeySize) {
+            val keySize =
+                memScoped {
+                    val bits = alloc<IntVar>()
+                    bits.value = P256_KEY_SIZE_BITS
+                    CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, bits.ptr)
+                }
+            if (keySize == null) {
+                CFRelease(dictionary)
+                return null
+            }
+            CFDictionarySetValue(dictionary, kSecAttrKeySizeInBits, keySize)
+            CFRelease(keySize)
+        }
         return dictionary
     }
 }

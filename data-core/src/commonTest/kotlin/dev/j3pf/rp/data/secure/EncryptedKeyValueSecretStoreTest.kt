@@ -410,6 +410,206 @@ class EncryptedKeyValueSecretStoreTest {
         assertTrue(reopened.loadMachinePins().isEmpty())
         assertNull(backing.getString(EncryptedKeyValueSecretStore.K_MACHINE_PINS))
     }
+
+    @Test
+    fun loadLegacyFailsClosedWhenEndpointKindOrFingerprintFailsDecrypt() {
+        val backing = InMemorySecretKeyValueBacking()
+        val store = EncryptedKeyValueSecretStore(backing = backing)
+        // Bootstrap master key via writeDeviceKey
+        store.writeDeviceKey(DEVICE_KEY_TAG, "bootstrap")
+        val masterBytes = Base64.decode(backing.getString(EncryptedKeyValueSecretStore.K_MASTER_KEY)!!)
+        val crypto = dev.j3pf.rp.data.crypto.AesGcmSecureCrypto(masterBytes)
+
+        fun populateLegacy() {
+            backing.remove(EncryptedKeyValueSecretStore.K_SESSION_V2)
+            backing.putString(EncryptedKeyValueSecretStore.K_RELAY_ID, crypto.encrypt(EncryptedKeyValueSecretStore.K_RELAY_ID, "rid"))
+            backing.putString(EncryptedKeyValueSecretStore.K_URL, crypto.encrypt(EncryptedKeyValueSecretStore.K_URL, "https://direct.example"))
+            backing.putString(EncryptedKeyValueSecretStore.K_NAME, crypto.encrypt(EncryptedKeyValueSecretStore.K_NAME, "Direct"))
+            backing.putString(EncryptedKeyValueSecretStore.K_DEVICE_ID, crypto.encrypt(EncryptedKeyValueSecretStore.K_DEVICE_ID, "dev1"))
+            backing.putString(EncryptedKeyValueSecretStore.K_TOKEN, crypto.encrypt(EncryptedKeyValueSecretStore.K_TOKEN, "tok1"))
+            backing.putString(EncryptedKeyValueSecretStore.K_PUSH_KEY, crypto.encrypt(EncryptedKeyValueSecretStore.K_PUSH_KEY, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="))
+            backing.putString(EncryptedKeyValueSecretStore.K_ENDPOINT_KIND, crypto.encrypt(EncryptedKeyValueSecretStore.K_ENDPOINT_KIND, Session.ENDPOINT_DIRECT))
+            backing.putString(EncryptedKeyValueSecretStore.K_FINGERPRINT, crypto.encrypt(EncryptedKeyValueSecretStore.K_FINGERPRINT, "qLNV4haRjb3tLsm-JOmlOP"))
+        }
+
+        // Corrupt K_ENDPOINT_KIND -> must fail closed (null), NEVER downgrade to ENDPOINT_RELAY
+        populateLegacy()
+        backing.putString(EncryptedKeyValueSecretStore.K_ENDPOINT_KIND, "###tampered###")
+        assertNull(EncryptedKeyValueSecretStore(backing = backing).current())
+
+        // Corrupt K_FINGERPRINT -> must fail closed (null), NEVER drop fingerprint
+        populateLegacy()
+        backing.putString(EncryptedKeyValueSecretStore.K_FINGERPRINT, "###tampered###")
+        assertNull(EncryptedKeyValueSecretStore(backing = backing).current())
+    }
+
+    @Test
+    fun saveDoesNotWipeDeviceKeyOrMachinePinsOnGenericIllegalStateException() {
+        val inner = InMemorySecretKeyValueBacking()
+        var failSessionWrite = false
+        val backing =
+            object : SecretKeyValueBacking {
+                override fun getString(key: String): String? = inner.getString(key)
+
+                override fun putString(
+                    key: String,
+                    value: String,
+                ) {
+                    if (failSessionWrite && key == EncryptedKeyValueSecretStore.K_SESSION_V2) {
+                        throw IllegalStateException("Generic IO failure")
+                    }
+                    inner.putString(key, value)
+                }
+
+                override fun remove(key: String) = inner.remove(key)
+
+                override fun clear() = inner.clear()
+            }
+
+        val store = EncryptedKeyValueSecretStore(backing = backing)
+        store.writeDeviceKey(DEVICE_KEY_TAG, "precious-device-key")
+        store.saveMachinePins(mapOf("m1" to "qLNV4haRjb3tLsm-JOmlOP"))
+
+        failSessionWrite = true
+        assertFailsWith<IllegalStateException> {
+            store.save(sampleSession)
+        }
+        assertEquals("precious-device-key", store.readDeviceKey(DEVICE_KEY_TAG))
+        assertEquals(mapOf("m1" to "qLNV4haRjb3tLsm-JOmlOP"), store.loadMachinePins())
+    }
+
+    @Test
+    fun clearDeletesExplicitNonMasterKeysWithoutTouchingMasterKeyAndResetsCachedCrypto() {
+        val inner = InMemorySecretKeyValueBacking()
+        var clearCalls = 0
+        var masterPutCalls = 0
+        var masterRemoveCalls = 0
+        var factoryCalls = 0
+        val backing =
+            object : SecretKeyValueBacking {
+                override fun getString(key: String): String? = inner.getString(key)
+
+                override fun putString(
+                    key: String,
+                    value: String,
+                ) {
+                    if (key == EncryptedKeyValueSecretStore.K_MASTER_KEY) masterPutCalls++
+                    inner.putString(key, value)
+                }
+
+                override fun remove(key: String) {
+                    if (key == EncryptedKeyValueSecretStore.K_MASTER_KEY) masterRemoveCalls++
+                    inner.remove(key)
+                }
+
+                override fun clear() {
+                    clearCalls++
+                    inner.clear()
+                }
+            }
+
+        val store =
+            EncryptedKeyValueSecretStore(
+                backing = backing,
+                cryptoFactory = { masterKey ->
+                    factoryCalls++
+                    dev.j3pf.rp.data.crypto.AesGcmSecureCrypto(masterKey)
+                },
+            )
+        store.save(sampleSession)
+        store.writeDeviceKey(DEVICE_KEY_TAG, "dev-key")
+        store.saveMachinePins(mapOf("m1" to "qLNV4haRjb3tLsm-JOmlOP"))
+        val masterBefore = inner.getString(EncryptedKeyValueSecretStore.K_MASTER_KEY)
+        assertEquals(1, masterPutCalls)
+        assertEquals(1, factoryCalls)
+
+        store.clear()
+
+        assertEquals(0, clearCalls, "clear() must delete explicit keys, never call backing.clear()")
+        assertEquals(1, masterPutCalls, "clear() must never rewrite K_MASTER_KEY")
+        assertEquals(0, masterRemoveCalls, "clear() must never remove K_MASTER_KEY")
+        assertEquals(masterBefore, inner.getString(EncryptedKeyValueSecretStore.K_MASTER_KEY))
+        assertNull(inner.getString(EncryptedKeyValueSecretStore.K_SESSION_V2))
+        assertNull(inner.getString(DEVICE_KEY_TAG))
+        assertNull(inner.getString(EncryptedKeyValueSecretStore.K_MACHINE_PINS))
+
+        // Next save must invoke cryptoFactory again because cachedCrypto was cleared
+        store.save(sampleSession)
+        assertEquals(2, factoryCalls)
+    }
+
+    @Test
+    fun transientSecretStoreExceptionDuringCryptoDecryptDoesNotWipeV2OrLegacySession() {
+        val backing = InMemorySecretKeyValueBacking()
+        val initial = EncryptedKeyValueSecretStore(backing = backing)
+        initial.save(sampleSession)
+        val rawV2 = backing.getString(EncryptedKeyValueSecretStore.K_SESSION_V2)!!
+
+        var failTransient = true
+        val transientCryptoFactory: (ByteArray) -> SecureCrypto = { masterKey ->
+            val real = dev.j3pf.rp.data.crypto.AesGcmSecureCrypto(masterKey)
+            object : SecureCrypto {
+                override fun encrypt(
+                    field: String,
+                    value: String,
+                ): String = real.encrypt(field, value)
+
+                override fun decrypt(
+                    field: String,
+                    value: String,
+                ): String? {
+                    if (failTransient) throw TransientSecretStoreException("Locked crypto")
+                    return real.decrypt(field, value)
+                }
+            }
+        }
+
+        val lockedStore = EncryptedKeyValueSecretStore(backing = backing, cryptoFactory = transientCryptoFactory)
+        assertNull(lockedStore.current())
+        assertEquals(rawV2, backing.getString(EncryptedKeyValueSecretStore.K_SESSION_V2), "Transient decrypt error must not wipe session_v2")
+
+        failTransient = false
+        assertEquals(sampleSession, lockedStore.reloadIfNeeded())
+
+        // Also verify loadLegacy() preserves legacy encrypted fields on TransientSecretStoreException
+        val masterBytes = Base64.decode(backing.getString(EncryptedKeyValueSecretStore.K_MASTER_KEY)!!)
+        val realCrypto = dev.j3pf.rp.data.crypto.AesGcmSecureCrypto(masterBytes)
+        backing.remove(EncryptedKeyValueSecretStore.K_SESSION_V2)
+        backing.putString(EncryptedKeyValueSecretStore.K_RELAY_ID, realCrypto.encrypt(EncryptedKeyValueSecretStore.K_RELAY_ID, sampleSession.relayId))
+        backing.putString(EncryptedKeyValueSecretStore.K_URL, realCrypto.encrypt(EncryptedKeyValueSecretStore.K_URL, sampleSession.relayUrl))
+        backing.putString(EncryptedKeyValueSecretStore.K_NAME, realCrypto.encrypt(EncryptedKeyValueSecretStore.K_NAME, sampleSession.relayName))
+        backing.putString(EncryptedKeyValueSecretStore.K_DEVICE_ID, realCrypto.encrypt(EncryptedKeyValueSecretStore.K_DEVICE_ID, sampleSession.deviceId))
+        backing.putString(EncryptedKeyValueSecretStore.K_TOKEN, realCrypto.encrypt(EncryptedKeyValueSecretStore.K_TOKEN, sampleSession.deviceToken))
+        backing.putString(EncryptedKeyValueSecretStore.K_PUSH_KEY, realCrypto.encrypt(EncryptedKeyValueSecretStore.K_PUSH_KEY, sampleSession.pushKey))
+        val rawToken = backing.getString(EncryptedKeyValueSecretStore.K_TOKEN)!!
+
+        failTransient = true
+        val lockedLegacy = EncryptedKeyValueSecretStore(backing = backing, cryptoFactory = transientCryptoFactory)
+        assertNull(lockedLegacy.current())
+        assertEquals(rawToken, backing.getString(EncryptedKeyValueSecretStore.K_TOKEN), "Transient decrypt error must not wipe legacy fields")
+
+        failTransient = false
+        assertEquals(sampleSession, lockedLegacy.reloadIfNeeded())
+    }
+
+    @Test
+    fun replacingCorruptMasterKeyClearsDependentCiphertexts() {
+        val backing = InMemorySecretKeyValueBacking()
+        val initial = EncryptedKeyValueSecretStore(backing = backing)
+        initial.save(sampleSession)
+        initial.writeDeviceKey(DEVICE_KEY_TAG, "old-device-key")
+        initial.saveMachinePins(mapOf("m1" to "qLNV4haRjb3tLsm-JOmlOP"))
+
+        // Corrupt the persisted master key
+        backing.putString(EncryptedKeyValueSecretStore.K_MASTER_KEY, "corrupt-not-32-bytes")
+
+        val reopened = EncryptedKeyValueSecretStore(backing = backing)
+        reopened.save(sampleSession)
+        // Dependent ciphertexts encrypted under old master key must have been cleared
+        assertNull(backing.getString(DEVICE_KEY_TAG))
+        assertNull(backing.getString(EncryptedKeyValueSecretStore.K_MACHINE_PINS))
+        assertEquals(sampleSession, reopened.current())
+    }
 }
 
 /**

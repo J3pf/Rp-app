@@ -12,7 +12,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
 
 /** Reason an outbound send was refused under fail-closed E2E sealing. */
 enum class SealRefusalReason {
@@ -204,32 +203,123 @@ class E2eContent(
     /** Machines for which the relay advertised a conflicting `pubkey` (`keyId != pinnedKeyId`). */
     private val mismatchedMachines = mutableSetOf<String>()
 
+    /** True when [MachinePinStore.loadMachinePins] threw and persisted pins have not loaded cleanly yet. */
+    private var pinStoreUnavailable: Boolean = false
+
+    /** Bounded `promptId -> machineId` cache so `PROMPT_RESOLVED` can bind answers to the prompt's machine. */
+    private val promptMachines = LinkedHashMap<String, String>()
+
     init {
-        val loaded = runCatching { machinePinStore.loadMachinePins() }.getOrDefault(emptyMap())
+        try {
+            val loaded = machinePinStore.loadMachinePins()
+            applyLoadedPinsLocked(loaded)
+            pinStoreUnavailable = false
+        } catch (_: Throwable) {
+            pinStoreUnavailable = true
+        }
+    }
+
+    /** True while persisted TOFU pins could not be loaded and outbound sealing fails closed. */
+    val isPinStoreUnavailable: Boolean
+        get() = lock.withLock { pinStoreUnavailable }
+
+    private fun applyLoadedPinsLocked(loaded: Map<String, String>) {
         loaded.forEach { (machineId, rawKeyId) ->
             val cleanId = machineId.trim()
             val cleanKeyId = rawKeyId.trim()
-            if (cleanId.isNotEmpty() && cleanKeyId.length == EndpointIdentity.KEY_ID_LENGTH) {
+            if (cleanId.isNotEmpty() && EndpointIdentity.isValidKeyId(cleanKeyId)) {
                 pinnedMachineKeys[cleanId] = cleanKeyId
                 enc1Machines.add(cleanId)
+                val existingMachineKey = machineKeys[cleanId]
+                if (existingMachineKey != null && existingMachineKey != cleanKeyId) {
+                    machineKeys.remove(cleanId)
+                    purgeKeyIfUnreferencedLocked(existingMachineKey)
+                    mismatchedMachines.add(cleanId)
+                    _unsealFailures++
+                }
             }
         }
     }
 
-    /** Clave de contenido del par con la máquina que tiene ese `keyId`, o `null` si no se conoce. */
-    fun contentKey(senderKeyId: String): ByteArray? =
-        lock.withLock {
-            val pinned = pinnedFingerprint()?.trim().orEmpty()
-            if (pinned.isNotEmpty() && pinned != senderKeyId) {
-                return@withLock null
+    private fun tryRecoverPinStoreIfNeeded(): Boolean {
+        if (!lock.withLock { pinStoreUnavailable }) return true
+        val reloaded =
+            try {
+                machinePinStore.loadMachinePins()
+            } catch (_: Throwable) {
+                return false
             }
-            keyCache[senderKeyId]?.let { return@withLock it }
-            val pubkey = keys[senderKeyId] ?: peerPubkeys()[senderKeyId] ?: return@withLock null
-            val shared = identity.sharedSecret(pubkey) ?: return@withLock null
-            val key = SealedContent.deriveContentKey(identity.keyId, senderKeyId, shared)
-            keyCache[senderKeyId] = key
-            key
+        lock.withLock {
+            if (pinStoreUnavailable) {
+                applyLoadedPinsLocked(reloaded)
+                pinStoreUnavailable = false
+            }
         }
+        return true
+    }
+
+    private fun evictKeyCacheLocked(keyId: String) {
+        keyCache.remove(keyId)?.fill(0)
+    }
+
+    private fun purgeKeyIfUnreferencedLocked(keyId: String) {
+        val stillReferenced =
+            machineKeys.values.any { it == keyId } ||
+                pinnedMachineKeys.values.any { it == keyId }
+        if (!stillReferenced) {
+            keys.remove(keyId)
+            evictKeyCacheLocked(keyId)
+        }
+    }
+
+    private fun rememberPromptMachineLocked(
+        promptId: String?,
+        machineId: String?,
+    ) {
+        if (promptId.isNullOrEmpty() || machineId.isNullOrEmpty()) return
+        promptMachines[promptId] = machineId
+        while (promptMachines.size > MAX_PROMPT_MACHINE_CACHE) {
+            val eldest = promptMachines.entries.firstOrNull()?.key ?: break
+            promptMachines.remove(eldest)
+        }
+    }
+
+    /** Clave de contenido del par con la máquina que tiene ese `keyId`, o `null` si no se conoce. */
+    fun contentKey(senderKeyId: String): ByteArray? {
+        val pinned = pinnedFingerprint()?.trim().orEmpty()
+        if (pinned.isNotEmpty() && pinned != senderKeyId) {
+            return null
+        }
+        val (cachedCopy, knownPubkey) =
+            lock.withLock {
+                val cached = keyCache[senderKeyId]
+                if (cached != null) {
+                    cached.copyOf() to null
+                } else {
+                    null to keys[senderKeyId]
+                }
+            }
+        if (cachedCopy != null) return cachedCopy
+
+        val pubkey =
+            knownPubkey
+                ?: peerPubkeys()[senderKeyId]?.takeIf { P256.publicPointFromSpkiBase64Url(it) != null }
+                ?: return null
+        val shared = identity.sharedSecret(pubkey) ?: return null
+        val derived =
+            try {
+                SealedContent.deriveContentKey(identity.keyId, senderKeyId, shared)
+            } finally {
+                shared.fill(0)
+            }
+        lock.withLock {
+            val currentPubkey = keys[senderKeyId]
+            if (currentPubkey == null || currentPubkey == pubkey) {
+                keyCache.put(senderKeyId, derived.copyOf())?.fill(0)
+            }
+        }
+        return derived
+    }
 
     /** Records an external unseal failure (for example, a sealed push or plaintext downgrade rejected by PushRouter). */
     fun recordUnsealFailure(): Int =
@@ -242,14 +332,19 @@ class E2eContent(
     fun canSeal(): Boolean = identity.keyId.isNotBlank() && identity.pubkeyBase64Url.isNotBlank()
 
     /** True once at least one learned machine public key can derive a usable content key. */
-    fun hasUsableDirectory(): Boolean =
-        lock.withLock {
-            keys.keys.any { contentKey(it) != null }
+    fun hasUsableDirectory(): Boolean {
+        val candidateKeyIds = lock.withLock { keys.keys.toList() }
+        return candidateKeyIds.any { keyId ->
+            val key = contentKey(keyId) ?: return@any false
+            key.fill(0)
+            true
         }
+    }
 
     /** Invalida las claves derivadas (al cambiar el directorio de máquinas). */
     fun reset() {
         lock.withLock {
+            keyCache.values.forEach { it?.fill(0) }
             keyCache.clear()
         }
     }
@@ -269,22 +364,32 @@ class E2eContent(
     /** True when [machineId] has a TOFU pin recorded. */
     fun isMachinePinned(machineId: String): Boolean = lock.withLock { machineId in pinnedMachineKeys }
 
+    private fun pinnedKeyIdForMachine(machineId: String): String? = lock.withLock { pinnedMachineKeys[machineId] }
+
     /**
      * Explicitly clears the TOFU pin (and any mismatch state) for [machineId], allowing the next
      * observed `machines.update` to re-pin a legitimately rotated key or accept a v1 downgrade.
      */
     fun resetMachinePin(machineId: String): Boolean {
+        tryRecoverPinStoreIfNeeded()
         val (hadPin, pinSnapshot, pubkeySnapshot) =
             lock.withLock {
-                val removedPin = pinnedMachineKeys.remove(machineId) != null
+                val oldPinnedKeyId = pinnedMachineKeys.remove(machineId)
+                val removedPin = oldPinnedKeyId != null
                 val removedMismatch = mismatchedMachines.remove(machineId)
                 val removedEnc1 = enc1Machines.remove(machineId)
-                val removedKey = machineKeys.remove(machineId) != null
+                val oldMachineKeyId = machineKeys.remove(machineId)
+                if (oldPinnedKeyId != null) {
+                    purgeKeyIfUnreferencedLocked(oldPinnedKeyId)
+                }
+                if (oldMachineKeyId != null && oldMachineKeyId != oldPinnedKeyId) {
+                    purgeKeyIfUnreferencedLocked(oldMachineKeyId)
+                }
                 val changed = removedPin || removedMismatch
                 Triple(
                     changed,
-                    if (removedPin) pinnedMachineKeys.toMap() else null,
-                    if (removedEnc1 || removedKey) snapshotMachinePubkeysLocked() else null,
+                    if (removedPin && !pinStoreUnavailable) pinnedMachineKeys.toMap() else null,
+                    if (removedEnc1 || oldMachineKeyId != null || removedPin) snapshotMachinePubkeysLocked() else null,
                 )
             }
         if (pinSnapshot != null) {
@@ -299,10 +404,22 @@ class E2eContent(
     /** Clears all TOFU machine pins and mismatch state (e.g. on logout). */
     fun clearMachinePins() {
         lock.withLock {
+            val oldKeyIds = (pinnedMachineKeys.values + machineKeys.values).toSet()
             pinnedMachineKeys.clear()
             mismatchedMachines.clear()
+            enc1Machines.clear()
+            machineKeys.clear()
+            oldKeyIds.forEach { keyId ->
+                keys.remove(keyId)
+                evictKeyCacheLocked(keyId)
+            }
+            keyCache.values.forEach { it?.fill(0) }
+            keyCache.clear()
         }
-        runCatching { machinePinStore.clearMachinePins() }
+        val cleared = runCatching { machinePinStore.clearMachinePins() }.isSuccess
+        if (cleared) {
+            lock.withLock { pinStoreUnavailable = false }
+        }
     }
 
     /**
@@ -313,24 +430,23 @@ class E2eContent(
         if (entries.isEmpty()) return
         lock.withLock {
             entries.forEach { (id, rawPubkey) ->
-                val pubkey = rawPubkey.trim()
-                if (pubkey.isEmpty()) return@forEach
-                val keyId = EndpointIdentity.keyIdOfPubkey(pubkey) ?: return@forEach
+                if (P256.publicPointFromSpkiBase64Url(rawPubkey) == null) return@forEach
+                val keyId = EndpointIdentity.keyIdOfPubkey(rawPubkey) ?: return@forEach
                 if (id.isNotBlank() && id != keyId) {
                     val pinnedKeyId = pinnedMachineKeys[id]
                     if (pinnedKeyId != null && pinnedKeyId != keyId) {
                         return@forEach
                     }
-                    val previous = keys.put(keyId, pubkey)
-                    if (previous != pubkey || keyCache[keyId] == null) {
-                        keyCache.remove(keyId)
+                    val previous = keys.put(keyId, rawPubkey)
+                    if (previous != rawPubkey || keyCache[keyId] == null) {
+                        evictKeyCacheLocked(keyId)
                     }
                     machineKeys[id] = keyId
                     enc1Machines.add(id)
                 } else {
-                    val previous = keys.put(keyId, pubkey)
-                    if (previous != pubkey || keyCache[keyId] == null) {
-                        keyCache.remove(keyId)
+                    val previous = keys.put(keyId, rawPubkey)
+                    if (previous != rawPubkey || keyCache[keyId] == null) {
+                        evictKeyCacheLocked(keyId)
                     }
                 }
             }
@@ -347,6 +463,7 @@ class E2eContent(
         type: String,
         body: JsonObject,
     ) {
+        tryRecoverPinStoreIfNeeded()
         val (updatedPubkeys, updatedPins) =
             when (type) {
                 MsgType.APP_WELCOME -> {
@@ -356,7 +473,7 @@ class E2eContent(
                         val (mPubChanged, mPinChanged) = harvestMachinesLocked(body["machines"])
                         val (aPubChanged, aPinChanged) = harvestAgentsLocked(body["agents"])
                         val pubSnap = if (mPubChanged || aPubChanged) snapshotMachinePubkeysLocked() else null
-                        val pinSnap = if (mPinChanged || aPinChanged) pinnedMachineKeys.toMap() else null
+                        val pinSnap = if ((mPinChanged || aPinChanged) && !pinStoreUnavailable) pinnedMachineKeys.toMap() else null
                         pubSnap to pinSnap
                     }
                 }
@@ -365,7 +482,7 @@ class E2eContent(
                     lock.withLock {
                         val (pubChanged, pinChanged) = harvestMachinesLocked(body["upsert"])
                         val pubSnap = if (pubChanged) snapshotMachinePubkeysLocked() else null
-                        val pinSnap = if (pinChanged) pinnedMachineKeys.toMap() else null
+                        val pinSnap = if (pinChanged && !pinStoreUnavailable) pinnedMachineKeys.toMap() else null
                         pubSnap to pinSnap
                     }
 
@@ -374,7 +491,7 @@ class E2eContent(
                         pruneRemovedAgentsLocked(body["remove"])
                         val (pubChanged, pinChanged) = harvestAgentsLocked(body["upsert"])
                         val pubSnap = if (pubChanged) snapshotMachinePubkeysLocked() else null
-                        val pinSnap = if (pinChanged) pinnedMachineKeys.toMap() else null
+                        val pinSnap = if (pinChanged && !pinStoreUnavailable) pinnedMachineKeys.toMap() else null
                         pubSnap to pinSnap
                     }
 
@@ -406,7 +523,7 @@ class E2eContent(
 
     private fun hasEnc1Cap(caps: JsonElement?): Boolean {
         val list = caps as? JsonArray ?: return false
-        return list.any { (it as? JsonPrimitive)?.contentOrNull == E2eContentHub.CAP_ENC }
+        return list.any { it.strictString() == E2eContentHub.CAP_ENC }
     }
 
     private fun recordMachineKeyLocked(
@@ -414,6 +531,7 @@ class E2eContent(
         pubkey: String,
         recordPin: Boolean,
     ): Pair<Boolean, Boolean> {
+        if (P256.publicPointFromSpkiBase64Url(pubkey) == null) return false to false
         val keyId = EndpointIdentity.keyIdOfPubkey(pubkey) ?: return false to false
         val existingPin = pinnedMachineKeys[machineId]
         if (existingPin != null && existingPin != keyId) {
@@ -425,11 +543,11 @@ class E2eContent(
         enc1Machines.add(machineId)
         val previous = keys.put(keyId, pubkey)
         if (previous != pubkey || keyCache[keyId] == null) {
-            keyCache.remove(keyId)
+            evictKeyCacheLocked(keyId)
         }
         val previousMachineKey = machineKeys.put(machineId, keyId)
         var pinChanged = false
-        if (recordPin && existingPin == null) {
+        if (recordPin && existingPin == null && !pinStoreUnavailable) {
             pinnedMachineKeys[machineId] = keyId
             pinChanged = true
         }
@@ -443,10 +561,10 @@ class E2eContent(
         var pinChanged = false
         for (item in items) {
             val obj = item as? JsonObject ?: continue
-            val machineId = (obj["machineId"] as? JsonPrimitive)?.contentOrNull ?: continue
-            val isOnline = (obj["online"] as? JsonPrimitive)?.contentOrNull == "true"
+            val machineId = obj["machineId"].strictString() ?: continue
+            val isOnline = obj["online"].strictBooleanTrue()
             val hasEnc1 = hasEnc1Cap(obj["caps"])
-            val pubkey = (obj["pubkey"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val pubkey = obj["pubkey"].strictString().orEmpty()
             val existingPin = pinnedMachineKeys[machineId]
 
             if (existingPin != null) {
@@ -462,22 +580,14 @@ class E2eContent(
 
             if (isOnline && !hasEnc1) {
                 val removedEnc1 = enc1Machines.remove(machineId)
-                val removedMachineKey = machineKeys.remove(machineId) != null
-                if (removedEnc1 || removedMachineKey) {
+                val removedKeyId = machineKeys.remove(machineId)
+                if (removedKeyId != null) {
+                    purgeKeyIfUnreferencedLocked(removedKeyId)
+                }
+                if (removedEnc1 || removedKeyId != null) {
                     pubChanged = true
                 }
-                if (pubkey.isNotEmpty()) {
-                    val keyId = EndpointIdentity.keyIdOfPubkey(pubkey)
-                    if (keyId != null) {
-                        val previous = keys.put(keyId, pubkey)
-                        if (previous != pubkey || keyCache[keyId] == null) {
-                            keyCache.remove(keyId)
-                        }
-                        if (previous != pubkey) {
-                            pubChanged = true
-                        }
-                    }
-                }
+                // Never insert non-enc1 machine pubkeys into keys[] (prevents key-directory pollution).
                 continue
             }
             if (hasEnc1) {
@@ -494,7 +604,7 @@ class E2eContent(
     private fun pruneRemovedAgentsLocked(list: JsonElement?) {
         val items = list as? JsonArray ?: return
         for (item in items) {
-            val agentId = (item as? JsonPrimitive)?.contentOrNull ?: continue
+            val agentId = item.strictString() ?: continue
             agentCaps.remove(agentId)
             agents.remove(agentId)
         }
@@ -506,13 +616,13 @@ class E2eContent(
         var pinChanged = false
         for (item in items) {
             val obj = item as? JsonObject ?: continue
-            val agentId = (obj["agentId"] as? JsonPrimitive)?.contentOrNull ?: continue
-            val machineId = (obj["machineId"] as? JsonPrimitive)?.contentOrNull ?: continue
+            val agentId = obj["agentId"].strictString() ?: continue
+            val machineId = obj["machineId"].strictString() ?: continue
             agents[agentId] = machineId
             val capsArr = obj["caps"] as? JsonArray
             var agentHasEnc1 = false
             if (capsArr != null) {
-                val parsedCaps = capsArr.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                val parsedCaps = capsArr.mapNotNull { it.strictString() }
                 agentCaps[agentId] = parsedCaps
                 if (E2eContentHub.CAP_ENC in parsedCaps) {
                     agentHasEnc1 = true
@@ -521,8 +631,9 @@ class E2eContent(
             } else {
                 agentCaps.remove(agentId)
             }
-            val pubkey = (obj["pubkey"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val pubkey = obj["pubkey"].strictString().orEmpty()
             if (pubkey.isEmpty()) continue
+            if (capsArr != null && !agentHasEnc1 && machineId !in pinnedMachineKeys) continue
             val (pkCh, pinCh) = recordMachineKeyLocked(machineId, pubkey, recordPin = agentHasEnc1)
             if (pkCh) pubChanged = true
             if (pinCh) pinChanged = true
@@ -535,21 +646,127 @@ class E2eContent(
         value: JsonElement?,
         type: String,
         id: String? = null,
+    ): JsonElement? = openFieldInternal(value, type, id, expectedKeyId = null)
+
+    private fun openFieldInternal(
+        value: JsonElement?,
+        type: String,
+        id: String?,
+        expectedKeyId: String?,
     ): JsonElement? {
         if (value == null) return null
         val obj = value as? JsonObject ?: return value
         val sealed = sealedFrom(obj) ?: return value
+        if (expectedKeyId != null && sealed.keyId != expectedKeyId) {
+            lock.withLock { _unsealFailures++ }
+            return value
+        }
         val key = contentKey(sealed.keyId)
         if (key == null) {
             lock.withLock { _unsealFailures++ }
             return value
         }
-        val plain = SealedContent.open(key, sealed.toField(), type, id)
+        val plain =
+            try {
+                SealedContent.open(key, sealed.toField(), type, id)
+            } finally {
+                key.fill(0)
+            }
         if (plain == null) {
             lock.withLock { _unsealFailures++ }
             return value
         }
         return JsonPrimitive(plain)
+    }
+
+    private fun openOwnSealedAnswerField(
+        value: JsonElement?,
+        promptId: String?,
+        expectedMachineKeyId: String?,
+        preferredMachineKeyId: String?,
+    ): JsonElement? {
+        if (value == null) return null
+        val obj = value as? JsonObject ?: return value
+        val sealed = sealedFrom(obj) ?: return value
+        // Only unseal answers sealed by THIS device identity; another device's answer stays sealed silently.
+        if (sealed.keyId != identity.keyId) return value
+
+        val pinned = pinnedFingerprint()?.trim()?.takeIf { it.isNotEmpty() }
+        val candidates: List<String> =
+            when {
+                expectedMachineKeyId != null -> listOf(expectedMachineKeyId)
+                preferredMachineKeyId != null -> listOf(preferredMachineKeyId)
+                pinned != null -> listOf(pinned)
+                else -> {
+                    val known = lock.withLock { keys.keys.toList() }
+                    val external = peerPubkeys().keys.toList()
+                    (known + external).distinct()
+                }
+            }
+
+        for (machineKeyId in candidates) {
+            val key = contentKey(machineKeyId) ?: continue
+            val plain =
+                try {
+                    SealedContent.open(key, sealed.toField(), MsgType.PROMPT_ANSWER, promptId)
+                } finally {
+                    key.fill(0)
+                }
+            if (plain != null) {
+                return JsonPrimitive(plain)
+            }
+        }
+        lock.withLock { _unsealFailures++ }
+        return value
+    }
+
+    private fun openResolvedAnswer(
+        value: JsonElement,
+        promptId: String?,
+        expectedMachineKeyId: String?,
+        preferredMachineKeyId: String?,
+    ): JsonElement {
+        val obj = value as? JsonObject ?: return value
+        return buildJsonObject {
+            obj.forEach { (k, v) ->
+                when (k) {
+                    "text" -> put(k, openOwnSealedAnswerField(v, promptId, expectedMachineKeyId, preferredMachineKeyId) ?: v)
+                    "answers" -> {
+                        val arr = v as? JsonArray
+                        if (arr == null) {
+                            put(k, v)
+                        } else {
+                            put(
+                                k,
+                                buildJsonArray {
+                                    arr.forEach { item ->
+                                        val itemObj = item as? JsonObject
+                                        if (itemObj == null) {
+                                            add(item)
+                                        } else {
+                                            add(
+                                                withField(
+                                                    itemObj,
+                                                    "text",
+                                                    openOwnSealedAnswerField(
+                                                        itemObj["text"],
+                                                        promptId,
+                                                        expectedMachineKeyId,
+                                                        preferredMachineKeyId,
+                                                    ),
+                                                ),
+                                            )
+                                        }
+                                    }
+                                },
+                            )
+                        }
+                    }
+
+                    else -> put(k, v)
+                }
+            }
+        }
     }
 
     /**
@@ -573,18 +790,26 @@ class E2eContent(
             MsgType.APP_WELCOME -> withOpenPrompts(body)
 
             MsgType.PROMPT_OPENED -> {
+                tryRecoverPinStoreIfNeeded()
                 // Agents seal prompt fields under the canonical upstream type "prompt.open"
                 // (PROTOCOLO-V2 §3, Rp-plugin sealing.ts); the relay forwards them unchanged inside
                 // "prompt.opened" envelopes, so AAD must bind to "prompt.open".
-                val promptId = (body["promptId"] as? JsonPrimitive)?.contentOrNull ?: id
-                val isRedacted = (body["redacted"] as? JsonPrimitive)?.contentOrNull == "true"
-                val promptAgentId = (body["agentId"] as? JsonPrimitive)?.contentOrNull
+                val promptId = body["promptId"].strictString() ?: id
+                val isRedacted = body["redacted"].strictBooleanTrue()
+                val promptAgentId = body["agentId"].strictString()
                 val promptMachineId =
                     promptAgentId?.let { machineOfAgent(it) }
-                        ?: (body["machineId"] as? JsonPrimitive)?.contentOrNull
+                        ?: body["machineId"].strictString()
+                val (expectedKeyId, unavailable) =
+                    lock.withLock {
+                        rememberPromptMachineLocked(promptId, promptMachineId)
+                        val pin = promptMachineId?.let { pinnedMachineKeys[it] }
+                        pin to pinStoreUnavailable
+                    }
                 val requireSealed =
-                    !pinnedFingerprint()?.trim().isNullOrEmpty() ||
-                        (promptMachineId != null && isMachinePinned(promptMachineId))
+                    unavailable ||
+                        !pinnedFingerprint()?.trim().isNullOrEmpty() ||
+                        expectedKeyId != null
                 if (requireSealed) {
                     val downgraded =
                         if (isRedacted) {
@@ -600,21 +825,64 @@ class E2eContent(
                 val aadType = PROMPT_OPEN_AAD_TYPE
                 buildJsonObject {
                     body.forEach { (k, v) -> if (k !in PROMPT_OPEN_FIELDS) put(k, v) }
-                    body["title"]?.let { openField(it, aadType, promptId)?.let { opened -> put("title", opened) } }
-                    body["message"]?.let { openField(it, aadType, promptId)?.let { opened -> put("message", opened) } }
-                    body["context"]?.let { put("context", openContext(it, aadType, promptId)) }
-                    body["options"]?.let { put("options", openLabels(it, aadType, promptId)) }
-                    body["questions"]?.let { put("questions", openQuestions(it, aadType, promptId)) }
+                    body["title"]?.let { value ->
+                        openFieldInternal(value, aadType, promptId, expectedKeyId)?.let { opened -> put("title", opened) }
+                    }
+                    body["message"]?.let { value ->
+                        openFieldInternal(value, aadType, promptId, expectedKeyId)?.let { opened -> put("message", opened) }
+                    }
+                    body["context"]?.let { put("context", openContext(it, aadType, promptId, expectedKeyId)) }
+                    body["options"]?.let { put("options", openLabels(it, aadType, promptId, expectedKeyId)) }
+                    body["questions"]?.let { put("questions", openQuestions(it, aadType, promptId, expectedKeyId)) }
                 }
             }
 
             MsgType.PROMPT_RESOLVED -> {
-                val promptId = (body["promptId"] as? JsonPrimitive)?.contentOrNull ?: id
-                withField(body, "preview", openField(str("preview"), PROMPT_SETTLED_AAD_TYPE, promptId))
+                tryRecoverPinStoreIfNeeded()
+                val promptId = body["promptId"].strictString() ?: id
+                val promptAgentId = body["agentId"].strictString()
+                val (expectedKeyId, preferredMachineKeyId) =
+                    lock.withLock {
+                        val machineId =
+                            promptAgentId?.let { agents[it] }
+                                ?: body["machineId"].strictString()
+                                ?: promptId?.let { promptMachines.remove(it) }
+                        val pin = machineId?.let { pinnedMachineKeys[it] }
+                        val knownKey = machineId?.let { machineKeys[it] }
+                        pin to knownKey
+                    }
+                val previewKeyId = (str("preview") as? JsonObject)?.let { sealedFrom(it)?.keyId }
+                val effectivePreferredKeyId = preferredMachineKeyId ?: previewKeyId
+                val openedPreview = openFieldInternal(str("preview"), PROMPT_SETTLED_AAD_TYPE, promptId, expectedKeyId)
+                val openedAnswer =
+                    body["answer"]?.let {
+                        openResolvedAnswer(it, promptId, expectedKeyId, effectivePreferredKeyId)
+                    }
+                buildJsonObject {
+                    body.forEach { (k, v) ->
+                        when (k) {
+                            "preview" -> put(k, openedPreview ?: v)
+                            "answer" -> put(k, openedAnswer ?: v)
+                            else -> put(k, v)
+                        }
+                    }
+                }
             }
 
             else -> body
         }
+    }
+
+    private sealed interface SealPlan {
+        data class Refused(
+            val reason: SealRefusalReason,
+        ) : SealPlan
+
+        data object Clear : SealPlan
+
+        data class SealWith(
+            val keyId: String,
+        ) : SealPlan
     }
 
     /**
@@ -630,46 +898,62 @@ class E2eContent(
         id: String? = null,
         requiresEncryption: Boolean = false,
         machineId: String? = null,
-    ): SealResult =
-        lock.withLock {
-            val pinned = pinnedFingerprint()?.trim()?.takeIf { it.isNotEmpty() }
-            val resolvedMachineId = agents[agentId] ?: machineId?.trim()?.takeIf { it.isNotEmpty() }
-            val tofuPinnedKeyId = resolvedMachineId?.let { pinnedMachineKeys[it] }
-            val hasTofuPin = tofuPinnedKeyId != null
-            if (resolvedMachineId != null && resolvedMachineId in mismatchedMachines) {
-                return@withLock SealResult.Refused(SealRefusalReason.FINGERPRINT_MISMATCH)
-            }
-            val liveAgentCaps = agentCaps[agentId]
-            val liveAgentExplicitlyClear = liveAgentCaps != null && E2eContentHub.CAP_ENC !in liveAgentCaps
-            if (pinned == null && !hasTofuPin && !requiresEncryption && liveAgentExplicitlyClear) {
-                return@withLock SealResult.Clear(TextOrSealed.Clear(plain))
-            }
-            val keyId =
-                resolvedMachineId?.let { machineKeys[it] }
-                    ?: if (resolvedMachineId == null && pinned != null && pinned in keys) pinned else null
-            val peerAdvertisedEnc1 = resolvedMachineId != null && (hasTofuPin || resolvedMachineId in enc1Machines || keyId != null)
-
-            if (keyId != null) {
-                if (pinned != null && pinned != keyId) {
-                    return@withLock SealResult.Refused(SealRefusalReason.FINGERPRINT_MISMATCH)
+    ): SealResult {
+        tryRecoverPinStoreIfNeeded()
+        val pinned = pinnedFingerprint()?.trim()?.takeIf { it.isNotEmpty() }
+        val plan: SealPlan =
+            lock.withLock {
+                if (pinStoreUnavailable) {
+                    return@withLock SealPlan.Refused(SealRefusalReason.MISSING_KEY)
                 }
-                if (tofuPinnedKeyId != null && tofuPinnedKeyId != keyId) {
-                    return@withLock SealResult.Refused(SealRefusalReason.FINGERPRINT_MISMATCH)
+                val resolvedMachineId = agents[agentId] ?: machineId?.trim()?.takeIf { it.isNotEmpty() }
+                val tofuPinnedKeyId = resolvedMachineId?.let { pinnedMachineKeys[it] }
+                val hasTofuPin = tofuPinnedKeyId != null
+                if (resolvedMachineId != null && resolvedMachineId in mismatchedMachines) {
+                    return@withLock SealPlan.Refused(SealRefusalReason.FINGERPRINT_MISMATCH)
                 }
-                val key = contentKey(keyId)
-                if (key != null) {
-                    val sealed = SealedContent.seal(key, identity.keyId, plain, type, id)
-                    return@withLock SealResult.Sealed(TextOrSealed.Sealed(sealed.keyId, sealed.nonce, sealed.ciphertext))
+                val liveAgentCaps = agentCaps[agentId]
+                val liveAgentExplicitlyClear = liveAgentCaps != null && E2eContentHub.CAP_ENC !in liveAgentCaps
+                if (pinned == null && !hasTofuPin && !requiresEncryption && liveAgentExplicitlyClear) {
+                    return@withLock SealPlan.Clear
                 }
-                return@withLock SealResult.Refused(SealRefusalReason.MISSING_KEY)
+                val keyId =
+                    resolvedMachineId?.let { machineKeys[it] }
+                        ?: if (resolvedMachineId == null && pinned != null && pinned in keys) pinned else null
+                val peerAdvertisedEnc1 = resolvedMachineId != null && (hasTofuPin || resolvedMachineId in enc1Machines || keyId != null)
+
+                if (keyId != null) {
+                    if (pinned != null && pinned != keyId) {
+                        return@withLock SealPlan.Refused(SealRefusalReason.FINGERPRINT_MISMATCH)
+                    }
+                    if (tofuPinnedKeyId != null && tofuPinnedKeyId != keyId) {
+                        return@withLock SealPlan.Refused(SealRefusalReason.FINGERPRINT_MISMATCH)
+                    }
+                    return@withLock SealPlan.SealWith(keyId)
+                }
+
+                if (pinned != null || peerAdvertisedEnc1 || requiresEncryption) {
+                    return@withLock SealPlan.Refused(SealRefusalReason.MISSING_KEY)
+                }
+
+                SealPlan.Clear
             }
 
-            if (pinned != null || peerAdvertisedEnc1 || requiresEncryption) {
-                return@withLock SealResult.Refused(SealRefusalReason.MISSING_KEY)
+        return when (plan) {
+            is SealPlan.Refused -> SealResult.Refused(plan.reason)
+            SealPlan.Clear -> SealResult.Clear(TextOrSealed.Clear(plain))
+            is SealPlan.SealWith -> {
+                val key = contentKey(plan.keyId) ?: return SealResult.Refused(SealRefusalReason.MISSING_KEY)
+                val sealed =
+                    try {
+                        SealedContent.seal(key, identity.keyId, plain, type, id)
+                    } finally {
+                        key.fill(0)
+                    }
+                SealResult.Sealed(TextOrSealed.Sealed(sealed.keyId, sealed.nonce, sealed.ciphertext))
             }
-
-            SealResult.Clear(TextOrSealed.Clear(plain))
         }
+    }
 
     /**
      * Seals non-empty free-text fields (`Answer.text` and `QuestionAnswer.text`) under canonical
@@ -683,8 +967,12 @@ class E2eContent(
         answer: Answer,
         requiresEncryption: Boolean = false,
         machineId: String? = null,
-    ): PromptAnswerSealResult =
-        sealPromptAnswerWith(answer) { plain ->
+    ): PromptAnswerSealResult {
+        lock.withLock {
+            val resolvedMachineId = agents[agentId] ?: machineId?.trim()?.takeIf { it.isNotEmpty() }
+            rememberPromptMachineLocked(promptId, resolvedMachineId)
+        }
+        return sealPromptAnswerWith(answer) { plain ->
             sealForAgentChecked(
                 agentId = agentId,
                 plain = plain,
@@ -694,6 +982,7 @@ class E2eContent(
                 machineId = machineId,
             )
         }
+    }
 
     /**
      * Legacy convenience wrapper preserved for unit tests inside `:data-core`. Production senders must use
@@ -729,32 +1018,62 @@ class E2eContent(
         }
     }
 
+    private fun JsonElement?.strictString(): String? =
+        (this as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+    private fun JsonElement?.strictBooleanTrue(): Boolean {
+        val prim = this as? JsonPrimitive ?: return false
+        return !prim.isString && prim.content == "true"
+    }
+
     private fun isNonEmptyPlaintext(value: JsonElement?): Boolean {
         val prim = value as? JsonPrimitive ?: return false
         return prim.isString && prim.content.isNotEmpty()
     }
 
-    private fun hasUnsealedLabels(value: JsonElement?): Boolean {
-        val items = value as? JsonArray ?: return false
-        return items.any { item ->
-            val obj = item as? JsonObject ?: return@any false
-            isNonEmptyPlaintext(obj["label"])
+    private fun isUnsealedOrMalformedSealedField(value: JsonElement?): Boolean {
+        if (value == null || value is JsonNull) return false
+        return when (value) {
+            is JsonPrimitive -> !value.isString || value.content.isNotEmpty()
+            is JsonObject -> sealedFrom(value) == null
+            is JsonArray -> true
         }
     }
 
-    private fun hasUnsealedQuestions(value: JsonElement?): Boolean {
-        val items = value as? JsonArray ?: return false
-        return items.any { item ->
-            val obj = item as? JsonObject ?: return@any false
-            isNonEmptyPlaintext(obj["question"]) ||
-                isNonEmptyPlaintext(obj["header"]) ||
-                hasUnsealedLabels(obj["options"])
+    private fun hasDisallowedPlaintextValue(value: JsonElement?): Boolean {
+        if (value == null || value is JsonNull) return false
+        return when (value) {
+            is JsonPrimitive -> !value.isString || value.content.isNotEmpty()
+            else -> true
         }
     }
 
-    private fun hasUnsealedContext(value: JsonElement?): Boolean {
-        val obj = value as? JsonObject ?: return false
-        return PROMPT_CONTEXT_FIELDS.any { key -> isNonEmptyPlaintext(obj[key]) }
+    private fun hasDisallowedOptions(value: JsonElement?): Boolean {
+        if (value == null || value is JsonNull) return false
+        val items = value as? JsonArray ?: return true
+        return items.any { item ->
+            val obj = item as? JsonObject ?: return@any true
+            isUnsealedOrMalformedSealedField(obj["label"]) ||
+                hasDisallowedPlaintextValue(obj["description"]) ||
+                hasDisallowedPlaintextValue(obj["preview"])
+        }
+    }
+
+    private fun hasDisallowedQuestions(value: JsonElement?): Boolean {
+        if (value == null || value is JsonNull) return false
+        val items = value as? JsonArray ?: return true
+        return items.any { item ->
+            val obj = item as? JsonObject ?: return@any true
+            isUnsealedOrMalformedSealedField(obj["question"]) ||
+                isUnsealedOrMalformedSealedField(obj["header"]) ||
+                hasDisallowedOptions(obj["options"])
+        }
+    }
+
+    private fun hasDisallowedContext(value: JsonElement?): Boolean {
+        if (value == null || value is JsonNull) return false
+        val obj = value as? JsonObject ?: return true
+        return PROMPT_CONTEXT_FIELDS.any { key -> isUnsealedOrMalformedSealedField(obj[key]) }
     }
 
     private fun hasAnyContextContent(value: JsonElement?): Boolean {
@@ -765,24 +1084,28 @@ class E2eContent(
         }
     }
 
-    private fun hasUnsealedPromptPlaintext(body: JsonObject): Boolean =
-        isNonEmptyPlaintext(body["title"]) ||
-            isNonEmptyPlaintext(body["message"]) ||
-            hasUnsealedContext(body["context"]) ||
-            hasUnsealedLabels(body["options"]) ||
-            hasUnsealedQuestions(body["questions"])
+    private fun hasUnsealedPromptPlaintext(body: JsonObject): Boolean {
+        val tool = body["tool"]
+        return isUnsealedOrMalformedSealedField(body["title"]) ||
+            isUnsealedOrMalformedSealedField(body["message"]) ||
+            hasDisallowedContext(body["context"]) ||
+            hasDisallowedOptions(body["options"]) ||
+            hasDisallowedQuestions(body["questions"]) ||
+            (tool != null && tool !is JsonNull) ||
+            hasDisallowedPlaintextValue(body["placeholder"])
+    }
 
     private fun hasForbiddenRedactedPromptContent(body: JsonObject): Boolean {
         val options = body["options"] as? JsonArray
         val questions = body["questions"] as? JsonArray
         val tool = body["tool"]
-        val allowFreeText = (body["allowFreeText"] as? JsonPrimitive)?.contentOrNull == "true"
-        return isNonEmptyPlaintext(body["message"]) ||
+        val allowFreeText = body["allowFreeText"].strictBooleanTrue()
+        return hasDisallowedPlaintextValue(body["message"]) ||
             hasAnyContextContent(body["context"]) ||
             (options != null && options.isNotEmpty()) ||
             (questions != null && questions.isNotEmpty()) ||
             (tool != null && tool !is JsonNull) ||
-            isNonEmptyPlaintext(body["placeholder"]) ||
+            hasDisallowedPlaintextValue(body["placeholder"]) ||
             allowFreeText
     }
 
@@ -801,12 +1124,13 @@ class E2eContent(
         value: JsonElement,
         type: String,
         id: String?,
+        expectedKeyId: String?,
     ): JsonElement {
         val obj = value as? JsonObject ?: return value
         return buildJsonObject {
             obj.forEach { (k, v) ->
                 if (k in PROMPT_CONTEXT_FIELDS) {
-                    put(k, openField(v, type, id) ?: v)
+                    put(k, openFieldInternal(v, type, id, expectedKeyId) ?: v)
                 } else {
                     put(k, v)
                 }
@@ -818,6 +1142,7 @@ class E2eContent(
         value: JsonElement,
         type: String,
         id: String?,
+        expectedKeyId: String?,
     ): JsonElement {
         val items = value as? JsonArray ?: return value
         return buildJsonArray {
@@ -827,7 +1152,7 @@ class E2eContent(
                     add(item)
                     return@forEach
                 }
-                add(withField(obj, "label", openField(obj["label"], type, id)))
+                add(withField(obj, "label", openFieldInternal(obj["label"], type, id, expectedKeyId)))
             }
         }
     }
@@ -836,6 +1161,7 @@ class E2eContent(
         value: JsonElement,
         type: String,
         id: String?,
+        expectedKeyId: String?,
     ): JsonElement {
         val items = value as? JsonArray ?: return value
         return buildJsonArray {
@@ -849,9 +1175,9 @@ class E2eContent(
                     buildJsonObject {
                         obj.forEach { (k, v) ->
                             when (k) {
-                                "question" -> put(k, openField(v, type, id) ?: v)
-                                "header" -> put(k, openField(v, type, id) ?: v)
-                                "options" -> put(k, openLabels(v, type, id))
+                                "question" -> put(k, openFieldInternal(v, type, id, expectedKeyId) ?: v)
+                                "header" -> put(k, openFieldInternal(v, type, id, expectedKeyId) ?: v)
+                                "options" -> put(k, openLabels(v, type, id, expectedKeyId))
                                 else -> put(k, v)
                             }
                         }
@@ -872,11 +1198,11 @@ class E2eContent(
         }
 
     private fun sealedFrom(obj: JsonObject): SealedShape? {
-        val s = (obj["s"] as? JsonPrimitive)?.contentOrNull
-        if (s != "1") return null
-        val keyId = (obj["k"] as? JsonPrimitive)?.contentOrNull ?: return null
-        val nonce = (obj["n"] as? JsonPrimitive)?.contentOrNull ?: return null
-        val ciphertext = (obj["c"] as? JsonPrimitive)?.contentOrNull ?: return null
+        val s = obj["s"] as? JsonPrimitive ?: return null
+        if (s.isString || s.content != "1") return null
+        val keyId = obj["k"].strictString() ?: return null
+        val nonce = obj["n"].strictString() ?: return null
+        val ciphertext = obj["c"].strictString() ?: return null
         return SealedShape(keyId, nonce, ciphertext)
     }
 
@@ -892,6 +1218,7 @@ class E2eContent(
         const val PROMPT_OPEN_AAD_TYPE = "prompt.open"
         const val PROMPT_SETTLED_AAD_TYPE = "prompt.settled"
         const val REDACTED_PROMPT_TITLE = "Contenido protegido (sin cifrar)"
+        const val MAX_PROMPT_MACHINE_CACHE = 512
         val PROMPT_CONTEXT_FIELDS = setOf("happening", "done", "risk", "recommendation", "ifUnanswered")
         val PROMPT_OPEN_FIELDS = setOf("title", "message", "context", "options", "questions")
         val REDACTED_STRIP_FIELDS =

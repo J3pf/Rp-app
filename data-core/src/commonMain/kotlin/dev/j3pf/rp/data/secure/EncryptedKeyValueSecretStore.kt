@@ -2,6 +2,7 @@ package dev.j3pf.rp.data.secure
 
 import dev.j3pf.rp.data.crypto.Aes256Gcm
 import dev.j3pf.rp.data.crypto.AesGcmSecureCrypto
+import dev.j3pf.rp.data.crypto.DEVICE_KEY_TAG
 import dev.j3pf.rp.data.crypto.DeviceKeyStore
 import dev.j3pf.rp.data.crypto.MachinePinStore
 import dev.j3pf.rp.data.crypto.platformSecureRandom
@@ -129,6 +130,12 @@ class EncryptedKeyValueSecretStore(
     @Volatile
     private var lastLoadTransientError: Boolean = false
 
+    private fun clearCachedCrypto() {
+        val prev = cachedCrypto
+        cachedCrypto = null
+        (prev as? AesGcmSecureCrypto)?.clear()
+    }
+
     private fun getOrCreateCrypto(): SecureCrypto {
         cachedCrypto?.let { return it }
         val masterKey =
@@ -139,8 +146,12 @@ class EncryptedKeyValueSecretStore(
                     runCatching { Base64.decode(res.value) }
                         .getOrNull()
                         ?.takeIf { bytes -> bytes.size == Aes256Gcm.KEY_BYTES }
-                        ?: random.nextBytes(Aes256Gcm.KEY_BYTES).also { generated ->
-                            backing.putString(K_MASTER_KEY, Base64.encode(generated))
+                        ?: run {
+                            // Master key ciphertext/value is confirmed corrupt: clear dependent ciphertexts before replacing.
+                            clearDependentCiphertexts()
+                            random.nextBytes(Aes256Gcm.KEY_BYTES).also { generated ->
+                                backing.putString(K_MASTER_KEY, Base64.encode(generated))
+                            }
                         }
                 SecretReadResult.NotFound ->
                     random.nextBytes(Aes256Gcm.KEY_BYTES).also { generated ->
@@ -153,11 +164,28 @@ class EncryptedKeyValueSecretStore(
     @Volatile
     private var loadedFromLegacy: Boolean = false
 
-    private fun resetCorruptedMasterKey() {
-        cachedCrypto = null
+    private fun isMasterKeyConfirmedCorrupt(): Boolean =
+        when (val res = backing.read(K_MASTER_KEY)) {
+            is SecretReadResult.Found ->
+                runCatching { Base64.decode(res.value) }
+                    .getOrNull()
+                    ?.let { bytes -> bytes.size != Aes256Gcm.KEY_BYTES }
+                    ?: true
+            else -> false
+        }
+
+    private fun clearDependentCiphertexts() {
         loadedFromLegacy = false
         backing.remove(K_SESSION_V2)
-        backing.clear()
+        SESSION_KEYS.forEach { backing.remove(it) }
+        backing.remove(DEVICE_KEY_TAG)
+        backing.remove(K_MACHINE_PINS)
+    }
+
+    private fun resetCorruptedMasterKey() {
+        clearCachedCrypto()
+        clearDependentCiphertexts()
+        backing.remove(K_MASTER_KEY)
     }
 
     private fun clearEncryptedSessionEntries() {
@@ -185,6 +213,7 @@ class EncryptedKeyValueSecretStore(
         runCatching { writeEncryptedSession(session) }
             .recoverCatching { err ->
                 if (err is TransientSecretStoreException) throw err
+                if (!isMasterKeyConfirmedCorrupt()) throw err
                 resetCorruptedMasterKey()
                 writeEncryptedSession(session)
             }.getOrThrow()
@@ -251,7 +280,14 @@ class EncryptedKeyValueSecretStore(
                             throw TransientSecretStoreException("Transient error reading master key for machine pins")
                         MasterKeyRead.CorruptedOrMissing -> return emptyMap()
                     }
-                val plain = runCatching { decryptValue(crypto, K_MACHINE_PINS, res.value) }.getOrNull() ?: return emptyMap()
+                val plain =
+                    try {
+                        decryptValue(crypto, K_MACHINE_PINS, res.value)
+                    } catch (err: TransientSecretStoreException) {
+                        throw err
+                    } catch (_: Throwable) {
+                        null
+                    } ?: return emptyMap()
                 val obj = runCatching { RpJson.parseToJsonElement(plain).obj() }.getOrNull() ?: return emptyMap()
                 buildMap {
                     obj.forEach { (machineId, elem) ->
@@ -291,20 +327,16 @@ class EncryptedKeyValueSecretStore(
     }
 
     override fun clear() {
-        val master =
-            when (val res = backing.read(K_MASTER_KEY)) {
-                is SecretReadResult.TransientError ->
-                    throw TransientSecretStoreException("Transient error reading master key during clear", res.cause)
-                is SecretReadResult.Found -> res.value
-                SecretReadResult.NotFound -> null
-            }
+        when (val res = backing.read(K_MASTER_KEY)) {
+            is SecretReadResult.TransientError ->
+                throw TransientSecretStoreException("Transient error reading master key during clear", res.cause)
+            is SecretReadResult.Found, SecretReadResult.NotFound -> Unit
+        }
+        clearCachedCrypto()
         loadedFromLegacy = false
         lastLoadTransientError = false
-        backing.remove(K_SESSION_V2)
-        backing.clear()
-        if (master != null) {
-            backing.putString(K_MASTER_KEY, master)
-        }
+        // Delete explicit non-master keys without touching K_MASTER_KEY or invoking backing.clear().
+        EXPLICIT_NON_MASTER_KEYS.forEach { backing.remove(it) }
         onPushKeyChanged(null, accessGroup)
         _session.value = null
     }
@@ -355,6 +387,9 @@ class EncryptedKeyValueSecretStore(
                 loadedFromLegacy = false
                 parsed
             }
+        } catch (_: TransientSecretStoreException) {
+            lastLoadTransientError = true
+            null
         } catch (_: IllegalArgumentException) {
             runCatching { clearEncryptedSessionEntries() }
             null
@@ -412,6 +447,28 @@ class EncryptedKeyValueSecretStore(
                 runCatching { clearEncryptedSessionEntries() }
                 return null
             }
+            val endpointKindRaw = rawEntries[K_ENDPOINT_KIND]
+            val endpointKind =
+                if (endpointKindRaw == null) {
+                    Session.ENDPOINT_RELAY
+                } else {
+                    decryptValue(crypto, K_ENDPOINT_KIND, endpointKindRaw) ?: run {
+                        runCatching { clearEncryptedSessionEntries() }
+                        return null
+                    }
+                }
+            val fingerprintRaw = rawEntries[K_FINGERPRINT]
+            val fingerprint =
+                if (fingerprintRaw == null) {
+                    null
+                } else {
+                    (
+                        decryptValue(crypto, K_FINGERPRINT, fingerprintRaw) ?: run {
+                            runCatching { clearEncryptedSessionEntries() }
+                            return null
+                        }
+                    ).takeIf { it.isNotBlank() }
+                }
             loadedFromLegacy = true
             Session(
                 relayId = relayId,
@@ -421,9 +478,12 @@ class EncryptedKeyValueSecretStore(
                 deviceToken = deviceToken,
                 pushKey = pushKey,
                 // Sessions stored before v2 have neither field: they are plain relay pairings.
-                endpointKind = decryptValue(crypto, K_ENDPOINT_KIND, rawEntries[K_ENDPOINT_KIND]) ?: Session.ENDPOINT_RELAY,
-                fingerprint = decryptValue(crypto, K_FINGERPRINT, rawEntries[K_FINGERPRINT])?.takeIf { it.isNotBlank() },
+                endpointKind = endpointKind,
+                fingerprint = fingerprint,
             )
+        } catch (_: TransientSecretStoreException) {
+            lastLoadTransientError = true
+            null
         } catch (_: IllegalArgumentException) {
             runCatching { clearEncryptedSessionEntries() }
             null
@@ -533,6 +593,8 @@ class EncryptedKeyValueSecretStore(
                 K_ENDPOINT_KIND,
                 K_FINGERPRINT,
             )
+        private val EXPLICIT_NON_MASTER_KEYS =
+            listOf(K_SESSION_V2) + SESSION_KEYS + listOf(DEVICE_KEY_TAG, K_MACHINE_PINS, K_NSE_PUSH_KEY)
         private const val HEX_DIGITS = "0123456789abcdef"
     }
 }

@@ -157,17 +157,15 @@ object Aes256Gcm {
         for (i in 0 until 128) {
             val byteIdx = i ushr 3
             val bitIdx = 7 - (i and 7)
-            val bit = (x[byteIdx].toInt() ushr bitIdx) and 1
-            if (bit != 0) {
-                zHi = zHi xor vHi
-                zLo = zLo xor vLo
-            }
+            val bit = ((x[byteIdx].toInt() ushr bitIdx) and 1).toLong()
+            val bitMask = -bit
+            zHi = zHi xor (vHi and bitMask)
+            zLo = zLo xor (vLo and bitMask)
+
             val lsb = vLo and 1L
+            val reduceMask = -lsb
             vLo = (vLo ushr 1) or (vHi shl 63)
-            vHi = vHi ushr 1
-            if (lsb != 0L) {
-                vHi = vHi xor (0xE1L shl 56)
-            }
+            vHi = (vHi ushr 1) xor ((0xE1L shl 56) and reduceMask)
         }
 
         val out = ByteArray(BLOCK_BYTES)
@@ -305,7 +303,10 @@ object Aes256Gcm {
         }
     }
 
-    private fun xtime(a: Int): Int = ((a shl 1) xor (if ((a and 0x80) != 0) 0x1B else 0)) and 0xFF
+    private fun xtime(a: Int): Int {
+        val mask = -((a ushr 7) and 1)
+        return ((a shl 1) xor (0x1B and mask)) and 0xFF
+    }
 
     private val RCON =
         intArrayOf(

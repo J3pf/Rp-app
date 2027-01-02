@@ -245,7 +245,7 @@ class SharedAppControllerE2eTest {
                     put(
                         "title",
                         buildJsonObject {
-                            put("s", JsonPrimitive("1"))
+                            put("s", JsonPrimitive(1))
                             put("k", JsonPrimitive("unknown-key"))
                             put("n", JsonPrimitive("AAAAAAAAAAAAAAAA"))
                             put("c", JsonPrimitive("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"))

@@ -45,9 +45,18 @@ object P256 {
     /** Punto del par, ya en base64url: lo que se intercambia con la máquina. */
     fun publicPointToSpkiBase64Url(publicPoint: ByteArray): String? = spkiFromPublicPoint(publicPoint)?.let { base64Url.encode(it) }
 
-    /** Punto de un par a partir de su SPKI base64url publicado. */
+    /** Punto de un par a partir de su SPKI base64url publicado (estricto, sin espacios ni padding). */
     fun publicPointFromSpkiBase64Url(pubkeyBase64Url: String): ByteArray? {
-        val spki = runCatching { base64Url.decode(pubkeyBase64Url.trim()) }.getOrNull() ?: return null
-        return publicPointFromSpki(spki)
+        if (!isStrictBase64Url(pubkeyBase64Url)) return null
+        val spki = runCatching { base64Url.decode(pubkeyBase64Url) }.getOrNull() ?: return null
+        val point = publicPointFromSpki(spki) ?: return null
+        if (base64Url.encode(spki) != pubkeyBase64Url) return null
+        return point
     }
+
+    internal fun isStrictBase64Url(value: String): Boolean =
+        value.isNotEmpty() &&
+            value.all { ch ->
+                ch in 'A'..'Z' || ch in 'a'..'z' || ch in '0'..'9' || ch == '-' || ch == '_'
+            }
 }

@@ -294,7 +294,7 @@ class PushRouterTest {
                 val plain = RpJson.encodeToString(PushPromptBody.serializer(), body)
                 val sealed = SealedContent.seal(contentKey, machineKeyId, plain, "push")
                 return buildJsonObject {
-                    put("s", JsonPrimitive("1"))
+                    put("s", JsonPrimitive(1))
                     put("k", JsonPrimitive(sealed.keyId))
                     put("n", JsonPrimitive(sealed.nonce))
                     put("c", JsonPrimitive(sealed.ciphertext))
@@ -368,7 +368,7 @@ class PushRouterTest {
             // Undecryptable sealed enc1 push -> returns false & increments unsealFailures (C-06).
             val badEnc =
                 buildJsonObject {
-                    put("s", JsonPrimitive("1"))
+                    put("s", JsonPrimitive(1))
                     put("k", JsonPrimitive("unknown-key-id-0000000"))
                     put("n", JsonPrimitive("AAAAAAAAAAAAAAAA"))
                     put("c", JsonPrimitive("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"))

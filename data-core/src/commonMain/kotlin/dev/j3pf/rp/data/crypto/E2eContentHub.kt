@@ -60,6 +60,7 @@ class EncryptedDeviceKeyStore(
  */
 object E2eContentHub {
     private val lock = RelayLock()
+    private val installLock = RelayLock()
 
     @Volatile
     private var codec: E2eContent? = null
@@ -129,30 +130,37 @@ object E2eContentHub {
         machineKeyCache: MachineKeyCache? = store as? MachineKeyCache,
         machinePinStore: MachinePinStore? = store as? MachinePinStore,
         pinnedFingerprint: () -> String? = { null },
-    ): E2eContent? {
-        val identity = loadOrCreateDeviceIdentity(store) ?: return null
-        val installed =
-            E2eContent(
-                identity = identity,
-                pinnedFingerprint = pinnedFingerprint,
-                onMachinePubkeysChanged =
-                    machineKeyCache?.let { cache ->
-                        { pubkeys -> runCatching { cache.saveMachinePubkeys(pubkeys) } }
-                    },
-                machinePinStore = machinePinStore ?: InMemoryMachinePinStore(),
-            )
-        machineKeyCache?.let { cache ->
-            runCatching { cache.loadMachinePubkeys() }.getOrNull()?.let { cached ->
-                installed.preloadMachinePubkeys(cached)
+    ): E2eContent? =
+        installLock.withLock {
+            val identity = loadOrCreateDeviceIdentity(store) ?: return@withLock null
+            val installed =
+                E2eContent(
+                    identity = identity,
+                    pinnedFingerprint = pinnedFingerprint,
+                    onMachinePubkeysChanged =
+                        machineKeyCache?.let { cache ->
+                            { pubkeys -> runCatching { cache.saveMachinePubkeys(pubkeys) } }
+                        },
+                    machinePinStore = machinePinStore ?: InMemoryMachinePinStore(),
+                )
+            machineKeyCache?.let { cache ->
+                runCatching { cache.loadMachinePubkeys() }.getOrNull()?.let { cached ->
+                    installed.preloadMachinePubkeys(cached)
+                }
             }
+            val previous =
+                lock.withLock {
+                    val prev = codec
+                    codec = installed
+                    announced = false
+                    mutableUnsealFailures.value = 0
+                    prev
+                }
+            if (previous != null && previous !== installed) {
+                previous.reset()
+            }
+            installed
         }
-        lock.withLock {
-            codec = installed
-            announced = false
-            mutableUnsealFailures.value = 0
-        }
-        return installed
-    }
 
     /** Current TOFU machine pins (`machineId -> keyId`). */
     fun pinnedMachineKeys(): Map<String, String> = current()?.pinnedMachineKeys().orEmpty()
@@ -234,14 +242,28 @@ object E2eContentHub {
         body: kotlinx.serialization.json.JsonObject,
     ) {
         active.observe(type, body)
-        val shouldNotify =
+        val failures = active.unsealFailures
+        val needsUsabilityCheck =
             lock.withLock {
-                if (codec === active && !announced && active.hasUsableDirectory()) {
-                    announced = true
-                    true
+                if (codec === active) {
+                    mutableUnsealFailures.value = failures
+                    !announced
                 } else {
                     false
                 }
+            }
+        val shouldNotify =
+            if (needsUsabilityCheck && active.hasUsableDirectory()) {
+                lock.withLock {
+                    if (codec === active && !announced) {
+                        announced = true
+                        true
+                    } else {
+                        false
+                    }
+                }
+            } else {
+                false
             }
         if (shouldNotify) {
             notifyDirectoryUsable()
@@ -274,10 +296,14 @@ object E2eContentHub {
     }
 
     fun reset() {
-        lock.withLock {
-            codec = null
-            announced = false
-            mutableUnsealFailures.value = 0
-        }
+        val previous =
+            lock.withLock {
+                val prev = codec
+                codec = null
+                announced = false
+                mutableUnsealFailures.value = 0
+                prev
+            }
+        previous?.reset()
     }
 }

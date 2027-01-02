@@ -36,7 +36,7 @@ class E2eChannelSeamTest {
                     override val keyId: String = deviceKeyId
 
                     override fun sharedSecret(peerPubkeyBase64Url: String): ByteArray? =
-                        if (peerPubkeyBase64Url == machinePubkey) sharedSecret else null
+                        if (peerPubkeyBase64Url == machinePubkey) sharedSecret.copyOf() else null
                 },
             peerPubkeys = { mapOf(machineKeyId to machinePubkey) },
         )

@@ -24,10 +24,14 @@ object CommonPushEnvelopeCrypto : PushEnvelopeCrypto {
     ): String? =
         runCatching {
             val keyBytes = Base64.decode(key)
-            val nonceBytes = Base64.decode(nonce)
-            val cipherBytes = Base64.decode(ciphertext)
-            val plainBytes = Aes256Gcm.decrypt(keyBytes, nonceBytes, cipherBytes, AAD) ?: return null
-            plainBytes.decodeToString()
+            try {
+                val nonceBytes = Base64.decode(nonce)
+                val cipherBytes = Base64.decode(ciphertext)
+                val plainBytes = Aes256Gcm.decrypt(keyBytes, nonceBytes, cipherBytes, AAD) ?: return null
+                plainBytes.decodeToString(throwOnInvalidSequence = true)
+            } finally {
+                keyBytes.fill(0)
+            }
         }.getOrNull()
 
     fun encrypt(
@@ -36,8 +40,12 @@ object CommonPushEnvelopeCrypto : PushEnvelopeCrypto {
         plaintext: String,
     ): String {
         val keyBytes = Base64.decode(key)
-        val cipherBytes = Aes256Gcm.encrypt(keyBytes, nonce, plaintext.encodeToByteArray(), AAD)
-        return Base64.encode(cipherBytes)
+        try {
+            val cipherBytes = Aes256Gcm.encrypt(keyBytes, nonce, plaintext.encodeToByteArray(), AAD)
+            return Base64.encode(cipherBytes)
+        } finally {
+            keyBytes.fill(0)
+        }
     }
 }
 
@@ -53,11 +61,17 @@ expect fun platformSecureRandom(): Random
  */
 @OptIn(ExperimentalEncodingApi::class)
 class AesGcmSecureCrypto(
-    private val masterKey: ByteArray,
+    masterKey: ByteArray,
     private val random: Random = platformSecureRandom(),
 ) : SecureCrypto {
+    private val key: ByteArray = masterKey.copyOf()
+
     init {
-        require(masterKey.size == Aes256Gcm.KEY_BYTES) { "Master key must be 32 bytes" }
+        require(key.size == Aes256Gcm.KEY_BYTES) { "Master key must be 32 bytes" }
+    }
+
+    internal fun clear() {
+        key.fill(0)
     }
 
     override fun encrypt(
@@ -65,7 +79,7 @@ class AesGcmSecureCrypto(
         value: String,
     ): String {
         val nonce = random.nextBytes(Aes256Gcm.NONCE_BYTES)
-        val ct = Aes256Gcm.encrypt(masterKey, nonce, value.encodeToByteArray(), field.encodeToByteArray())
+        val ct = Aes256Gcm.encrypt(key, nonce, value.encodeToByteArray(), field.encodeToByteArray())
         val combined = ByteArray(nonce.size + ct.size)
         nonce.copyInto(combined, 0)
         ct.copyInto(combined, nonce.size)
@@ -81,7 +95,7 @@ class AesGcmSecureCrypto(
             if (combined.size < Aes256Gcm.NONCE_BYTES + Aes256Gcm.TAG_BYTES) return null
             val nonce = combined.copyOfRange(0, Aes256Gcm.NONCE_BYTES)
             val ct = combined.copyOfRange(Aes256Gcm.NONCE_BYTES, combined.size)
-            val plain = Aes256Gcm.decrypt(masterKey, nonce, ct, field.encodeToByteArray()) ?: return null
-            plain.decodeToString()
+            val plain = Aes256Gcm.decrypt(key, nonce, ct, field.encodeToByteArray()) ?: return null
+            plain.decodeToString(throwOnInvalidSequence = true)
         }.getOrNull()
 }

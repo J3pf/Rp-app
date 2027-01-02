@@ -44,7 +44,7 @@ class E2eContentTest {
             override val pubkeyBase64Url: String = devicePoint
             override val keyId: String = deviceKeyId
 
-            override fun sharedSecret(peerPubkeyBase64Url: String): ByteArray? = if (peerPubkeyBase64Url == machinePubkey) shared else null
+            override fun sharedSecret(peerPubkeyBase64Url: String): ByteArray? = if (peerPubkeyBase64Url == machinePubkey) shared.copyOf() else null
         }
 
     private fun content(
@@ -535,7 +535,7 @@ class E2eOutboundTest {
             override val pubkeyBase64Url: String = "device"
             override val keyId: String = deviceKeyId
 
-            override fun sharedSecret(peerPubkeyBase64Url: String): ByteArray? = if (peerPubkeyBase64Url == machinePubkey) z else null
+            override fun sharedSecret(peerPubkeyBase64Url: String): ByteArray? = if (peerPubkeyBase64Url == machinePubkey) z.copyOf() else null
         }
 
     private fun directory(agentId: String = "m:s", pubkey: String? = machinePubkey) =
@@ -1159,22 +1159,14 @@ class E2eOutboundTest {
             },
         )
         assertNull(latestSnapshot["m"])
-        assertEquals(machinePubkey, latestSnapshot[machineKeyId])
+        assertNull(latestSnapshot[machineKeyId], "Non-enc1 online machine pubkey must not be inserted into keys[]")
+        assertTrue(machineKeyId !in live.knownKeyIds())
 
         val coldClear = E2eContent(identity(), machinePinStore = pinStore)
         coldClear.preloadMachinePubkeys(latestSnapshot)
         assertEquals(
             SealResult.Clear(TextOrSealed.Clear("reply clear")),
             coldClear.sealForAgentChecked("m:s", "reply clear", MsgType.PROMPT_ANSWER, "p2", machineId = "m"),
-        )
-        val historicalPrompt =
-            buildJsonObject {
-                put("promptId", JsonPrimitive("P-HIST"))
-                put("title", sealedFieldFor("prompt.open", "P-HIST", "historical secret"))
-            }
-        assertEquals(
-            "historical secret",
-            coldClear.unsealEnvelope(MsgType.PROMPT_OPENED, historicalPrompt)["title"]!!.jsonPrimitive.content,
         )
     }
 
