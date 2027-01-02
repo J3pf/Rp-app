@@ -284,6 +284,7 @@ class RelayHttpClientTest {
             for ((code, expected) in listOf(
                 200 to AnswerOutcome.Sent,
                 404 to AnswerOutcome.AlreadyResolved,
+                408 to AnswerOutcome.Queued,
                 409 to AnswerOutcome.AlreadyResolved,
                 429 to AnswerOutcome.Queued,
                 500 to AnswerOutcome.Queued,
@@ -454,6 +455,18 @@ class RelayHttpClientTest {
                 assertTrue(downgraded.redacted)
             } finally {
                 ContentCodec.unseal = previousUnseal
+            }
+        }
+
+    @Test
+    fun defaultRelayHttpTransportExecuteBinaryFailsClosedInsteadOfLossyUtf8() =
+        runTest {
+            val textOnlyTransport =
+                RelayHttpTransport {
+                    ApiResult.Ok(RelayHttpResponse(200, "binary-corrupted"))
+                }
+            assertFailsWith<UnsupportedOperationException> {
+                textOnlyTransport.executeBinary(RelayHttpRequest("https://first/v1/blobs/x", "GET"), 1024L)
             }
         }
 }

@@ -107,16 +107,17 @@ class RelayWsClientTest {
         }
 
     @Test
-    fun duplicateExplicitIdsAndCancellationRetainExistingBehavior() =
+    fun duplicateExplicitIdsFailDisplacedWaiterImmediatelyAndCancellationCleansPending() =
         runTest {
-            val first = async { client.request(Envelope(t = "request", id = "same"), timeoutMs = 100) }
+            val first = async { client.request(Envelope(t = "request", id = "same"), timeoutMs = 10_000) }
             runCurrent()
             val second = async { client.request(Envelope(t = "request", id = "same")) }
             runCurrent()
+            // Displaced waiter must fail immediately without waiting for its 10s timeout
+            assertTrue(first.isCompleted, "Displaced duplicate-ID waiter must fail immediately")
+            assertIs<WsReply.Error>(first.await())
             client.onText(Envelope(t = "reply", re = "same").encode())
             assertIs<WsReply.Ok>(second.await())
-            advanceTimeBy(100)
-            assertEquals(WsReply.Timeout, first.await())
             val cancelled = launch { client.request(Envelope(t = "request", id = "cancelled")) }
             runCurrent()
             assertEquals(1, client.pendingCount)

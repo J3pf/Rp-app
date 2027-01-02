@@ -35,81 +35,77 @@ class ChatSyncPolicy(
                 syncTimeoutJob = null
                 subscribeGeneration
             }
-        val st = getState()
         setSyncing(true)
-        val sinceSeq =
-            when {
-                st.needsResync -> null
-                st.lastSeq > 0 -> st.lastSeq
-                st.epoch != null && st.items.isNotEmpty() -> 0L
-                else -> null
-            }
-        val req =
-            Envelope.of(
-                MsgType.AGENT_SUBSCRIBE,
-                AgentSubscribe(
-                    agentId = agentId,
-                    sinceSeq = sinceSeq,
-                    epoch = if (st.needsResync) null else st.epoch,
-                    limit = initialHistoryLimit,
-                ),
-                id = newId(),
-            )
-        var attempts = 0
-        while (attempts < 3) {
-            if (lock.withLock { subscribeGeneration != generation }) return
-            when (requestWs(req)) {
-                is WsReply.Ok -> {
-                    lock.withLock {
-                        if (subscribeGeneration != generation) return@withLock
-                        syncTimeoutJob?.cancel()
-                        syncTimeoutJob =
-                            if (isSyncing()) {
-                                scope.launch {
-                                    delayMs(6_000L)
-                                    val isCurrent = lock.withLock { subscribeGeneration == generation }
-                                    if (isCurrent) setSyncing(false)
-                                }
-                            } else {
-                                null
-                            }
+        var keepSyncing = false
+        try {
+            var attempts = 0
+            while (attempts < 3) {
+                if (lock.withLock { subscribeGeneration != generation }) return
+                val st = getState()
+                val sinceSeq =
+                    when {
+                        st.needsResync -> null
+                        st.lastSeq > 0 -> st.lastSeq
+                        st.epoch != null && st.items.isNotEmpty() -> 0L
+                        else -> null
                     }
-                    return
-                }
-
-                is WsReply.Error -> {
-                    val isCurrent =
+                val req =
+                    Envelope.of(
+                        MsgType.AGENT_SUBSCRIBE,
+                        AgentSubscribe(
+                            agentId = agentId,
+                            sinceSeq = sinceSeq,
+                            epoch = if (st.needsResync) null else st.epoch,
+                            limit = initialHistoryLimit,
+                        ),
+                        id = newId(),
+                    )
+                when (requestWs(req)) {
+                    is WsReply.Ok -> {
                         lock.withLock {
-                            if (subscribeGeneration != generation) {
-                                false
-                            } else {
-                                syncTimeoutJob?.cancel()
-                                syncTimeoutJob = null
-                                true
-                            }
+                            if (subscribeGeneration != generation) return@withLock
+                            syncTimeoutJob?.cancel()
+                            syncTimeoutJob =
+                                if (isSyncing()) {
+                                    scope.launch {
+                                        delayMs(6_000L)
+                                        val isCurrent = lock.withLock { subscribeGeneration == generation }
+                                        if (isCurrent) setSyncing(false)
+                                    }
+                                } else {
+                                    null
+                                }
+                            keepSyncing = true
                         }
-                    if (isCurrent) setSyncing(false)
-                    return // p. ej. not_found: nada que reintentar
-                }
+                        return
+                    }
 
-                else -> {
-                    attempts++
-                    if (lock.withLock { subscribeGeneration != generation }) return
-                    delayMs(1500L * attempts)
+                    is WsReply.Error -> {
+                        return // p. ej. not_found: nada que reintentar
+                    }
+
+                    else -> {
+                        attempts++
+                        if (lock.withLock { subscribeGeneration != generation }) return
+                        delayMs(1500L * attempts)
+                    }
                 }
+            }
+        } finally {
+            if (!keepSyncing) {
+                val isCurrent =
+                    lock.withLock {
+                        if (subscribeGeneration != generation) {
+                            false
+                        } else {
+                            syncTimeoutJob?.cancel()
+                            syncTimeoutJob = null
+                            true
+                        }
+                    }
+                if (isCurrent) setSyncing(false)
             }
         }
-        val isCurrent =
-            lock.withLock {
-                if (subscribeGeneration != generation) {
-                    false
-                } else {
-                    syncTimeoutJob?.cancel()
-                    syncTimeoutJob = null
-                    true
-                }
-            }
-        if (isCurrent) setSyncing(false)
     }
 
     fun onHistoryReceived() {

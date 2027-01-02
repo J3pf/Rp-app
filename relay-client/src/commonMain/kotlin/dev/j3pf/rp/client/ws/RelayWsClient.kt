@@ -3,6 +3,7 @@ package dev.j3pf.rp.client.ws
 import dev.j3pf.rp.data.net.WsReply
 import dev.j3pf.rp.protocol.Envelope
 import dev.j3pf.rp.protocol.ErrorBody
+import dev.j3pf.rp.protocol.ErrorCodes
 import dev.j3pf.rp.protocol.MsgType
 import dev.j3pf.rp.protocol.PROTOCOL_VERSION
 import kotlinx.coroutines.CompletableDeferred
@@ -31,7 +32,8 @@ class RelayWsClient(
         val id = env.id ?: newId()
         val withId = if (env.id == null) env.copy(id = id) else env
         val deferred = CompletableDeferred<WsReply>()
-        lock.withLock { pending[id] = deferred }
+        val displaced = lock.withLock { pending.put(id, deferred) }
+        displaced?.complete(WsReply.Error(ErrorCodes.CONFLICT, "Displaced by duplicate request id"))
         return try {
             if (!sendText(withId.encode())) {
                 WsReply.NotConnected

@@ -349,4 +349,75 @@ class ChatSyncPolicyTest {
 
             assertEquals(1, attempts, "stop() must bump subscribeGeneration so waking retry never re-subscribes")
         }
+
+    @Test
+    fun subscribeGeneratesFreshEnvelopeIdAndRefreshesStatePerRetry() =
+        runTest {
+            val sentEnvelopes = mutableListOf<Envelope>()
+            var state = ChatState(lastSeq = 10L, epoch = "ep-1")
+            var idSeq = 0
+            val isSyncing = MutableStateFlow(false)
+
+            val policy =
+                ChatSyncPolicy(
+                    agentId = "agent-1",
+                    scope = this,
+                    requestWs = { env ->
+                        sentEnvelopes += env
+                        if (sentEnvelopes.size == 1) {
+                            state = ChatState(lastSeq = 25L, epoch = "ep-2")
+                            WsReply.Timeout
+                        } else {
+                            WsReply.Ok(Envelope(t = "ok", re = env.id))
+                        }
+                    },
+                    newId = { "sub-${++idSeq}" },
+                    getState = { state },
+                    isSyncing = { isSyncing.value },
+                    setSyncing = { isSyncing.value = it },
+                    delayMs = {},
+                )
+
+            policy.subscribe()
+
+            assertEquals(2, sentEnvelopes.size)
+            assertEquals(listOf("sub-1", "sub-2"), sentEnvelopes.map { it.id })
+            val firstSub = sentEnvelopes[0].body<AgentSubscribe>()
+            val secondSub = sentEnvelopes[1].body<AgentSubscribe>()
+            assertEquals(10L, firstSub.sinceSeq)
+            assertEquals("ep-1", firstSub.epoch)
+            assertEquals(25L, secondSub.sinceSeq)
+            assertEquals("ep-2", secondSub.epoch)
+        }
+
+    @Test
+    fun subscribeCancellationClearsSyncingWhenStillCurrentGeneration() =
+        runTest {
+            val started = CompletableDeferred<Unit>()
+            val never = CompletableDeferred<WsReply>()
+            val isSyncing = MutableStateFlow(false)
+
+            val policy =
+                ChatSyncPolicy(
+                    agentId = "agent-1",
+                    scope = this,
+                    requestWs = {
+                        started.complete(Unit)
+                        never.await()
+                    },
+                    newId = { "sub-cancel" },
+                    getState = { ChatState() },
+                    isSyncing = { isSyncing.value },
+                    setSyncing = { isSyncing.value = it },
+                )
+
+            val job = launch { policy.subscribe() }
+            started.await()
+            assertTrue(isSyncing.value)
+
+            job.cancel()
+            job.join()
+
+            assertFalse(isSyncing.value, "Cancelling active subscribe() must reset syncing to false")
+        }
 }

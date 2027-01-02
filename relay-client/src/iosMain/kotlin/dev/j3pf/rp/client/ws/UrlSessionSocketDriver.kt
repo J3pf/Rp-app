@@ -20,7 +20,12 @@ class UrlSessionSocketDriver : RelaySocketDriver<NSURLRequest, NSURLSessionWebSo
         lock.withLock {
             session ?: NSURLSession
                 .sessionWithConfiguration(
-                    NSURLSessionConfiguration.defaultSessionConfiguration,
+                    NSURLSessionConfiguration.ephemeralSessionConfiguration.apply {
+                        URLCache = null
+                        HTTPCookieStorage = null
+                        HTTPShouldSetCookies = false
+                        URLCredentialStorage = null
+                    },
                     delegate,
                     null,
                 ).also { session = it }
@@ -48,8 +53,13 @@ class UrlSessionSocketDriver : RelaySocketDriver<NSURLRequest, NSURLSessionWebSo
         request: NSURLRequest,
         listener: RelaySocketListener<NSURLSessionWebSocketTask>,
     ): NSURLSessionWebSocketTask {
+        val noCacheRequest =
+            (request.mutableCopy() as? NSMutableURLRequest)?.apply {
+                setCachePolicy(NSURLRequestReloadIgnoringLocalCacheData)
+            } ?: request
         val state = SocketState(listener)
-        val socket = sharedSession().webSocketTaskWithRequest(request)
+        val socket = sharedSession().webSocketTaskWithRequest(noCacheRequest)
+        socket.maximumMessageSize = MAX_MESSAGE_SIZE_BYTES
         lock.withLock { states[socket] = state }
         socket.resume()
         return socket
@@ -102,6 +112,17 @@ class UrlSessionSocketDriver : RelaySocketDriver<NSURLRequest, NSURLSessionWebSo
         lock.withLock { states.remove(socket) }
 
     private inner class SharedSocketDelegate : NSObject(), NSURLSessionWebSocketDelegateProtocol {
+        override fun URLSession(
+            session: NSURLSession,
+            task: NSURLSessionTask,
+            willPerformHTTPRedirection: NSHTTPURLResponse,
+            newRequest: NSURLRequest,
+            completionHandler: (NSURLRequest?) -> Unit,
+        ) {
+            // Reject all HTTP redirects during WebSocket upgrade, matching Android followRedirects(false).
+            completionHandler(null)
+        }
+
         override fun URLSession(
             session: NSURLSession,
             webSocketTask: NSURLSessionWebSocketTask,
@@ -332,8 +353,11 @@ class UrlSessionSocketDriver : RelaySocketDriver<NSURLRequest, NSURLSessionWebSo
             if (!terminal.compareAndSet(ACTIVE, TERMINAL)) return
             open.store(CLOSED)
             cancelTimers()
-            listener.onClosed(code, reason)
-            remove(socket)
+            try {
+                listener.onClosed(code, reason)
+            } finally {
+                remove(socket)
+            }
         }
 
         fun fail(
@@ -353,9 +377,12 @@ class UrlSessionSocketDriver : RelaySocketDriver<NSURLRequest, NSURLSessionWebSo
             open.store(CLOSED)
             cancelTimers()
             val response = socket.response as? NSHTTPURLResponse
-            socket.cancel()
-            listener.onFailure(response?.statusCode?.toInt(), message)
-            remove(socket)
+            try {
+                socket.cancel()
+                listener.onFailure(response?.statusCode?.toInt(), message)
+            } finally {
+                remove(socket)
+            }
         }
     }
 
@@ -364,6 +391,7 @@ class UrlSessionSocketDriver : RelaySocketDriver<NSURLRequest, NSURLSessionWebSo
         const val OPEN = 1
         const val CLOSED = 0
         const val TERMINAL = 1
+        const val MAX_MESSAGE_SIZE_BYTES = 16L * 1024L * 1024L
         const val PING_INTERVAL_SECONDS = 45L
         const val PONG_TIMEOUT_SECONDS = 15L
         const val PING_INTERVAL_MS = PING_INTERVAL_SECONDS * 1_000L

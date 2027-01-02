@@ -153,10 +153,12 @@ class ReconnectingSocketPolicyTest {
                         onSocketText = {},
                         onSocketClosed = { ended.add(it) },
                         onStop = { stopped++ },
+                        randomDouble = { 0.5 },
                     )
                 policy.start()
                 runCurrent()
                 driver.listeners.last().onClosed(1012, "restart")
+                advanceTimeBy(250)
                 runCurrent()
                 assertEquals(2, driver.requests.size)
                 if (fatal < 1000) {
@@ -172,6 +174,61 @@ class ReconnectingSocketPolicyTest {
                 assertEquals(2, driver.requests.size)
                 assertEquals(listOf(1012, if (fatal < 1000) 4001 else fatal), ended)
             }
+        }
+
+    @Test
+    fun repeatedServiceRestartWithoutOpenAppliesEscalatingJitteredBackoffAndResetsOnOpen() =
+        runTest {
+            val driver = FakeSocketDriver()
+            val policy =
+                ReconnectingSocketPolicy(
+                    scope = backgroundScope,
+                    driver = driver,
+                    requestProvider = { "request" },
+                    onSocketOpen = {},
+                    onSocketText = {},
+                    randomDouble = { 0.5 },
+                )
+            policy.start()
+            runCurrent()
+            assertEquals(1, driver.requests.size)
+
+            // 1st 1012: short jittered delay (250ms at jitter 0.5), NOT 0ms tight loop
+            driver.listeners.last().onClosed(1012, "restart-1")
+            runCurrent()
+            assertEquals(1, driver.requests.size, "1012 must not reconnect synchronously at 0ms")
+            advanceTimeBy(249)
+            runCurrent()
+            assertEquals(1, driver.requests.size)
+            advanceTimeBy(1)
+            runCurrent()
+            assertEquals(2, driver.requests.size)
+
+            // 2nd consecutive 1012 without intervening onOpen: escalates to 1000ms backoff
+            driver.listeners.last().onClosed(1012, "restart-2")
+            advanceTimeBy(999)
+            runCurrent()
+            assertEquals(2, driver.requests.size)
+            advanceTimeBy(1)
+            runCurrent()
+            assertEquals(3, driver.requests.size)
+
+            // 3rd consecutive 1012 without onOpen: escalates to 2000ms backoff
+            driver.listeners.last().onClosed(1012, "restart-3")
+            advanceTimeBy(1_999)
+            runCurrent()
+            assertEquals(3, driver.requests.size)
+            advanceTimeBy(1)
+            runCurrent()
+            assertEquals(4, driver.requests.size)
+
+            // Intervening onOpen resets restart counter back to short delay
+            driver.listeners.last().onOpen(driver.listeners.lastIndex)
+            driver.listeners.last().onClosed(1012, "restart-after-open")
+            advanceTimeBy(250)
+            runCurrent()
+            assertEquals(5, driver.requests.size)
+            policy.stop()
         }
 
     @Test
@@ -200,10 +257,12 @@ class ReconnectingSocketPolicyTest {
         }
 
     @Test
-    fun nullSessionDoesNotConnectAndStopCancelsDelay() =
+    fun nullSessionResetsRunningCallsOnStopAndAllowsSubsequentStart() =
         runTest {
             val driver = FakeSocketDriver()
             var request: String? = null
+            var startCalls = 0
+            var stopCalls = 0
             val policy =
                 ReconnectingSocketPolicy(
                     scope = backgroundScope,
@@ -211,19 +270,33 @@ class ReconnectingSocketPolicyTest {
                     requestProvider = { request },
                     onSocketOpen = {},
                     onSocketText = {},
+                    onStart = { startCalls++ },
+                    onStop = { stopCalls++ },
                 )
             policy.start()
             runCurrent()
             assertEquals(ConnState.Disconnected, policy.state.value)
             assertTrue(driver.requests.isEmpty())
+            assertEquals(1, startCalls)
+            assertEquals(1, stopCalls, "Null requestProvider must reset running=false and notify onStop")
+
+            // retryNow() while stopped must be a no-op; start() must now connect once session exists
             request = "current session"
             policy.retryNow()
             runCurrent()
+            assertTrue(driver.requests.isEmpty())
+
+            policy.start()
+            runCurrent()
+            assertEquals(2, startCalls)
+            assertEquals(listOf("current session"), driver.requests)
+
             driver.listeners[0].onFailure(500, "server")
             policy.stop()
             advanceTimeBy(60_000)
             runCurrent()
             assertEquals(listOf("current session"), driver.requests)
+            assertEquals(2, stopCalls)
         }
 
     @Test
@@ -327,5 +400,40 @@ class ReconnectingSocketPolicyTest {
             policy.stop()
             policy.stop()
             assertEquals(1, stopCalls)
+        }
+
+    @Test
+    fun networkLostCancelsPendingBackoffJob() =
+        runTest {
+            val driver = FakeSocketDriver()
+            var providerCalls = 0
+            val policy =
+                ReconnectingSocketPolicy(
+                    scope = backgroundScope,
+                    driver = driver,
+                    requestProvider = {
+                        providerCalls++
+                        "request"
+                    },
+                    onSocketOpen = {},
+                    onSocketText = {},
+                    randomDouble = { 0.5 },
+                )
+            policy.start()
+            runCurrent()
+            assertEquals(1, providerCalls)
+
+            // Trigger failure so a 1000ms backoff reconnect job is scheduled
+            driver.listeners[0].onFailure(null, "offline")
+            assertEquals(ConnState.Disconnected, policy.state.value)
+
+            // networkLost() must cancel the pending backoff job
+            policy.networkLost()
+            advanceTimeBy(60_000)
+            runCurrent()
+
+            assertEquals(1, providerCalls, "Cancelled backoff job must not fire after networkLost")
+            assertEquals(1, driver.requests.size)
+            policy.stop()
         }
 }

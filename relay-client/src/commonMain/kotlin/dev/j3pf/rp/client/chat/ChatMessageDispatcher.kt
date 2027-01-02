@@ -3,6 +3,7 @@ package dev.j3pf.rp.client.chat
 import dev.j3pf.rp.chat.ChatReducer
 import dev.j3pf.rp.chat.ChatState
 import dev.j3pf.rp.chat.TerminalWaitInfo
+import dev.j3pf.rp.chat.UserMsg
 import dev.j3pf.rp.client.ws.RelayLock
 import dev.j3pf.rp.protocol.AgentEvent
 import dev.j3pf.rp.protocol.AgentHistory
@@ -206,7 +207,7 @@ class ChatMessageDispatcher(
                     }
                 }
                 val flushedResolved = flushedState?.let { it.items.isNotEmpty() || it.streaming != null } == true
-                if (flushedResolved || after.items.isNotEmpty()) onSyncingResolved()
+                if (flushedResolved || after.items.isNotEmpty() || after.streaming != null) onSyncingResolved()
                 if (after.lastSeq != before.lastSeq && evType in PERSISTED_EVENTS) {
                     onPersistEvent(ev)
                 }
@@ -233,14 +234,29 @@ class ChatMessageDispatcher(
             }
 
             MsgType.USER_MESSAGE_ACK -> {
+                val ackAgentId = env.d.obj()?.str("agentId")
+                if (ackAgentId != null && ackAgentId != agentId) return
                 val ack = runCatching { env.body<UserMessageAck>() }.getOrNull() ?: return
+                var matchedSessionMsg = false
                 val flushed =
                     batchLock.withLock {
                         val applied = flushPendingLocked()
-                        updateState { ChatReducer.applyUserMessageAck(it, ack) }
+                        val current = getState()
+                        matchedSessionMsg =
+                            current.items.any { item ->
+                                item is UserMsg &&
+                                    (
+                                        item.clientMsgId == ack.clientMsgId ||
+                                            item.key == "local:${ack.clientMsgId}" ||
+                                            item.key == "ack:${ack.clientMsgId}"
+                                    )
+                            }
+                        if (ackAgentId != null || matchedSessionMsg) {
+                            updateState { ChatReducer.applyUserMessageAck(it, ack) }
+                        }
                         applied
                     }
-                if (ack.isFailure) {
+                if (ack.isFailure && (ackAgentId == agentId || matchedSessionMsg)) {
                     onRejectedAck?.invoke(ack)
                 }
                 if (flushed != null && (flushed.items.isNotEmpty() || flushed.streaming != null)) onSyncingResolved()

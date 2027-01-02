@@ -497,4 +497,131 @@ class ChatMessageDispatcherTest {
             runCurrent()
             assertEquals(2, uiUpdateCalls)
         }
+
+    @Test
+    fun rejectedAckOnlyFiresForOwningSessionAndIgnoresOtherAgentsOrForeignClientMsgIds() =
+        runTest {
+            val state =
+                MutableStateFlow(
+                    ChatState(
+                        items =
+                            listOf(
+                                dev.j3pf.rp.chat.UserMsg(
+                                    key = "local:my-msg",
+                                    text = "hello",
+                                    clientMsgId = "my-msg",
+                                ),
+                            ),
+                    ),
+                )
+            val rejected = mutableListOf<UserMessageAck>()
+            val dispatcher =
+                ChatMessageDispatcher(
+                    agentId = "agent-a",
+                    getState = { state.value },
+                    updateState = { transform -> state.update(transform) },
+                    onHistory = { _, _ -> },
+                    onPersistEvent = {},
+                    onResyncNeeded = {},
+                    onHistoryApplied = {},
+                    onSyncingResolved = {},
+                    onRejectedAck = { rejected += it },
+                    now = { 1000L },
+                )
+
+            // 1. Foreign clientMsgId with no agentId must NOT fire onRejectedAck
+            dispatcher.dispatch(
+                Envelope.of(
+                    MsgType.USER_MESSAGE_ACK,
+                    UserMessageAck(clientMsgId = "other-msg", disposition = "rejected", error = "busy"),
+                ),
+            )
+            assertTrue(rejected.isEmpty(), "Foreign rejected ack without matching clientMsgId must be ignored")
+
+            // 2. Explicit other agentId must NOT fire even if clientMsgId somehow collided
+            dispatcher.dispatch(
+                Envelope(
+                    t = MsgType.USER_MESSAGE_ACK,
+                    d =
+                        JsonObject(
+                            mapOf(
+                                "agentId" to JsonPrimitive("agent-b"),
+                                "clientMsgId" to JsonPrimitive("my-msg"),
+                                "disposition" to JsonPrimitive("rejected"),
+                                "error" to JsonPrimitive("other_agent"),
+                            ),
+                        ),
+                ),
+            )
+            assertTrue(rejected.isEmpty(), "Rejected ack for agent-b must be ignored by agent-a")
+
+            // 3. Matching clientMsgId with no agentId fires onRejectedAck
+            dispatcher.dispatch(
+                Envelope.of(
+                    MsgType.USER_MESSAGE_ACK,
+                    UserMessageAck(clientMsgId = "my-msg", disposition = "rejected", error = "agent_blocked"),
+                ),
+            )
+            assertEquals(1, rejected.size)
+            assertEquals("my-msg", rejected.single().clientMsgId)
+
+            // 4. Explicit matching agentId fires onRejectedAck even if message wasn't in local items
+            dispatcher.dispatch(
+                Envelope(
+                    t = MsgType.USER_MESSAGE_ACK,
+                    d =
+                        JsonObject(
+                            mapOf(
+                                "agentId" to JsonPrimitive("agent-a"),
+                                "clientMsgId" to JsonPrimitive("server-known-msg"),
+                                "disposition" to JsonPrimitive("rejected"),
+                                "error" to JsonPrimitive("rate_limited"),
+                            ),
+                        ),
+                ),
+            )
+            assertEquals(2, rejected.size)
+            assertEquals("server-known-msg", rejected.last().clientMsgId)
+        }
+
+    @Test
+    fun unbatchedStreamingDeltaClearsSyncingWhenItemsStillEmpty() =
+        runTest {
+            val state = MutableStateFlow(ChatState(epoch = "E1"))
+            var syncingResolvedCount = 0
+            val dispatcher =
+                ChatMessageDispatcher(
+                    agentId = "my-agent",
+                    getState = { state.value },
+                    updateState = { transform -> state.update(transform) },
+                    onHistory = { _, _ -> },
+                    onPersistEvent = {},
+                    onResyncNeeded = {},
+                    onHistoryApplied = {},
+                    onSyncingResolved = { syncingResolvedCount++ },
+                    now = { 1000L },
+                    scope = null, // unbatched path
+                )
+
+            val delta =
+                AgentEvent(
+                    seq = 1L,
+                    epoch = "E1",
+                    agentId = "my-agent",
+                    e =
+                        JsonObject(
+                            mapOf(
+                                "type" to JsonPrimitive("message_delta"),
+                                "contentIndex" to JsonPrimitive(0),
+                                "kind" to JsonPrimitive("text"),
+                                "delta" to JsonPrimitive("Hi"),
+                            ),
+                        ),
+                )
+            dispatcher.dispatch(Envelope.of(MsgType.AGENT_EVENT, delta))
+
+            assertTrue(state.value.items.isEmpty())
+            assertNotNull(state.value.streaming)
+            assertEquals(1, syncingResolvedCount, "Unbatched streaming delta must resolve syncing when streaming != null")
+        }
 }

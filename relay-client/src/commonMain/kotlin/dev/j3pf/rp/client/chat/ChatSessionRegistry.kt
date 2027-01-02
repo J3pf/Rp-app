@@ -13,51 +13,94 @@ class ChatSessionRegistry<S>(
     private class SessionEntry<S>(
         val session: S,
         var refs: Int = 0,
+        var starting: Boolean = false,
+        var stopPending: Boolean = false,
     )
 
     private val sessions = mutableMapOf<String, SessionEntry<S>>()
 
     fun open(agentId: String): S {
-        var created = false
+        var createdEntry: SessionEntry<S>? = null
         val session =
             lock.withLock {
                 val entry =
                     sessions.getOrPut(agentId) {
-                        created = true
-                        SessionEntry(create(agentId), 0)
+                        SessionEntry(create(agentId), refs = 0, starting = true).also { createdEntry = it }
                     }
                 entry.refs++
                 entry.session
             }
-        if (created) onStart(session)
+        val entry = createdEntry ?: return session
+        val cancelledBeforeStart =
+            lock.withLock {
+                if (entry.stopPending) {
+                    entry.starting = false
+                    entry.stopPending = false
+                    true
+                } else {
+                    false
+                }
+            }
+        if (cancelledBeforeStart) {
+            onStop(session)
+            return session
+        }
+        var deferredStop = false
+        try {
+            onStart(session)
+        } finally {
+            deferredStop =
+                lock.withLock {
+                    entry.starting = false
+                    val pending = entry.stopPending
+                    entry.stopPending = false
+                    pending
+                }
+        }
+        if (deferredStop) {
+            onStop(session)
+        }
         return session
     }
 
     fun release(agentId: String): S? {
-        val toStop =
-            lock.withLock {
-                val entry = sessions[agentId] ?: return@withLock null
-                entry.refs--
-                if (entry.refs <= 0) {
-                    sessions.remove(agentId)
-                    entry.session
+        var removedSession: S? = null
+        var stopNow = false
+        lock.withLock {
+            val entry = sessions[agentId] ?: return@withLock
+            entry.refs--
+            if (entry.refs <= 0) {
+                sessions.remove(agentId)
+                removedSession = entry.session
+                if (entry.starting) {
+                    entry.stopPending = true
                 } else {
-                    null
+                    stopNow = true
                 }
             }
-        toStop?.let(onStop)
-        return toStop
+        }
+        if (stopNow) {
+            removedSession?.let(onStop)
+        }
+        return removedSession
     }
 
     fun clear(): List<S> {
-        val all =
-            lock.withLock {
-                val list = sessions.values.map { it.session }
-                sessions.clear()
-                list
+        val removed = mutableListOf<S>()
+        val toStopNow = mutableListOf<S>()
+        lock.withLock {
+            for (entry in sessions.values) {
+                removed += entry.session
+                if (entry.starting) {
+                    entry.stopPending = true
+                } else {
+                    toStopNow += entry.session
+                }
             }
-        all.forEach(onStop)
-        return all
+            sessions.clear()
+        }
+        toStopNow.forEach(onStop)
+        return removed
     }
 
     fun activeSessions(): Map<String, Int> =

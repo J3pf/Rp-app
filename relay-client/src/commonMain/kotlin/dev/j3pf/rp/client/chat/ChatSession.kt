@@ -17,6 +17,7 @@ import dev.j3pf.rp.protocol.MsgType
 import dev.j3pf.rp.protocol.Prompt
 import dev.j3pf.rp.protocol.UserMessageAck
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -92,8 +93,8 @@ class ChatSession(
         job =
             sessionScope.launch {
                 loadPersisted()
-                launch { connection.messages.collect { onMessage(it) } }
-                launch { promptFlow(agentId).collect { list -> list.forEach(::onPromptOpened) } }
+                launch(start = CoroutineStart.UNDISPATCHED) { connection.messages.collect { onMessage(it) } }
+                launch(start = CoroutineStart.UNDISPATCHED) { promptFlow(agentId).collect { list -> list.forEach(::onPromptOpened) } }
                 launch {
                     connection.state.collectLatest { st ->
                         if (st == ConnState.Connected) subscribe()
@@ -132,18 +133,26 @@ class ChatSession(
     }
 
     suspend fun loadOlder() {
-        val st = _state.value
-        val canPageEvents = st.hasMoreOlder && st.oldestSeq != null
-        val canPageEntries = st.hasMoreOlder && st.oldestSeq == null && (st.oldestEntryIndex ?: 0) > 0
-        val canPageEarlier = !st.hasMoreOlder && st.hasEarlierHistory && !st.historyBefore.isNullOrBlank()
-        if (!connection.isConnected || (!canPageEvents && !canPageEntries && !canPageEarlier)) return
+        if (!connection.isConnected) return
+        var st = ChatState()
+        var canPageEvents = false
+        var canPageEntries = false
+        var canPageEarlier = false
         val acquired =
             olderLock.withLock {
                 if (_loadingOlder.value) {
                     false
                 } else {
-                    _loadingOlder.value = true
-                    true
+                    st = _state.value
+                    canPageEvents = st.hasMoreOlder && st.oldestSeq != null
+                    canPageEntries = st.hasMoreOlder && st.oldestSeq == null && (st.oldestEntryIndex ?: 0) > 0
+                    canPageEarlier = !canPageEvents && !canPageEntries && st.hasEarlierHistory && !st.historyBefore.isNullOrBlank()
+                    if (!canPageEvents && !canPageEntries && !canPageEarlier) {
+                        false
+                    } else {
+                        _loadingOlder.value = true
+                        true
+                    }
                 }
             }
         if (!acquired) return
@@ -189,7 +198,13 @@ class ChatSession(
                                 }
                             _state.update { current ->
                                 if (current.epoch != st.epoch) return@update current
-                                if (canPageEarlier && current.historyBefore != st.historyBefore) return@update current
+                                if (canPageEarlier) {
+                                    if (current.historyBefore != st.historyBefore) return@update current
+                                } else {
+                                    if (current.oldestSeq != st.oldestSeq || current.oldestEntryIndex != st.oldestEntryIndex) {
+                                        return@update current
+                                    }
+                                }
                                 ChatReducer.prependOlderHistory(current, effectivePage, ts)
                             }
                         }
@@ -204,6 +219,9 @@ class ChatSession(
                                 if (current.historyBefore != st.historyBefore) return@update current
                                 current.copy(hasEarlierHistory = false, historyBefore = null)
                             } else {
+                                if (current.oldestSeq != st.oldestSeq || current.oldestEntryIndex != st.oldestEntryIndex) {
+                                    return@update current
+                                }
                                 current.copy(hasMoreOlder = false)
                             }
                         }

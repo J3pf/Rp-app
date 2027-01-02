@@ -9,21 +9,52 @@ import platform.Foundation.*
 import platform.darwin.*
 import kotlin.coroutines.resume
 
-/** HTTP adapter backed by a reused Foundation URLSession with resource timeout and body size cap. */
+/** HTTP adapter backed by reused ephemeral Foundation URLSessions with hard resource timeouts and body size caps. */
 class UrlSessionRelayTransport : RelayHttpTransport {
+    private val lifecycleLock = RelayLock()
+    private var closed = false
     private val delegate = SharedHttpDelegate()
-    private val session: NSURLSession =
+    private val defaultSession: NSURLSession =
+        createEphemeralSession(
+            requestTimeout = DEFAULT_TIMEOUT_SECONDS,
+            resourceTimeout = RESOURCE_TIMEOUT_SECONDS,
+        )
+    private val quickSession: NSURLSession =
+        createEphemeralSession(
+            requestTimeout = QUICK_TIMEOUT_SECONDS,
+            resourceTimeout = QUICK_TIMEOUT_SECONDS,
+        )
+
+    private fun createEphemeralSession(
+        requestTimeout: Double,
+        resourceTimeout: Double,
+    ): NSURLSession =
         NSURLSession.sessionWithConfiguration(
-            NSURLSessionConfiguration.defaultSessionConfiguration.apply {
-                timeoutIntervalForRequest = DEFAULT_TIMEOUT_SECONDS
-                timeoutIntervalForResource = RESOURCE_TIMEOUT_SECONDS
+            NSURLSessionConfiguration.ephemeralSessionConfiguration.apply {
+                URLCache = null
+                HTTPCookieStorage = null
+                HTTPShouldSetCookies = false
+                URLCredentialStorage = null
+                timeoutIntervalForRequest = requestTimeout
+                timeoutIntervalForResource = resourceTimeout
             },
             delegate,
             null,
         )
 
     fun close() {
-        session.finishTasksAndInvalidate()
+        val alreadyClosed =
+            lifecycleLock.withLock {
+                if (closed) {
+                    true
+                } else {
+                    closed = true
+                    false
+                }
+            }
+        if (alreadyClosed) return
+        defaultSession.finishTasksAndInvalidate()
+        quickSession.finishTasksAndInvalidate()
     }
 
     override suspend fun execute(request: RelayHttpRequest): ApiResult<RelayHttpResponse> =
@@ -37,10 +68,17 @@ class UrlSessionRelayTransport : RelayHttpTransport {
         request: RelayHttpRequest,
         maxBytes: Long,
     ): ApiResult<RelayHttpBinaryResponse> {
+        if (lifecycleLock.withLock { closed }) {
+            return ApiResult.Network(IllegalStateException("UrlSessionRelayTransport is closed"))
+        }
         val url = NSURL.URLWithString(request.url)
             ?: return ApiResult.Network(IllegalArgumentException("Invalid relay URL"))
+        val scheme = url.scheme?.lowercase()
+        if (scheme != "http" && scheme != "https") {
+            return ApiResult.Network(IllegalArgumentException("Unsupported relay URL scheme"))
+        }
         val timeout = if (request.timeout == RelayHttpTimeout.QUICK) QUICK_TIMEOUT_SECONDS else DEFAULT_TIMEOUT_SECONDS
-        val nativeRequest = NSMutableURLRequest(url, NSURLRequestUseProtocolCachePolicy, timeout)
+        val nativeRequest = NSMutableURLRequest(url, NSURLRequestReloadIgnoringLocalCacheData, timeout)
         nativeRequest.setHTTPMethod(request.method)
         if (request.authorization != null) {
             nativeRequest.setValue(request.authorization, AUTHORIZATION_HEADER)
@@ -52,7 +90,20 @@ class UrlSessionRelayTransport : RelayHttpTransport {
         }
 
         return suspendCancellableCoroutine { continuation ->
-            val task = session.dataTaskWithRequest(nativeRequest)
+            val task =
+                lifecycleLock.withLock {
+                    if (closed) {
+                        null
+                    } else {
+                        val targetSession =
+                            if (request.timeout == RelayHttpTimeout.QUICK) quickSession else defaultSession
+                        targetSession.dataTaskWithRequest(nativeRequest)
+                    }
+                }
+            if (task == null) {
+                continuation.resume(ApiResult.Network(IllegalStateException("UrlSessionRelayTransport is closed")))
+                return@suspendCancellableCoroutine
+            }
             delegate.register(task, maxBytes, continuation)
             continuation.invokeOnCancellation {
                 delegate.remove(task)
@@ -97,39 +148,38 @@ class UrlSessionRelayTransport : RelayHttpTransport {
             newRequest: NSURLRequest,
             completionHandler: (NSURLRequest?) -> Unit,
         ) {
-            val originalUrl = task.originalRequest?.URL
-            val targetUrl = newRequest.URL
-            if (originalUrl == null || targetUrl == null || !isAllowedSameOriginRedirect(originalUrl, targetUrl)) {
-                completionHandler(null)
-                return
-            }
-            val sanitized = newRequest.mutableCopy() as? NSMutableURLRequest
-            if (sanitized != null) {
-                sanitized.setValue(null, AUTHORIZATION_HEADER)
-                completionHandler(sanitized)
+            // Reject all HTTP redirects, matching Android OkHttp followRedirects(false).
+            completionHandler(null)
+        }
+
+        override fun URLSession(
+            session: NSURLSession,
+            dataTask: NSURLSessionDataTask,
+            didReceiveResponse: NSURLResponse,
+            completionHandler: (NSURLSessionResponseDisposition) -> Unit,
+        ) {
+            val expected = didReceiveResponse.expectedContentLength
+            val exceeded =
+                if (expected >= 0L) {
+                    lock.withLock {
+                        val state = tasks[dataTask] ?: return@withLock false
+                        if (expected > state.maxBytes) {
+                            state.exceededLimit = true
+                            state.responseChunks.clear()
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                } else {
+                    false
+                }
+            if (exceeded) {
+                completionHandler(NSURLSessionResponseCancel)
             } else {
-                completionHandler(null)
+                completionHandler(NSURLSessionResponseAllow)
             }
         }
-
-        private fun isAllowedSameOriginRedirect(
-            original: NSURL,
-            target: NSURL,
-        ): Boolean {
-            val origScheme = original.scheme?.lowercase() ?: return false
-            val targetScheme = target.scheme?.lowercase() ?: return false
-            if (targetScheme != "https" && targetScheme != "http") return false
-            if (origScheme == "https" && targetScheme != "https") return false
-            if (origScheme != targetScheme) return false
-            val origHost = original.host?.lowercase() ?: return false
-            val targetHost = target.host?.lowercase() ?: return false
-            if (origHost != targetHost) return false
-            val origPort = original.port?.intValue ?: defaultPortForScheme(origScheme)
-            val targetPort = target.port?.intValue ?: defaultPortForScheme(targetScheme)
-            return origPort == targetPort
-        }
-
-        private fun defaultPortForScheme(scheme: String): Int = if (scheme == "https") 443 else 80
 
         override fun URLSession(
             session: NSURLSession,

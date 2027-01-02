@@ -562,4 +562,220 @@ class ChatSessionPaginationTest {
                 session.stop()
             }
         }
+
+    @Test
+    fun loadOlderIgnoresStaleEventOrEntryRepliesWhenOldestBoundariesChangeInSameEpoch() =
+        runTest {
+            var pendingReply = CompletableDeferred<WsReply>()
+            val conn =
+                object : ChatSocketConnection {
+                    override val state: StateFlow<ConnState> = MutableStateFlow(ConnState.Connected)
+                    override val messages: Flow<Envelope> = MutableSharedFlow()
+                    override val isConnected: Boolean = true
+
+                    override fun send(env: Envelope): Boolean = true
+
+                    override suspend fun request(
+                        env: Envelope,
+                        timeoutMs: Long,
+                    ): WsReply = pendingReply.await()
+                }
+            val delivery =
+                ChatDeliveryPolicy(
+                    scope = this,
+                    platform = noopPlatform(),
+                    isWsConnected = { true },
+                    requestWs = { WsReply.Timeout },
+                    httpSendMessage = { ApiResult.Network(RuntimeException("noop")) },
+                    newId = { "del-1" },
+                    now = { 1000L },
+                )
+            val session =
+                ChatSession(
+                    agentId = "m:a",
+                    scope = this,
+                    platform = noopPlatform(),
+                    connection = conn,
+                    deliveryPolicy = delivery,
+                    newId = { "req-1" },
+                    now = { 1000L },
+                )
+
+            try {
+                // 1. Mid-fetch history resync shifts oldestEntryIndex in same epoch -> stale Ok must be ignored
+                session.onMessage(
+                    Envelope.of(
+                        MsgType.AGENT_HISTORY,
+                        AgentHistory(
+                            agentId = "m:a",
+                            epoch = "ep-1",
+                            entries = listOf(entry(5)),
+                            liveFromSeq = 0,
+                            hasMoreOlder = true,
+                            oldestEntryIndex = 5,
+                        ),
+                    ),
+                )
+                val okLoad = launch { session.loadOlder() }
+                runCurrent()
+                session.onMessage(
+                    Envelope.of(
+                        MsgType.AGENT_HISTORY,
+                        AgentHistory(
+                            agentId = "m:a",
+                            epoch = "ep-1",
+                            entries = listOf(entry(10)),
+                            liveFromSeq = 0,
+                            hasMoreOlder = true,
+                            oldestEntryIndex = 10,
+                        ),
+                    ),
+                )
+                pendingReply.complete(
+                    WsReply.Ok(
+                        Envelope.of(
+                            MsgType.AGENT_HISTORY_PAGE,
+                            AgentHistoryPage(
+                                agentId = "m:a",
+                                epoch = "ep-1",
+                                entries = listOf(entry(3), entry(4)),
+                                hasMoreOlder = false,
+                                oldestEntryIndex = 3,
+                            ),
+                            re = "req-1",
+                        ),
+                    ),
+                )
+                okLoad.join()
+
+                assertEquals(listOf("msg-10"), session.state.value.items.map { (it as UserMsg).text })
+                assertEquals(10, session.state.value.oldestEntryIndex)
+                assertTrue(session.state.value.hasMoreOlder)
+
+                // 2. Mid-fetch history resync shifts oldestSeq in same epoch -> stale Error must not clear hasMoreOlder
+                pendingReply = CompletableDeferred()
+                session.onMessage(
+                    Envelope.of(
+                        MsgType.AGENT_HISTORY,
+                        AgentHistory(
+                            agentId = "m:a",
+                            epoch = "ep-1",
+                            entries = listOf(entry(10)),
+                            liveFromSeq = 10,
+                            hasMoreOlder = true,
+                            oldestSeq = 10L,
+                        ),
+                    ),
+                )
+                val errLoad = launch { session.loadOlder() }
+                runCurrent()
+                session.onMessage(
+                    Envelope.of(
+                        MsgType.AGENT_HISTORY,
+                        AgentHistory(
+                            agentId = "m:a",
+                            epoch = "ep-1",
+                            entries = listOf(entry(10)),
+                            liveFromSeq = 20,
+                            hasMoreOlder = true,
+                            oldestSeq = 20L,
+                        ),
+                    ),
+                )
+                pendingReply.complete(WsReply.Error("bad_request", "stale oldestSeq"))
+                errLoad.join()
+
+                assertTrue(session.state.value.hasMoreOlder)
+                assertEquals(20L, session.state.value.oldestSeq)
+            } finally {
+                session.stop()
+            }
+        }
+
+    @Test
+    fun loadOlderFallsThroughToEarlierCursorWhenHasMoreOlderTrueButCannotPageEventsOrEntries() =
+        runTest {
+            val sentRequests = mutableListOf<Envelope>()
+            val conn =
+                object : ChatSocketConnection {
+                    override val state: StateFlow<ConnState> = MutableStateFlow(ConnState.Connected)
+                    override val messages: Flow<Envelope> = MutableSharedFlow()
+                    override val isConnected: Boolean = true
+
+                    override fun send(env: Envelope): Boolean = true
+
+                    override suspend fun request(
+                        env: Envelope,
+                        timeoutMs: Long,
+                    ): WsReply {
+                        sentRequests.add(env)
+                        return WsReply.Ok(
+                            Envelope.of(
+                                MsgType.AGENT_HISTORY_PAGE,
+                                AgentHistoryPage(
+                                    agentId = "m:a",
+                                    epoch = "ep-1",
+                                    entries = listOf(entry(0)),
+                                    hasMoreOlder = false,
+                                    oldestSeq = null,
+                                    oldestEntryIndex = 0,
+                                    hasEarlierHistory = false,
+                                    historyBefore = null,
+                                ),
+                                re = env.id,
+                            ),
+                        )
+                    }
+                }
+            val delivery =
+                ChatDeliveryPolicy(
+                    scope = this,
+                    platform = noopPlatform(),
+                    isWsConnected = { true },
+                    requestWs = { WsReply.Timeout },
+                    httpSendMessage = { ApiResult.Network(RuntimeException("noop")) },
+                    newId = { "del-1" },
+                    now = { 1000L },
+                )
+            val session =
+                ChatSession(
+                    agentId = "m:a",
+                    scope = this,
+                    platform = noopPlatform(),
+                    connection = conn,
+                    deliveryPolicy = delivery,
+                    newId = { "req-1" },
+                    now = { 1000L },
+                )
+
+            try {
+                // hasMoreOlder = true, but oldestSeq = null and oldestEntryIndex = 0 -> neither event nor entry paging can run
+                session.onMessage(
+                    Envelope.of(
+                        MsgType.AGENT_HISTORY,
+                        AgentHistory(
+                            agentId = "m:a",
+                            epoch = "ep-1",
+                            entries = listOf(entry(1)),
+                            liveFromSeq = 0,
+                            hasMoreOlder = true,
+                            oldestSeq = null,
+                            oldestEntryIndex = 0,
+                            hasEarlierHistory = true,
+                            historyBefore = "cursor-pre",
+                        ),
+                    ),
+                )
+                session.loadOlder()
+
+                assertEquals(1, sentRequests.size)
+                val req = sentRequests.single().body<AgentHistoryOlder>()
+                assertEquals("cursor-pre", req.beforeCursor)
+                assertEquals(null, req.beforeSeq)
+                assertEquals(null, req.beforeEntryIndex)
+                assertEquals(listOf("msg-0", "msg-1"), session.state.value.items.map { (it as UserMsg).text })
+            } finally {
+                session.stop()
+            }
+        }
 }

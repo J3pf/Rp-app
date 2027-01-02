@@ -28,6 +28,9 @@ data class Session(
 
     val isDirect: Boolean get() = endpointKind == ENDPOINT_DIRECT
 
+    override fun toString(): String =
+        "Session(relayId=$relayId, relayUrl=$relayUrl, relayName=$relayName, deviceId=$deviceId, deviceToken=***, pushKey=***, endpointKind=$endpointKind, fingerprint=$fingerprint)"
+
     companion object {
         const val ENDPOINT_RELAY = "relay"
         const val ENDPOINT_DIRECT = "direct"

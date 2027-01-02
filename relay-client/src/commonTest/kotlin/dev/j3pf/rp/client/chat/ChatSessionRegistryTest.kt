@@ -86,4 +86,42 @@ class ChatSessionRegistryTest {
         assertEquals(true, s2.stopped)
         assertEquals(emptyMap(), registry.activeSessions())
     }
+
+    @Test
+    fun releaseOrClearDuringOnStartDefersOnStopUntilAfterOnStartCompletes() {
+        val order = mutableListOf<String>()
+        lateinit var registry: ChatSessionRegistry<FakeSession>
+        registry =
+            ChatSessionRegistry(
+                create = { FakeSession(it) },
+                onStart = { session ->
+                    order += "start-enter:${session.id}"
+                    if (session.id == "a-release") {
+                        registry.release("a-release")
+                    } else if (session.id == "a-clear") {
+                        registry.clear()
+                    }
+                    order += "start-exit:${session.id}"
+                },
+                onStop = { session ->
+                    session.stopped = true
+                    order += "stop:${session.id}"
+                },
+            )
+
+        val s1 = registry.open("a-release")
+        assertEquals(true, s1.stopped)
+        assertEquals(
+            listOf("start-enter:a-release", "start-exit:a-release", "stop:a-release"),
+            order,
+        )
+
+        order.clear()
+        val s2 = registry.open("a-clear")
+        assertEquals(true, s2.stopped)
+        assertEquals(
+            listOf("start-enter:a-clear", "start-exit:a-clear", "stop:a-clear"),
+            order,
+        )
+    }
 }

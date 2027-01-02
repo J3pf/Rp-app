@@ -138,4 +138,93 @@ class SocketConcurrencyTest {
                 pool.shutdownNow()
             }
         }
+
+    @Test
+    fun callbacksOnStartOnStopOnSocketTextAndOnSocketClosedRunOutsideRelayLock() =
+        runBlocking<Unit> {
+            val pool = Executors.newSingleThreadExecutor()
+            try {
+                val lock = RelayLock()
+                val driver = FakeSocketDriver()
+                val lockFreeResults = mutableMapOf<String, Boolean>()
+
+                fun checkLockFreeFromOtherThread(name: String) {
+                    val future = pool.submit<Boolean> { lock.withLock { true } }
+                    lockFreeResults[name] =
+                        try {
+                            future.get(1, TimeUnit.SECONDS)
+                        } catch (_: Exception) {
+                            future.cancel(true)
+                            false
+                        }
+                }
+
+                val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Unconfined)
+                val policy =
+                    ReconnectingSocketPolicy(
+                        scope = scope,
+                        driver = driver,
+                        requestProvider = { "request" },
+                        onSocketOpen = {},
+                        onSocketText = { checkLockFreeFromOtherThread("onSocketText") },
+                        onSocketClosed = { checkLockFreeFromOtherThread("onSocketClosed") },
+                        onStart = { checkLockFreeFromOtherThread("onStart") },
+                        onStop = { checkLockFreeFromOtherThread("onStop") },
+                        lock = lock,
+                    )
+
+                policy.start()
+                driver.listeners[0].onOpen(0)
+                driver.listeners[0].onText("hello")
+                policy.stop()
+                scope.cancel()
+
+                assertEquals(true, lockFreeResults["onStart"], "onStart must be invoked outside RelayLock")
+                assertEquals(true, lockFreeResults["onSocketText"], "onSocketText must be invoked outside RelayLock")
+                assertEquals(true, lockFreeResults["onSocketClosed"], "onSocketClosed must be invoked outside RelayLock")
+                assertEquals(true, lockFreeResults["onStop"], "onStop must be invoked outside RelayLock")
+            } finally {
+                pool.shutdownNow()
+            }
+        }
+
+    @Test
+    fun chatSessionRegistryConcurrentOpenAndReleaseNeverRunsOnStartAfterOnStop() =
+        runBlocking<Unit> {
+            val pool = Executors.newFixedThreadPool(2)
+            try {
+                repeat(40) {
+                    val events = java.util.Collections.synchronizedList(mutableListOf<String>())
+                    val enteredOnStart = CountDownLatch(1)
+                    val releaseDone = CountDownLatch(1)
+                    lateinit var registry: dev.j3pf.rp.client.chat.ChatSessionRegistry<String>
+                    registry =
+                        dev.j3pf.rp.client.chat.ChatSessionRegistry(
+                            create = { it },
+                            onStart = {
+                                events.add("start")
+                                enteredOnStart.countDown()
+                                releaseDone.await(1, TimeUnit.SECONDS)
+                            },
+                            onStop = {
+                                events.add("stop")
+                            },
+                        )
+
+                    val openFuture = pool.submit { registry.open("agent-1") }
+                    assertTrue(enteredOnStart.await(2, TimeUnit.SECONDS))
+                    val releaseFuture =
+                        pool.submit {
+                            registry.release("agent-1")
+                            releaseDone.countDown()
+                        }
+                    openFuture.get(5, TimeUnit.SECONDS)
+                    releaseFuture.get(5, TimeUnit.SECONDS)
+
+                    assertEquals(listOf("start", "stop"), events.toList(), "onStart must never run after onStop")
+                }
+            } finally {
+                pool.shutdownNow()
+            }
+        }
 }

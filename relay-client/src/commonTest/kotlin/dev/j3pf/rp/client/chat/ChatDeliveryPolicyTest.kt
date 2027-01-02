@@ -1153,4 +1153,225 @@ class ChatDeliveryPolicyTest {
             assertEquals("interactive_unavailable", callbacks.single().second.error)
             assertTrue(platform.outbox.isEmpty())
         }
+
+    @Test
+    fun wsNotFoundFailsFastWithoutRetryOrHttpFallback() =
+        runTest {
+            val platform = TestChatPlatform()
+            val state = MutableStateFlow(ChatState())
+            var wsCalls = 0
+            var httpCalls = 0
+            val delays = mutableListOf<Long>()
+
+            val policy =
+                ChatDeliveryPolicy(
+                    scope = this,
+                    platform = platform,
+                    isWsConnected = { true },
+                    requestWs = {
+                        wsCalls++
+                        WsReply.Error(ErrorCodes.NOT_FOUND, "agent gone")
+                    },
+                    httpSendMessage = {
+                        httpCalls++
+                        ApiResult.Ok(JsonObject(emptyMap()))
+                    },
+                    newId = { "msg-nf" },
+                    now = { 1_000L },
+                    delayMs = { delays += it },
+                )
+
+            val result =
+                policy.send(
+                    agentId = "agent-1",
+                    getState = { state.value },
+                    updateState = { transform -> state.update(transform) },
+                    text = "hello",
+                )
+
+            assertTrue(result is SendResult.Failed)
+            assertEquals("agent gone", result.reason)
+            assertEquals(1, wsCalls, "WS NOT_FOUND must fail fast without retrying 3 times")
+            assertEquals(0, httpCalls, "WS NOT_FOUND must not fall back to HTTP")
+            assertFalse(platform.outbox.containsKey("msg-nf"))
+            assertTrue(delays.none { it == 1000L }, "Must not sleep on terminal NOT_FOUND")
+        }
+
+    @Test
+    fun wsDeliverySkipsTrailingDelayAfterFinalAttemptBeforeHttpFallback() =
+        runTest {
+            val platform = TestChatPlatform()
+            val state = MutableStateFlow(ChatState())
+            var wsCalls = 0
+            var httpCalls = 0
+            val retryDelays = mutableListOf<Long>()
+
+            val policy =
+                ChatDeliveryPolicy(
+                    scope = backgroundScope,
+                    platform = platform,
+                    isWsConnected = { true },
+                    requestWs = {
+                        wsCalls++
+                        WsReply.Timeout
+                    },
+                    httpSendMessage = {
+                        httpCalls++
+                        ApiResult.Ok(JsonObject(emptyMap()))
+                    },
+                    newId = { "msg-delay" },
+                    now = { 1_000L },
+                    delayMs = { ms ->
+                        if (ms == 1000L) retryDelays += ms
+                    },
+                )
+
+            val result =
+                policy.send(
+                    agentId = "agent-1",
+                    getState = { state.value },
+                    updateState = { transform -> state.update(transform) },
+                    text = "hello",
+                )
+
+            assertTrue(result is SendResult.Delivered)
+            assertEquals(3, wsCalls)
+            assertEquals(1, httpCalls)
+            assertEquals(listOf(1000L, 1000L), retryDelays, "Should sleep only between WS attempts, not after final attempt")
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun optimisticExpiryTimerUses30001MsMatchingStrictGreaterThanBoundary() =
+        runTest {
+            val platform = TestChatPlatform()
+            val state = MutableStateFlow(ChatState())
+            val startNow = 10_000L
+
+            val policy =
+                ChatDeliveryPolicy(
+                    scope = this,
+                    platform = platform,
+                    isWsConnected = { false },
+                    requestWs = { WsReply.NotConnected },
+                    httpSendMessage = { ApiResult.Network(RuntimeException("offline")) },
+                    newId = { "msg-boundary" },
+                    now = { startNow + testScheduler.currentTime },
+                )
+
+            val res =
+                policy.send(
+                    agentId = "agent-1",
+                    getState = { state.value },
+                    updateState = { transform -> state.update(transform) },
+                    text = "boundary",
+                )
+            assertEquals(SendResult.Queued, res)
+            assertFalse(state.value.items.filterIsInstance<UserMsg>().single().failed)
+
+            advanceUntilIdle()
+            assertTrue(
+                state.value.items.filterIsInstance<UserMsg>().single().failed,
+                "Optimistic send must expire when its scheduled timer fires past strict > 30_000ms boundary",
+            )
+        }
+
+    @Test
+    fun http408IsRetryableInDeliverAndFlushOutbox() =
+        runTest {
+            val platform = TestChatPlatform()
+            val state = MutableStateFlow(ChatState())
+
+            val policy =
+                ChatDeliveryPolicy(
+                    scope = backgroundScope,
+                    platform = platform,
+                    isWsConnected = { false },
+                    requestWs = { WsReply.NotConnected },
+                    httpSendMessage = { ApiResult.Http(408, "request timeout") },
+                    newId = { "msg-408" },
+                    now = { 1_000L },
+                    maxOutboxAttempts = 3,
+                )
+
+            val res =
+                policy.send(
+                    agentId = "agent-1",
+                    getState = { state.value },
+                    updateState = { transform -> state.update(transform) },
+                    text = "timeout test",
+                )
+            assertEquals(SendResult.Queued, res, "HTTP 408 must queue instead of failing permanently")
+            assertTrue(platform.outbox.containsKey("msg-408"), "Outbox must retain message on HTTP 408")
+
+            assertFalse(policy.flushOutbox("relay-1"), "HTTP 408 in flushOutbox must remain pending until max attempts")
+            assertTrue(platform.outbox.containsKey("msg-408"))
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun outboxAttemptCounterIsClearedOnWsOkWsErrorHttp4xxAndRemoveLocal() =
+        runTest {
+            val platform = TestChatPlatform()
+            var wsReply: WsReply = WsReply.NotConnected
+            var wsConnected = false
+            var httpReply: ApiResult<*> = ApiResult.Http(500, "err")
+
+            val policy =
+                ChatDeliveryPolicy(
+                    scope = this,
+                    platform = platform,
+                    isWsConnected = { wsConnected },
+                    requestWs = { wsReply },
+                    httpSendMessage = { httpReply },
+                    newId = { "id" },
+                    now = { 1_000L },
+                    maxOutboxAttempts = 2,
+                )
+
+            suspend fun seedWithOnePriorFailure(id: String) {
+                val msg = UserMessage(agentId = "agent-1", clientMsgId = id, text = TextOrSealed.Clear("hi"))
+                platform.putOutbox("relay-1", msg, 1_000L)
+                httpReply = ApiResult.Http(500, "err")
+                assertFalse(policy.flushOutbox("relay-1")) // in-memory attempts[id] = 1
+            }
+
+            suspend fun assertFreshAttemptBudget(id: String) {
+                val msg = UserMessage(agentId = "agent-1", clientMsgId = id, text = TextOrSealed.Clear("hi"))
+                platform.putOutbox("relay-1", msg, 2_000L)
+                httpReply = ApiResult.Http(500, "err")
+                // If attempts[id] was NOT cleared, this 1st failure would hit maxOutboxAttempts=2 and prune immediately!
+                assertFalse(policy.flushOutbox("relay-1"), "Cleared attempt counter for $id must allow fresh budget")
+                assertTrue(platform.outbox.containsKey(id))
+                platform.deleteOutbox(id)
+            }
+
+            // 1. WS Ok deletion clears attempt counter
+            seedWithOnePriorFailure("id-ws-ok")
+            wsConnected = true
+            wsReply = WsReply.Ok(Envelope.of("ack", UserMessageAck("id-ws-ok", "accepted"), re = "id"))
+            policy.deliver(platform.outbox["id-ws-ok"]!!) {}
+            wsConnected = false
+            assertFreshAttemptBudget("id-ws-ok")
+
+            // 2. WS permanent error deletion clears attempt counter
+            seedWithOnePriorFailure("id-ws-err")
+            wsConnected = true
+            wsReply = WsReply.Error(ErrorCodes.AGENT_OFFLINE, "offline")
+            policy.deliver(platform.outbox["id-ws-err"]!!) {}
+            wsConnected = false
+            assertFreshAttemptBudget("id-ws-err")
+
+            // 3. HTTP 4xx deletion clears attempt counter
+            seedWithOnePriorFailure("id-http-4xx")
+            httpReply = ApiResult.Http(404, "gone")
+            policy.deliver(platform.outbox["id-http-4xx"]!!) {}
+            assertFreshAttemptBudget("id-http-4xx")
+
+            // 4. removeLocal clears attempt counter
+            seedWithOnePriorFailure("id-remove")
+            policy.removeLocal("id-remove") {}
+            advanceUntilIdle()
+            assertFreshAttemptBudget("id-remove")
+        }
 }

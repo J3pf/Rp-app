@@ -32,72 +32,102 @@ class ReconnectingSocketPolicy<Request, Socket>(
     private var socket: Socket? = null
     private var running = false
     private var attempt = 0
+    private var consecutiveRestarts = 0
     private var generation = 0
     private var job: Job? = null
 
     val isConnected: Boolean get() = state.value == ConnState.Connected
 
-    fun start() =
-        lock.withLock {
-            if (running) return@withLock
-            running = true
-            attempt = 0
-            mutableConsecutiveFailures.value = 0
-            connectLoop(immediate = true)
+    fun start() {
+        val shouldStart =
+            lock.withLock {
+                if (running) return@withLock false
+                running = true
+                attempt = 0
+                consecutiveRestarts = 0
+                mutableConsecutiveFailures.value = 0
+                connectLoopLocked(immediate = true)
+                true
+            }
+        if (shouldStart) {
             onStart()
         }
+    }
 
-    fun stop() =
+    fun stop() {
+        var wasRunning = false
+        var closedWs: Socket? = null
         lock.withLock {
-            val wasRunning = running
+            wasRunning = running
             running = false
+            attempt = 0
+            consecutiveRestarts = 0
             generation++
             job?.cancel()
             job = null
-            if (wasRunning) {
-                onStop()
-            }
-            val ws = socket
+            closedWs = socket
             socket = null
-            if (ws != null) {
-                driver.close(ws, 1000, "bye")
-                onSocketClosed(1000)
-            }
             mutableConsecutiveFailures.value = 0
             mutableState.value = ConnState.Disconnected
         }
-
-    fun retryNow(force: Boolean = false) =
-        lock.withLock {
-            if (!running) return@withLock
-            if (!force && (state.value == ConnState.Connected || state.value == ConnState.Connecting)) return@withLock
-            attempt = 0
-            if (force) invalidateSocket()
-            connectLoop(immediate = true)
+        if (wasRunning) {
+            onStop()
         }
-
-    fun send(text: String): Boolean = lock.withLock { socket?.let { driver.send(it, text) } == true }
-
-    /** Native connectivity owns network identity and decides which loss is relevant. */
-    fun networkLost() =
-        lock.withLock {
-            invalidateSocket()
-            if (state.value == ConnState.Connected || state.value == ConnState.Connecting) {
-                mutableState.value = ConnState.Disconnected
-            }
-        }
-
-    private fun invalidateSocket() {
-        generation++
-        val ws = socket
-        socket = null
+        val ws = closedWs
         if (ws != null) {
-            driver.cancel(ws)
+            driver.close(ws, 1000, "bye")
+            onSocketClosed(1000)
+        }
+    }
+
+    fun retryNow(force: Boolean = false) {
+        val cancelledWs =
+            lock.withLock {
+                if (!running) return@withLock null
+                if (!force && (state.value == ConnState.Connected || state.value == ConnState.Connecting)) return@withLock null
+                attempt = 0
+                consecutiveRestarts = 0
+                val ws = if (force) invalidateSocketLocked() else null
+                connectLoopLocked(immediate = true)
+                ws
+            }
+        if (cancelledWs != null) {
+            driver.cancel(cancelledWs)
             onSocketClosed(1006)
         }
     }
 
-    private fun connectLoop(immediate: Boolean) {
+    fun send(text: String): Boolean = lock.withLock { socket?.let { driver.send(it, text) } == true }
+
+    /** Native connectivity owns network identity and decides which loss is relevant. */
+    fun networkLost() {
+        val cancelledWs =
+            lock.withLock {
+                val ws = invalidateSocketLocked()
+                if (state.value == ConnState.Connected || state.value == ConnState.Connecting) {
+                    mutableState.value = ConnState.Disconnected
+                }
+                ws
+            }
+        if (cancelledWs != null) {
+            driver.cancel(cancelledWs)
+            onSocketClosed(1006)
+        }
+    }
+
+    private fun invalidateSocketLocked(): Socket? {
+        generation++
+        job?.cancel()
+        job = null
+        val ws = socket
+        socket = null
+        return ws
+    }
+
+    private fun connectLoopLocked(
+        immediate: Boolean,
+        delayOverrideMs: Long? = null,
+    ) {
         job?.cancel()
         val loopGen = ++generation
         if (immediate) {
@@ -105,31 +135,56 @@ class ReconnectingSocketPolicy<Request, Socket>(
         }
         job =
             scope.launch {
-                if (!immediate) delay(lock.withLock { backoffMs() })
+                if (!immediate) {
+                    val waitMs = delayOverrideMs ?: lock.withLock { backoffMs() }
+                    delay(waitMs)
+                }
                 if (!lock.withLock { running && loopGen == generation }) return@launch
                 val request = requestProvider()
+                var stoppedBecauseNull = false
+                var prevSocket: Socket? = null
+                var shouldConnect = false
                 lock.withLock {
                     if (!running || loopGen != generation) return@withLock
                     if (request == null) {
+                        running = false
+                        job = null
                         mutableState.value = ConnState.Disconnected
+                        stoppedBecauseNull = true
                         return@withLock
                     }
                     mutableState.value = ConnState.Connecting
-                    val prev = socket
+                    prevSocket = socket
                     socket = null
-                    if (prev != null) {
-                        driver.cancel(prev)
-                    }
-                    socket = driver.connect(request, Listener(loopGen))
+                    shouldConnect = true
+                }
+                if (stoppedBecauseNull) {
+                    onStop()
+                    return@launch
+                }
+                if (!shouldConnect) return@launch
+                val prev = prevSocket
+                if (prev != null) {
+                    driver.cancel(prev)
+                    onSocketClosed(1006)
+                }
+                lock.withLock {
+                    if (!running || loopGen != generation) return@withLock
+                    socket = driver.connect(request!!, Listener(loopGen))
                 }
             }
     }
 
-    private fun scheduleReconnect() {
+    private fun scheduleReconnectLocked() {
         if (!running) return
         attempt++
         mutableConsecutiveFailures.value += 1
-        connectLoop(immediate = false)
+        connectLoopLocked(immediate = false)
+    }
+
+    private fun restartInitialBackoffMs(): Long {
+        val jitter = 1.0 + (randomDouble() * 0.4 - 0.2)
+        return (RESTART_INITIAL_DELAY_MS * jitter).toLong()
     }
 
     private fun backoffMs(): Long {
@@ -141,63 +196,93 @@ class ReconnectingSocketPolicy<Request, Socket>(
     private inner class Listener(
         private val gen: Int,
     ) : RelaySocketListener<Socket> {
-        override fun onOpen(socket: Socket) =
-            lock.withLock {
-                if (gen != generation) {
-                    driver.close(socket, 1000, "Stale generation")
-                    return@withLock
+        override fun onOpen(socket: Socket) {
+            val stale =
+                lock.withLock {
+                    if (gen != generation) {
+                        true
+                    } else {
+                        attempt = 0
+                        consecutiveRestarts = 0
+                        mutableConsecutiveFailures.value = 0
+                        mutableState.value = ConnState.Connected
+                        onSocketOpen(socket)
+                        false
+                    }
                 }
-                attempt = 0
-                mutableConsecutiveFailures.value = 0
-                mutableState.value = ConnState.Connected
-                onSocketOpen(socket)
+            if (stale) {
+                driver.close(socket, 1000, "Stale generation")
             }
+        }
 
-        override fun onText(text: String) =
-            lock.withLock {
-                if (gen == generation) onSocketText(text)
-            }
+        override fun onText(text: String) {
+            val active = lock.withLock { gen == generation }
+            if (active) onSocketText(text)
+        }
 
         override fun onClosed(
             code: Int,
             reason: String,
-        ) = lock.withLock {
-            if (gen == generation) handleEnd(code, reason)
+        ) {
+            handleEnd(code, reason)
         }
 
         override fun onFailure(
             httpCode: Int?,
             message: String,
-        ) = lock.withLock {
-            if (gen != generation) return@withLock
-            if (httpCode == 401 || httpCode == 403) {
-                handleEnd(CloseCodes.INVALID_TOKEN, "HTTP $httpCode")
-            } else {
-                handleEnd(1006, message)
-            }
+        ) {
+            val code = if (httpCode == 401 || httpCode == 403) CloseCodes.INVALID_TOKEN else 1006
+            val reason = if (httpCode == 401 || httpCode == 403) "HTTP $httpCode" else message
+            handleEnd(code, reason)
         }
 
         private fun handleEnd(
             code: Int,
             reason: String,
         ) {
-            socket = null
-            onSocketClosed(code)
-            if (CloseCodes.isFatal(code)) {
-                running = false
-                onStop()
-                mutableState.value = ConnState.Fatal(code, reason)
-                return
-            }
-            mutableState.value = ConnState.Disconnected
-            if (code == CloseCodes.SERVICE_RESTART) {
-                if (running) {
-                    attempt = 0
-                    connectLoop(immediate = true)
+            var wasCurrent = false
+            var stoppedForFatal = false
+            lock.withLock {
+                if (gen != generation) return@withLock
+                wasCurrent = true
+                socket = null
+                if (CloseCodes.isFatal(code)) {
+                    generation++
+                    val wasRunning = running
+                    running = false
+                    job?.cancel()
+                    job = null
+                    stoppedForFatal = wasRunning
+                    mutableState.value = ConnState.Fatal(code, reason)
+                    return@withLock
                 }
-            } else {
-                scheduleReconnect()
+                mutableState.value = ConnState.Disconnected
+                if (running) {
+                    if (code == CloseCodes.SERVICE_RESTART) {
+                        consecutiveRestarts++
+                        if (consecutiveRestarts == 1) {
+                            attempt = 0
+                            connectLoopLocked(immediate = false, delayOverrideMs = restartInitialBackoffMs())
+                        } else {
+                            scheduleReconnectLocked()
+                        }
+                    } else {
+                        consecutiveRestarts = 0
+                        scheduleReconnectLocked()
+                    }
+                } else {
+                    generation++
+                }
+            }
+            if (!wasCurrent) return
+            onSocketClosed(code)
+            if (stoppedForFatal) {
+                onStop()
             }
         }
+    }
+
+    private companion object {
+        const val RESTART_INITIAL_DELAY_MS = 250L
     }
 }

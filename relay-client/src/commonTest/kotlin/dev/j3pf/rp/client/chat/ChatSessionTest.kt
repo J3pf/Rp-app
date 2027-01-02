@@ -362,4 +362,75 @@ class ChatSessionTest {
                 coroutineContext.cancelChildren()
             }
         }
+
+    @Test
+    fun startAttachesMessageCollectorBeforeSubscribeSoImmediateHistoryIsNotMissed() =
+        runTest {
+            val platform = TestChatPlatform()
+            val conn = TestChatSocketConnection()
+            var subscribersAtSubscribe = -1
+            conn.replyHandler = { env ->
+                if (env.t == MsgType.AGENT_SUBSCRIBE) {
+                    subscribersAtSubscribe = conn.messages.subscriptionCount.value
+                    // Emit AGENT_HISTORY synchronously inside subscribe request before returning Ok.
+                    conn.messages.tryEmit(
+                        Envelope.of(
+                            MsgType.AGENT_HISTORY,
+                            AgentHistory(
+                                agentId = "agent-1",
+                                epoch = "ep-1",
+                                entries =
+                                    listOf(
+                                        dev.j3pf.rp.protocol.Entry(
+                                            eid = "e-1",
+                                            kind = dev.j3pf.rp.protocol.EntryKind.USER,
+                                            at = 1000L,
+                                            msg =
+                                                kotlinx.serialization.json.JsonObject(
+                                                    mapOf(
+                                                        "role" to kotlinx.serialization.json.JsonPrimitive("user"),
+                                                        "content" to kotlinx.serialization.json.JsonPrimitive("instant-history"),
+                                                    ),
+                                                ),
+                                        ),
+                                    ),
+                            ),
+                        ),
+                    )
+                }
+                WsReply.Ok(Envelope(t = "ok", re = env.id))
+            }
+            val delivery =
+                ChatDeliveryPolicy(
+                    scope = this,
+                    platform = platform,
+                    isWsConnected = { conn.isConnected },
+                    requestWs = { conn.request(it) },
+                    httpSendMessage = { ApiResult.Ok(JsonObject(emptyMap())) },
+                    newId = { "id-1" },
+                    now = { 1000L },
+                )
+            val session =
+                ChatSession(
+                    agentId = "agent-1",
+                    scope = this,
+                    platform = platform,
+                    connection = conn,
+                    deliveryPolicy = delivery,
+                    newId = { "id-1" },
+                    now = { 1000L },
+                )
+
+            try {
+                session.start()
+                runCurrent()
+                assertEquals(1, subscribersAtSubscribe, "messages.collect must be subscribed before AGENT_SUBSCRIBE runs")
+                assertFalse(session.syncing.value, "Immediate AGENT_HISTORY during subscribe must clear syncing")
+                assertEquals(1, session.state.value.items.size, "Immediate AGENT_HISTORY must not be dropped")
+                assertEquals("instant-history", (session.state.value.items.single() as UserMsg).text)
+            } finally {
+                session.stop()
+                coroutineContext.cancelChildren()
+            }
+        }
 }

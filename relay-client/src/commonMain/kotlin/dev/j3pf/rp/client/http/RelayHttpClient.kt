@@ -199,7 +199,7 @@ class RelayHttpClient(
                 when {
                     res.isConflict -> AnswerOutcome.AlreadyResolved
                     res.code == 404 -> AnswerOutcome.AlreadyResolved
-                    res.code >= 500 || res.code == 429 -> AnswerOutcome.Queued
+                    res.code >= 500 || res.code == 429 || res.code == 408 -> AnswerOutcome.Queued
                     else -> AnswerOutcome.Failed("HTTP ${res.code}")
                 }
             }

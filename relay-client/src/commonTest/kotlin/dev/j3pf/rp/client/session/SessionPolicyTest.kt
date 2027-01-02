@@ -243,12 +243,12 @@ class SessionPolicyTest {
             val f =
                 Fixture(initialSession = false).apply {
                     pushPlatform = SessionPushPlatform.IOS
-                    apns = "apns-token"
+                    apns = "aabbccdd"
                     apnsEnv = "sandbox"
                 }
 
             assertEquals(PairResult.Success, f.policy.pair("https://new", "ABCDEF"))
-            assertEquals(listOf("fcm", "true", "ios", "apns-token", "sandbox"), f.pushRequests.single())
+            assertEquals(listOf("fcm", "true", "ios", "aabbccdd", "sandbox"), f.pushRequests.single())
         }
 
     @Test
@@ -256,19 +256,19 @@ class SessionPolicyTest {
         runTest {
             val f = Fixture().apply { pushPlatform = SessionPushPlatform.IOS; direct = false }
 
-            assertTrue(f.policy.registerApnsToken("apns-token", "production"))
+            assertTrue(f.policy.registerApnsToken("aabbccdd", "production"))
             assertTrue(f.policy.registerApnsToken(null, null))
             // Clearing sends the "" token sentinel with a null environment ("" would 400 on the relay).
             assertTrue(f.policy.registerApnsToken("", null))
 
             // Android platform: no registration call at all.
             val androidFixture = Fixture().apply { pushPlatform = SessionPushPlatform.ANDROID; direct = false }
-            assertFalse(androidFixture.policy.registerApnsToken("token", "sandbox"))
+            assertFalse(androidFixture.policy.registerApnsToken("aabbccdd", "sandbox"))
             assertTrue(androidFixture.pushRequests.isEmpty())
 
             // No session: no-op success.
             val bare = Fixture(initialSession = false)
-            assertTrue(bare.policy.registerApnsToken("token", "sandbox"))
+            assertTrue(bare.policy.registerApnsToken("aabbccdd", "sandbox"))
             assertTrue(bare.pushRequests.isEmpty())
 
             // Null token (keep) with an explicit environment updates only the environment column.
@@ -278,7 +278,7 @@ class SessionPolicyTest {
 
             assertEquals(
                 listOf(
-                    listOf("fcm", "false", "ios", "apns-token", "production"),
+                    listOf("fcm", "false", "ios", "aabbccdd", "production"),
                     listOf("fcm", "false", "ios", null, null),
                     listOf("fcm", "false", "ios", "", null),
                 ),
@@ -514,15 +514,15 @@ class SessionPolicyTest {
         runTest {
             val f = Fixture().apply { pushPlatform = SessionPushPlatform.IOS; direct = false }
 
-            assertTrue(f.policy.registerApnsToken("t1", "sandbox"))
+            assertTrue(f.policy.registerApnsToken("a1b2c3d4", "sandbox"))
             assertTrue(f.policy.registerApnsToken("", null))
-            assertTrue(f.policy.registerApnsToken("t2", "production"))
+            assertTrue(f.policy.registerApnsToken("d4c3b2a1", "production"))
 
             assertEquals(
                 listOf(
-                    listOf("fcm", "false", "ios", "t1", "sandbox"),
+                    listOf("fcm", "false", "ios", "a1b2c3d4", "sandbox"),
                     listOf("fcm", "false", "ios", "", null),
-                    listOf("fcm", "false", "ios", "t2", "production"),
+                    listOf("fcm", "false", "ios", "d4c3b2a1", "production"),
                 ),
                 f.pushRequests,
             )
@@ -720,4 +720,133 @@ class SessionPolicyTest {
             NotifyCategory.toWireCategories(alreadyCanonical),
         )
     }
+
+    @Test
+    fun sessionToStringRedactsDeviceTokenAndPushKey() {
+        val s =
+            Session(
+                relayId = "r-1",
+                relayUrl = "https://relay.example",
+                relayName = "My Relay",
+                deviceId = "dev-1",
+                deviceToken = "super-secret-device-token",
+                pushKey = "super-secret-push-key",
+                endpointKind = Session.ENDPOINT_DIRECT,
+                fingerprint = "qLNV4haRjb3tLsm-JOmlOP",
+            )
+        val rendered = s.toString()
+        assertFalse(rendered.contains("super-secret-device-token"), "Session.toString must redact deviceToken")
+        assertFalse(rendered.contains("super-secret-push-key"), "Session.toString must redact pushKey")
+        assertTrue(rendered.contains("r-1"))
+        assertTrue(rendered.contains("https://relay.example"))
+    }
+
+    @Test
+    fun pairValidatesEndpointKindAndBase64UrlFingerprint() =
+        runTest {
+            // Invalid endpointKind rejected before health/pair
+            val badKind = Fixture()
+            val kindRes = badKind.policy.pair("https://new", "ABCDEF", endpointKind = "bogus")
+            assertTrue(kindRes is PairResult.Failure)
+            assertTrue(badKind.events.isEmpty())
+
+            // Non-base64url 22-char fingerprint rejected on both direct and relay
+            for (badFp in listOf("!".repeat(22), "a".repeat(21) + "=", "a".repeat(21) + "+", "a".repeat(21) + "/")) {
+                val directBad = Fixture()
+                assertTrue(
+                    directBad.policy.pair("https://new", "ABCDEF", Session.ENDPOINT_DIRECT, badFp) is PairResult.Failure,
+                    "Direct must reject non-base64url fingerprint $badFp",
+                )
+                assertTrue(directBad.events.isEmpty())
+
+                val relayBad = Fixture()
+                assertTrue(
+                    relayBad.policy.pair("https://new", "ABCDEF", Session.ENDPOINT_RELAY, badFp) is PairResult.Failure,
+                    "Relay must reject non-base64url fingerprint $badFp",
+                )
+                assertTrue(relayBad.events.isEmpty())
+            }
+
+            // Valid base64url 22-char fingerprint accepted on relay too
+            val relayGood = Fixture(initialSession = false)
+            assertEquals(
+                PairResult.Success,
+                relayGood.policy.pair("https://new", "ABCDEF", Session.ENDPOINT_RELAY, "qLNV4haRjb3tLsm-JOmlOP"),
+            )
+        }
+
+    @Test
+    fun registerApnsTokenResultValidatesLowercaseHexAndNullsEnvironmentOnEmptyClearToken() =
+        runTest {
+            val f = Fixture().apply { pushPlatform = SessionPushPlatform.IOS; direct = false }
+
+            // Non-hex, uppercase, odd-length, or whitespace tokens rejected as PERMANENT_FAILURE without sending
+            for (badToken in listOf("AABBCCDD", "apns-token", "abc", "aa bb", "zzzz")) {
+                assertEquals(
+                    PushRegistrationResult.PERMANENT_FAILURE,
+                    f.policy.registerApnsTokenResult(badToken, "sandbox"),
+                    "Invalid APNs token '$badToken' must be rejected",
+                )
+            }
+            assertTrue(f.pushRequests.isEmpty())
+
+            // Clearing with empty token "" and valid environment nulls environment before sending
+            assertEquals(PushRegistrationResult.OK, f.policy.registerApnsTokenResult("", "sandbox"))
+            assertEquals(listOf(listOf("fcm", "false", "ios", "", null)), f.pushRequests)
+        }
+
+    @Test
+    fun logoutWipesCredentialsAndCallsOnSessionClearedEvenWhenClearLocalSessionThrows() =
+        runTest {
+            var credentialsCleared = false
+            var sessionClearedHook = false
+            val platform =
+                object : SessionPlatform {
+                    override fun currentSession(): Session =
+                        Session("old", "https://old", "Old", "old-device", "old-token", "old-key")
+
+                    override fun newRelayId(): String = "new"
+
+                    override fun saveSession(session: Session) = Unit
+
+                    override suspend fun clearLocalSession() {
+                        throw IllegalStateException("Room DB corrupted")
+                    }
+
+                    override suspend fun clearCredentialsAndSettings() {
+                        credentialsCleared = true
+                    }
+
+                    override fun onSessionCleared() {
+                        sessionClearedHook = true
+                    }
+
+                    override suspend fun currentToken(): String? = null
+
+                    override fun deviceName(): String = "Phone"
+
+                    override suspend fun directPush(): Boolean = false
+
+                    override suspend fun setDirectPush(direct: Boolean) = Unit
+
+                    override fun startDirectPush() = Unit
+
+                    override fun stopDirectPush() = Unit
+
+                    override fun startConnection() = Unit
+                }
+            val policy =
+                SessionPolicy(
+                    normalizeUrl = { it },
+                    healthz = { ApiResult.Ok(HealthResponse()) },
+                    pairDevice = { _, _, _, _ -> ApiResult.Ok(PairDeviceResponse("d", "t", "k")) },
+                    putPush = { _, _, _, _, _ -> ApiResult.Ok(OkResponse()) },
+                    revokeDevice = { ApiResult.Ok(OkResponse()) },
+                    platform = platform,
+                )
+
+            assertFailsWith<IllegalStateException> { policy.logout() }
+            assertTrue(credentialsCleared, "clearCredentialsAndSettings must run in finally even if clearLocalSession throws")
+            assertTrue(sessionClearedHook, "onSessionCleared must run in finally even if clearLocalSession throws")
+        }
 }

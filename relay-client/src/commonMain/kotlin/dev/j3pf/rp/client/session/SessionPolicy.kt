@@ -7,6 +7,8 @@ import dev.j3pf.rp.protocol.HealthResponse
 import dev.j3pf.rp.protocol.OkResponse
 import dev.j3pf.rp.protocol.PairDeviceResponse
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 enum class PushRegistrationResult {
@@ -35,8 +37,14 @@ class SessionPolicy(
         endpointKind: String = Session.ENDPOINT_RELAY,
         fingerprint: String? = null,
     ): PairResult {
+        if (endpointKind != Session.ENDPOINT_RELAY && endpointKind != Session.ENDPOINT_DIRECT) {
+            return PairResult.Failure("Tipo de endpoint no válido")
+        }
         val pinned = fingerprint?.trim()?.takeIf { it.isNotEmpty() }
-        if (endpointKind == Session.ENDPOINT_DIRECT && (pinned == null || pinned.length != DIRECT_FINGERPRINT_LENGTH)) {
+        val invalidFingerprint =
+            (endpointKind == Session.ENDPOINT_DIRECT && pinned == null) ||
+                (pinned != null && !FINGERPRINT_RE.matches(pinned))
+        if (invalidFingerprint) {
             return PairResult.Failure("La huella del endpoint no es válida: vuelve a escanear el QR desde /rp serve")
         }
         val url = normalizeUrl(rawUrl) ?: return PairResult.Failure("URL del relay no válida (debe ser https://…)")
@@ -120,13 +128,17 @@ class SessionPolicy(
         if (platform.currentSession() == null) return PushRegistrationResult.OK
         if (platform.pushPlatform() != SessionPushPlatform.IOS) return PushRegistrationResult.PERMANENT_FAILURE
         if (environment != null && validEnvironment == null) return PushRegistrationResult.PERMANENT_FAILURE
+        if (token != null && token.isNotEmpty() && !APNS_HEX_TOKEN_RE.matches(token)) {
+            return PushRegistrationResult.PERMANENT_FAILURE
+        }
+        val effectiveEnvironment = if (token == "") null else validEnvironment
         return classifyPushRegistration(
             putPush(
                 platform.currentToken(),
                 platform.directPush(),
                 SessionPushPlatform.IOS.wireValue,
                 token,
-                validEnvironment,
+                effectiveEnvironment,
             ),
         )
     }
@@ -161,12 +173,14 @@ class SessionPolicy(
                 if (environment != null && validEnvironment == null) {
                     ApiResult.Http(400, "Invalid APNs environment")
                 } else {
+                    val apnsToken = platform.currentApnsToken()
+                    val effectiveEnvironment = if (apnsToken == "") null else validEnvironment
                     putPush(
                         fcmToken,
                         direct,
                         SessionPushPlatform.IOS.wireValue,
-                        platform.currentApnsToken(),
-                        validEnvironment,
+                        apnsToken,
+                        effectiveEnvironment,
                     )
                 }
             }
@@ -177,10 +191,18 @@ class SessionPolicy(
         if (s != null) {
             revokeBestEffort(s.deviceId)
         }
-        platform.stopDirectPush()
-        platform.clearLocalSession()
-        platform.clearCredentialsAndSettings()
-        platform.onSessionCleared()
+        try {
+            platform.stopDirectPush()
+            platform.clearLocalSession()
+        } finally {
+            withContext(NonCancellable) {
+                try {
+                    platform.clearCredentialsAndSettings()
+                } finally {
+                    platform.onSessionCleared()
+                }
+            }
+        }
     }
 
     private suspend fun revokeBestEffort(deviceId: String) {
@@ -198,6 +220,8 @@ class SessionPolicy(
     companion object {
         const val DIRECT_FINGERPRINT_LENGTH = 22
         const val REVOKE_TIMEOUT_MS = 3_000L
+        private val FINGERPRINT_RE = Regex("^[A-Za-z0-9_-]{22}$")
+        private val APNS_HEX_TOKEN_RE = Regex("^([0-9a-f]{2})+$")
     }
 }
 

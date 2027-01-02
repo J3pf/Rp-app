@@ -37,21 +37,15 @@ class RelayHttpBinaryResponse(
 fun interface RelayHttpTransport {
     suspend fun execute(request: RelayHttpRequest): ApiResult<RelayHttpResponse>
 
+    /**
+     * Executes a raw binary HTTP request without lossy UTF-8 string conversion.
+     *
+     * Transports that serve binary downloads (`OkHttpRelayTransport`, `UrlSessionRelayTransport`)
+     * must override this method; the default fails closed rather than corrupting binary payloads.
+     */
     suspend fun executeBinary(
         request: RelayHttpRequest,
         maxBytes: Long,
     ): ApiResult<RelayHttpBinaryResponse> =
-        when (val res = execute(request)) {
-            is ApiResult.Ok -> {
-                val bytes = res.value.body.encodeToByteArray()
-                if (bytes.size.toLong() > maxBytes) {
-                    ApiResult.Http(413, "Archivo demasiado grande")
-                } else {
-                    ApiResult.Ok(RelayHttpBinaryResponse(res.value.code, bytes))
-                }
-            }
-
-            is ApiResult.Http -> res
-            is ApiResult.Network -> res
-        }
+        throw UnsupportedOperationException("Binary HTTP transport not implemented")
 }

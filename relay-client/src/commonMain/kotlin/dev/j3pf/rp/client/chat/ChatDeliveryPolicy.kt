@@ -147,7 +147,7 @@ class ChatDeliveryPolicy(
         platform.putOutbox(s.relayId, msg, timestamp)
 
         scope.launch {
-            delayMs(30_000L)
+            delayMs(OPTIMISTIC_EXPIRY_DELAY_MS)
             updateState { ChatReducer.expireOptimisticSends(it, now = now()) }
         }
         return try {
@@ -162,13 +162,14 @@ class ChatDeliveryPolicy(
         msg: UserMessage,
         updateState: ((ChatState) -> ChatState) -> Unit,
     ): SendResult {
-        repeat(3) {
-            if (!isWsConnected()) return@repeat
+        for (attempt in 0 until WS_DELIVERY_ATTEMPTS) {
+            if (!isWsConnected()) break
             val reply = requestWs(Envelope.of(MsgType.USER_MESSAGE, msg, id = newId()))
             when (reply) {
                 is WsReply.Ok -> {
                     val ack = runCatching { reply.envelope.body<UserMessageAck>() }.getOrNull()
                     platform.deleteOutbox(msg.clientMsgId)
+                    clearOutboxAttempt(msg.clientMsgId)
                     if (ack != null) {
                         updateState { ChatReducer.applyUserMessageAck(it, ack) }
                         return if (ack.isFailure) SendResult.Failed(ack.error ?: "rechazado") else SendResult.Delivered(ack)
@@ -185,11 +186,19 @@ class ChatDeliveryPolicy(
                 is WsReply.Error -> {
                     if (reply.code == ErrorCodes.AGENT_OFFLINE) {
                         platform.deleteOutbox(msg.clientMsgId)
+                        clearOutboxAttempt(msg.clientMsgId)
                         updateState { ChatReducer.markLocalFailed(it, msg.clientMsgId) }
                         return SendResult.Failed("El agente está desconectado")
                     }
+                    if (reply.code == ErrorCodes.NOT_FOUND) {
+                        platform.deleteOutbox(msg.clientMsgId)
+                        clearOutboxAttempt(msg.clientMsgId)
+                        updateState { ChatReducer.markLocalFailed(it, msg.clientMsgId) }
+                        return SendResult.Failed(reply.message.ifEmpty { "El agente ya no existe" })
+                    }
                     if (reply.code == ErrorCodes.BAD_REQUEST || reply.code == ErrorCodes.TOO_LARGE) {
                         platform.deleteOutbox(msg.clientMsgId)
+                        clearOutboxAttempt(msg.clientMsgId)
                         updateState { ChatReducer.markLocalFailed(it, msg.clientMsgId) }
                         return SendResult.Failed(reply.message.ifEmpty { reply.code })
                     }
@@ -197,7 +206,9 @@ class ChatDeliveryPolicy(
 
                 else -> {}
             }
-            delayMs(1000)
+            if (attempt < WS_DELIVERY_ATTEMPTS - 1) {
+                delayMs(1000)
+            }
         }
 
         // Fallback HTTP (también cubre WS caído).
@@ -225,8 +236,9 @@ class ChatDeliveryPolicy(
             }
 
             is ApiResult.Http -> {
-                if (r.code in 400..499 && r.code != 429 && r.code != 401 && r.code != 403) {
+                if (r.code in 400..499 && r.code != 408 && r.code != 429 && r.code != 401 && r.code != 403) {
                     platform.deleteOutbox(msg.clientMsgId)
+                    clearOutboxAttempt(msg.clientMsgId)
                     updateState { ChatReducer.markLocalFailed(it, msg.clientMsgId) }
                     SendResult.Failed(if (r.code == 404) "El agente ya no existe" else "HTTP ${r.code}")
                 } else {
@@ -278,7 +290,7 @@ class ChatDeliveryPolicy(
                 state.copy(items = nextItems, localSent = nextLocalSent, working = true)
             }
             scope.launch {
-                delayMs(30_000L)
+                delayMs(OPTIMISTIC_EXPIRY_DELAY_MS)
                 updateState { ChatReducer.expireOptimisticSends(it, now = now()) }
             }
             return try {
@@ -312,6 +324,7 @@ class ChatDeliveryPolicy(
         clientMsgId: String,
         updateState: ((ChatState) -> ChatState) -> Unit,
     ) {
+        clearOutboxAttempt(clientMsgId)
         scope.launch { platform.deleteOutbox(clientMsgId) }
         updateState { ChatReducer.removeLocal(it, clientMsgId) }
     }
@@ -355,6 +368,7 @@ class ChatDeliveryPolicy(
 
                 is ApiResult.Http -> {
                     if (r.code in 400..499 &&
+                        r.code != 408 &&
                         r.code != 429 &&
                         r.code != 401 &&
                         r.code != 403
@@ -424,5 +438,7 @@ class ChatDeliveryPolicy(
 
     companion object {
         const val MAX_OUTBOX_ATTEMPTS = 8
+        private const val WS_DELIVERY_ATTEMPTS = 3
+        private const val OPTIMISTIC_EXPIRY_DELAY_MS = 30_001L
     }
 }
